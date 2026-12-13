@@ -196,13 +196,9 @@ impl Rasterizer {
                             work.key.theme,
                         )?;
                         // The worker already has the unlocked, laid-out document open.
-                        if !work.replies.is_empty()
-                            && !work.document.text_ready(work.key.page)
-                            && let Ok(_access) =
-                                crate::document::native_access(work.document.epub_options)
-                        {
-                            let _ = Document::extract_page(
-                                &active.as_ref().unwrap().1.document,
+                        if !work.replies.is_empty() && !work.document.text_ready(work.key.page) {
+                            active.as_ref().unwrap().1.extract_text(
+                                &work.document,
                                 work.key.page,
                                 page,
                             );
@@ -447,20 +443,54 @@ impl Drop for Rasterizer {
     }
 }
 
-struct NativeDocument {
+enum NativeDocument {
+    Mupdf(MupdfDocument),
+    Djvu(crate::djvu::Djvu),
+}
+impl NativeDocument {
+    fn open(document: &Document) -> Result<Self> {
+        if let Some(djvu) = &document.djvu {
+            return Ok(Self::Djvu(djvu.clone()));
+        }
+        let access = crate::document::native_access(document.epub_options)?;
+        Ok(Self::Mupdf(MupdfDocument {
+            options: document.epub_options,
+            document: document.reopen_native(&access)?,
+            lists: VecDeque::new(),
+        }))
+    }
+    fn render(
+        &mut self,
+        index: usize,
+        width: u32,
+        theme: Option<DocumentTheme>,
+    ) -> Result<image::RgbaImage> {
+        match self {
+            Self::Mupdf(native) => native.render(index, width, theme),
+            Self::Djvu(djvu) => djvu.render(index, width, theme),
+        }
+    }
+    /// Text for a page the worker is drawing anyway; failures leave it to the indexer.
+    fn extract_text(&self, document: &Document, index: usize, page: &crate::document::Page) {
+        match self {
+            Self::Mupdf(native) => {
+                if let Ok(_access) = crate::document::native_access(document.epub_options) {
+                    let _ = Document::extract_page(&native.document, index, page);
+                }
+            }
+            Self::Djvu(_) => {
+                let _ = document.ensure_page_text(index);
+            }
+        }
+    }
+}
+
+struct MupdfDocument {
     options: crate::document::EpubOptions,
     document: mupdf::Document,
     lists: VecDeque<(usize, mupdf::DisplayList)>,
 }
-impl NativeDocument {
-    fn open(document: &Document) -> Result<Self> {
-        let access = crate::document::native_access(document.epub_options)?;
-        Ok(Self {
-            options: document.epub_options,
-            document: document.reopen_native(&access)?,
-            lists: VecDeque::new(),
-        })
-    }
+impl MupdfDocument {
     fn render(
         &mut self,
         index: usize,

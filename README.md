@@ -2,7 +2,7 @@
 
 [![Linux builds](https://github.com/qwlp/omapdf/actions/workflows/build.yml/badge.svg)](https://github.com/qwlp/omapdf/actions/workflows/build.yml)
 
-A native Wayland PDF and EPUB reader for Linux, built in Rust with GPUI and MuPDF.
+A native Wayland PDF, EPUB and DjVu reader for Linux, built in Rust with GPUI and MuPDF.
 Keyboard navigation, smooth scrolling, research tools and an interface that follows
 your Omarchy theme.
 
@@ -58,6 +58,8 @@ or Calibre commands to install.
 ### Reading
 
 - PDF and EPUB support through the bundled native MuPDF engine.
+- DjVu support through the pure-Rust `djvu-rs` decoder, with its OCR text layer
+  for search and selection, and its bookmarks as the table of contents.
 - Single-page, two-page spread, continuous horizontal and continuous vertical layouts.
 - Smooth keyboard and mouse-wheel scrolling, adjustable response and wheel speed,
   and direct trackpad scrolling.
@@ -107,6 +109,35 @@ or Calibre commands to install.
 - Background reflow with text anchors that relocate reading positions, bookmarks,
   marks and matching highlights.
 - The same search, annotations, layouts and reading history used for PDFs.
+
+### SyncTeX
+
+Word-precise navigation between TeX sources and PDFs compiled with `-synctex=1`.
+SyncTeX records only lines; Omapdf matches words on both sides to find the exact
+word.
+
+- **Inverse search:** Ctrl+click a word to open its source position in your
+  editor. By default Omapdf asks VimTeX to jump in the Neovim instance that has
+  the project open and puts the cursor on the clicked word, by byte position, so
+  it stays exact on lines wrapped with `linebreak`. For another editor, set
+  `inverse_search_command`; `%{file}`, `%{line}`, `%{column}` (character) and
+  `%{byte_column}` are replaced:
+
+  ```
+  inverse_search_command code --goto %{file}:%{line}:%{column}
+  ```
+
+  On PDFs without a SyncTeX file, Ctrl+click keeps following references.
+- **Forward search:** `omapdf --synctex-forward LINE:COLUMN:FILE paper.pdf`
+  shows the PDF, scrolls to the source position and highlights the word under the
+  cursor. COLUMN is a 1-based byte column, as Vim's `col('.')` reports it. A
+  running Omapdf reuses the tab that shows the PDF. With VimTeX:
+
+  ```lua
+  vim.g.vimtex_view_method = 'general'
+  vim.g.vimtex_view_general_viewer = 'omapdf'
+  vim.g.vimtex_view_general_options = '--synctex-forward @line:@col:@tex @pdf'
+  ```
 
 ### Desktop and appearance
 

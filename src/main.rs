@@ -11,12 +11,12 @@ use std::{path::PathBuf, sync::Arc};
 #[derive(Parser)]
 #[command(name = "Omapdf", bin_name = "omapdf", version, about)]
 struct Arguments {
-    /// PDF or EPUB to open
+    /// PDF, EPUB or DjVu to open
     files: Vec<PathBuf>,
     /// Initial page (one based)
     #[arg(long)]
     page: Option<usize>,
-    /// Inspect a PDF or EPUB without starting the GUI
+    /// Inspect a PDF, EPUB or DjVu without starting the GUI
     #[arg(long)]
     inspect: bool,
     /// Use a separate library file
@@ -31,6 +31,10 @@ struct Arguments {
     /// Stay resident in the background after closing windows for instant document opens
     #[arg(long)]
     daemon: bool,
+    /// Show where a TeX source position appears in the PDF (SyncTeX forward search).
+    /// COLUMN is a 1-based byte column, as Vim's col('.') reports it.
+    #[arg(long = "synctex-forward", value_name = "LINE:COLUMN:FILE")]
+    synctex_forward: Option<String>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -63,6 +67,26 @@ fn main() -> anyhow::Result<()> {
             .unwrap_or_else(|| PathBuf::from("."))
             .join("omapdf/library.json")
     });
+    let mut commands = arguments.commands.clone();
+    if let Some(forward) = &arguments.synctex_forward {
+        anyhow::ensure!(
+            !arguments.files.is_empty(),
+            "--synctex-forward needs the PDF to show"
+        );
+        let source = omapdf::synctex::parse_forward(forward)?;
+        let file = source
+            .file
+            .canonicalize()
+            .map_err(|error| anyhow::anyhow!("Cannot find {}: {error}", source.file.display()))?;
+        let file = file
+            .to_str()
+            .filter(|file| !file.contains([';', '\n']))
+            .ok_or_else(|| anyhow::anyhow!("Unsupported TeX file name: {}", file.display()))?;
+        commands.push(format!(
+            "synctex_forward {}:{}:{file}",
+            source.line, source.byte_column
+        ));
+    }
     let request = omapdf::ipc::Request {
         file: arguments
             .files
@@ -70,7 +94,7 @@ fn main() -> anyhow::Result<()> {
             .map(|p| p.canonicalize())
             .transpose()?,
         page: arguments.page.map(|p| p.saturating_sub(1)),
-        commands: arguments.commands.clone(),
+        commands,
     };
     if let Some(mut command) = software_renderer::fallback_command(&library)? {
         use std::os::unix::process::CommandExt;

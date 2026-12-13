@@ -1,0 +1,523 @@
+//! SyncTeX navigation between TeX sources and the PDFs compiled from them.
+//!
+//! SyncTeX itself records only source lines. Word precision comes from the
+//! `synctex-parser` heuristics, which match the clicked PDF words against the
+//! TeX source (inverse search), and from matching the source words around the
+//! cursor against the PDF words inside the line box SyncTeX returns (forward
+//! search).
+use crate::document::{Document, Page, Rect, Word};
+use crate::ipc::{SignalReceiver, SignalSender, signal_channel};
+use anyhow::{Context, Result, bail};
+use std::{
+    path::{Path, PathBuf},
+    sync::{OnceLock, mpsc},
+};
+use synctex_parser as engine;
+
+/// Sends the jump to every Neovim that VimTeX has registered. VimTeX's own
+/// handler acts only in the instance whose project contains the file and
+/// switches to its window; the cursor is then placed by byte column.
+/// (`VimtexInverseSearch L:C` moves by screen column, which lands early on
+/// lines wrapped with 'linebreak'.) The file name sits in a Lua long string, so
+/// quotes and spaces in paths need no escaping.
+pub const DEFAULT_INVERSE_COMMAND: &str = concat!(
+    r#"nvim --headless -c "lua pcall(function() "#,
+    r#"local l, c, f = %{line}, %{byte_column}, [==[%{file}]==] "#,
+    r#"for _, s in ipairs(vim.fn.readfile(vim.fn['vimtex#cache#path']('nvim_servernames.log'))) do "#,
+    r#"local ok, ch = pcall(vim.fn.sockconnect, 'pipe', s, {rpc = true}) "#,
+    r#"if ok then vim.rpcnotify(ch, 'nvim_exec_lua', "#,
+    r#"[=[local l, c, f = ... if vim.fn['vimtex#view#inverse_search'](l, f, 0) == 0 then vim.fn.cursor(l, c) end]=], "#,
+    r#"{l, c, f}) vim.fn.chanclose(ch) end end end)" -c "qa!""#,
+);
+
+/// Source lines searched around the SyncTeX anchor for the clicked word.
+const WORD_RADIUS: u32 = 12;
+
+/// A position in a TeX source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourcePosition {
+    pub file: PathBuf,
+    /// 1-based.
+    pub line: u32,
+    /// 1-based Unicode scalar column.
+    pub column: u32,
+    /// 1-based UTF-8 byte column, as Vim's `col()` reports it.
+    pub byte_column: u32,
+}
+
+/// Where a source position appears in the PDF.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Target {
+    /// 0-based page.
+    pub page: usize,
+    /// The SyncTeX box, in page points from the top-left corner.
+    pub rect: Rect,
+    /// First and last word to highlight; one word when the cursor's word was found.
+    pub words: Option<(usize, usize)>,
+}
+
+/// Whether `pdf` has a SyncTeX file next to it, in any of the names TeX engines use.
+pub fn available(pdf: &Path) -> bool {
+    let mut candidates = vec![];
+    for extension in ["synctex.gz", "synctex"] {
+        candidates.push(pdf.with_extension(extension));
+        let mut name = pdf.as_os_str().to_os_string();
+        name.push(format!(".{extension}"));
+        candidates.push(PathBuf::from(name));
+    }
+    if let Some(directory) = std::env::var_os("SYNCTEX_BUILD_DIRECTORY")
+        && let (Some(name), Some(parent)) = (pdf.file_name(), pdf.parent())
+    {
+        let base = parent.join(directory).join(name);
+        for extension in ["synctex.gz", "synctex"] {
+            candidates.push(base.with_extension(extension));
+        }
+    }
+    candidates.iter().any(|path| path.is_file())
+}
+
+enum Job {
+    Inverse {
+        pdf: PathBuf,
+        point: engine::InversePoint,
+        hint: Option<(String, usize)>,
+        reply: SignalSender<Result<SourcePosition>>,
+    },
+    Forward {
+        document: Box<Document>,
+        source: SourcePosition,
+        reply: SignalSender<Result<Target>>,
+    },
+}
+
+/// One thread owns the parsed SyncTeX data, so repeated clicks skip decompression.
+struct Worker(mpsc::Sender<Job>);
+
+fn worker() -> &'static Worker {
+    static WORKER: OnceLock<Worker> = OnceLock::new();
+    WORKER.get_or_init(|| {
+        let (sender, jobs) = mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("synctex".into())
+            .spawn(move || {
+                let mut cache = engine::SyncTeXCache::default();
+                for job in jobs {
+                    match job {
+                        Job::Inverse {
+                            pdf,
+                            point,
+                            hint,
+                            reply,
+                        } => {
+                            let _ = reply.send(inverse_now(&pdf, point, hint, &mut cache));
+                        }
+                        Job::Forward {
+                            document,
+                            source,
+                            reply,
+                        } => {
+                            let _ = reply.send(forward_now(&document, &source));
+                        }
+                    }
+                }
+            })
+            .expect("Cannot start SyncTeX thread");
+        Worker(sender)
+    })
+}
+
+/// The source position of a click at page point `[x, y]` on 0-based `page`.
+pub fn inverse(
+    document: &Document,
+    page: usize,
+    [x, y]: [f32; 2],
+) -> SignalReceiver<Result<SourcePosition>> {
+    let (reply, receiver) = signal_channel();
+    let Some(content) = document.pages.get(page) else {
+        let _ = reply.send(Err(anyhow::anyhow!("Page out of range")));
+        return receiver;
+    };
+    let hint = content
+        .word_at(x, y)
+        .map(|word| click_context(&content.words, word, x));
+    let job = Job::Inverse {
+        pdf: document.path.clone(),
+        point: engine::InversePoint {
+            page: page as u32 + 1,
+            x,
+            y_from_top: y,
+            page_height_pt: content.height,
+        },
+        hint,
+        reply,
+    };
+    if let Err(mpsc::SendError(Job::Inverse { reply, .. })) = worker().0.send(job) {
+        let _ = reply.send(Err(anyhow::anyhow!("SyncTeX thread stopped")));
+    }
+    receiver
+}
+
+/// Where `source` appears in `document`.
+pub fn forward(document: &Document, source: SourcePosition) -> SignalReceiver<Result<Target>> {
+    let (reply, receiver) = signal_channel();
+    let job = Job::Forward {
+        document: Box::new(document.clone()),
+        source,
+        reply,
+    };
+    if let Err(mpsc::SendError(Job::Forward { reply, .. })) = worker().0.send(job) {
+        let _ = reply.send(Err(anyhow::anyhow!("SyncTeX thread stopped")));
+    }
+    receiver
+}
+
+fn inverse_now(
+    pdf: &Path,
+    point: engine::InversePoint,
+    hint: Option<(String, usize)>,
+    cache: &mut engine::SyncTeXCache,
+) -> Result<SourcePosition> {
+    let resolution = engine::resolve_inverse_with_cache(
+        pdf,
+        point,
+        hint.as_ref().map(|(text, offset)| (text.as_str(), *offset)),
+        WORD_RADIUS,
+        &engine::Operation::default(),
+        false,
+        Some(cache),
+    )
+    .map_err(|error| anyhow::anyhow!("SyncTeX: {error}"))?;
+    let location = resolution.location;
+    Ok(SourcePosition {
+        file: PathBuf::from(location.file),
+        line: location.line,
+        column: location.column_char.max(1) as u32,
+        byte_column: location.byte_column as u32 + 1,
+    })
+}
+
+/// The words on the clicked word's line, and the byte offset of the clicked
+/// character in their joined text: the matcher compares whole phrases, which
+/// tells repeated words apart.
+fn click_context(words: &[Word], clicked: usize, x: f32) -> (String, usize) {
+    let same_line = |a: &Rect, b: &Rect| {
+        let overlap = (a.y + a.height).min(b.y + b.height) - a.y.max(b.y);
+        overlap > 0.5 * a.height.min(b.height)
+    };
+    let line = &words[clicked].rect;
+    let mut first = clicked;
+    while first > 0
+        && clicked - first < 12
+        && same_line(&words[first - 1].rect, line)
+        && words[first - 1].rect.x < words[first].rect.x
+    {
+        first -= 1;
+    }
+    let mut last = clicked;
+    while last + 1 < words.len()
+        && last - clicked < 12
+        && same_line(&words[last + 1].rect, line)
+        && words[last + 1].rect.x > words[last].rect.x
+    {
+        last += 1;
+    }
+    let mut text = String::new();
+    let mut offset = 0;
+    for (index, word) in words.iter().enumerate().take(last + 1).skip(first) {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        if index == clicked {
+            let characters = word.text.chars().count().max(1);
+            let fraction = ((x - word.rect.x) / word.rect.width.max(0.01)).clamp(0., 1.);
+            let character = ((fraction * characters as f32) as usize).min(characters - 1);
+            offset = text.len()
+                + word
+                    .text
+                    .char_indices()
+                    .nth(character)
+                    .map_or(0, |(byte, _)| byte);
+        }
+        text.push_str(&word.text);
+    }
+    (text, offset)
+}
+
+fn forward_now(document: &Document, source: &SourcePosition) -> Result<Target> {
+    let line = std::fs::read_to_string(&source.file)
+        .with_context(|| format!("Cannot read {}", source.file.display()))?
+        .lines()
+        .nth(source.line.saturating_sub(1) as usize)
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let column = character_column(&line, source.byte_column);
+    let result = engine::resolve_forward_with_selector(
+        &document.path,
+        &source.file,
+        source.line,
+        column,
+        engine::ForwardSource::default(),
+        |_, candidates, hint, anchor| {
+            // A source line can span several PDF lines; take the one holding the cursor's word.
+            Ok(candidates
+                .iter()
+                .filter_map(|candidate| {
+                    let page = candidate.page.checked_sub(1)? as usize;
+                    document.ensure_page_text(page).ok()?;
+                    let rect = search_rect(candidate.rect);
+                    let (score, _) = best_word(document.pages.get(page)?, &rect, hint)?;
+                    Some((score, *candidate))
+                })
+                .max_by_key(|(score, _)| *score)
+                .map_or(anchor, |(_, candidate)| candidate))
+        },
+    )
+    .map_err(|error| anyhow::anyhow!("SyncTeX: {error}"))?;
+    let page = result
+        .page
+        .checked_sub(1)
+        .context("SyncTeX page out of range")? as usize;
+    let content = document
+        .pages
+        .get(page)
+        .context("SyncTeX page out of range")?;
+    document.ensure_page_text(page)?;
+    let rect = search_rect(result.rect());
+    let words = result
+        .word
+        .as_ref()
+        .and_then(|hint| best_word(content, &rect, hint))
+        .map(|(_, word)| (word, word))
+        .or_else(|| words_in(content, &rect));
+    Ok(Target { page, rect, words })
+}
+
+fn search_rect(rect: engine::SearchRect) -> Rect {
+    Rect {
+        x: rect.left,
+        y: rect.top,
+        width: rect.right - rect.left,
+        height: rect.bottom - rect.top,
+    }
+}
+
+/// Vim reports byte columns; the SyncTeX engine counts characters.
+fn character_column(line: &str, byte_column: u32) -> u32 {
+    let mut byte = (byte_column.max(1) as usize - 1).min(line.len());
+    while !line.is_char_boundary(byte) {
+        byte -= 1;
+    }
+    line[..byte].chars().count() as u32 + 1
+}
+
+/// Whether a PDF word sits inside a SyncTeX box (baseline at the bottom edge).
+fn inside(word: &Rect, rect: &Rect) -> bool {
+    let center_x = word.x + word.width / 2.;
+    let center_y = word.y + word.height / 2.;
+    center_x >= rect.x - 1.
+        && center_x <= rect.x + rect.width + 1.
+        && center_y >= rect.y - 2.
+        && center_y <= rect.y + rect.height + 2.
+}
+
+fn words_in(page: &Page, rect: &Rect) -> Option<(usize, usize)> {
+    let mut found = page
+        .words
+        .iter()
+        .enumerate()
+        .filter(|(_, word)| inside(&word.rect, rect))
+        .map(|(index, _)| index);
+    let first = found.next()?;
+    Some((first, found.next_back().unwrap_or(first)))
+}
+
+fn normalized(token: &str) -> String {
+    token.chars().flat_map(char::to_lowercase).collect()
+}
+
+/// The PDF word inside `rect` that best matches the source word under the
+/// cursor, scored by how many of its neighbouring source words also match.
+fn best_word(page: &Page, rect: &Rect, hint: &engine::ForwardWord) -> Option<(usize, usize)> {
+    // Tokenize PDF words the way the engine tokenizes source, keeping each token's word.
+    let mut tokens: Vec<(String, usize)> = vec![];
+    for (index, word) in page.words.iter().enumerate() {
+        if inside(&word.rect, rect) {
+            for (_, token) in engine::words(&word.text) {
+                tokens.push((normalized(token), index));
+            }
+        }
+    }
+    let wanted: Vec<String> = hint.words.iter().map(|word| normalized(word)).collect();
+    let selected = wanted.get(hint.selected)?;
+    tokens
+        .iter()
+        .enumerate()
+        .filter(|(_, (token, _))| token == selected)
+        .map(|(at, (_, word))| {
+            let mut score = 1;
+            for (offset, source) in wanted.iter().enumerate() {
+                let Some(position) = (at + offset).checked_sub(hint.selected) else {
+                    continue;
+                };
+                if offset != hint.selected
+                    && tokens
+                        .get(position)
+                        .is_some_and(|(token, _)| token == source)
+                {
+                    score += 1;
+                }
+            }
+            (score, *word)
+        })
+        .max_by_key(|(score, _)| *score)
+}
+
+/// Parse `LINE:COLUMN:FILE` (COLUMN is a 1-based byte column, Vim's `col()`).
+pub fn parse_forward(argument: &str) -> Result<SourcePosition> {
+    let mut parts = argument.splitn(3, ':');
+    let (Some(line), Some(column), Some(file)) = (parts.next(), parts.next(), parts.next()) else {
+        bail!("Expected LINE:COLUMN:FILE");
+    };
+    let line: u32 = line.trim().parse().context("Invalid SyncTeX line")?;
+    let byte_column: u32 = column.trim().parse().context("Invalid SyncTeX column")?;
+    anyhow::ensure!(line > 0, "SyncTeX lines start at 1");
+    anyhow::ensure!(!file.is_empty(), "Missing TeX file");
+    Ok(SourcePosition {
+        file: PathBuf::from(file),
+        line,
+        column: 0,
+        byte_column: byte_column.max(1),
+    })
+}
+
+/// Run the configured editor command for `position`, without a shell.
+/// Placeholders: `%{file}`, `%{line}`, `%{column}` (1-based character column)
+/// and `%{byte_column}` (1-based byte column, Vim's `col()`).
+pub fn open_in_editor(template: &str, position: &SourcePosition) -> Result<()> {
+    let template = if template.trim().is_empty() {
+        DEFAULT_INVERSE_COMMAND
+    } else {
+        template
+    };
+    let arguments =
+        shlex::split(template).context("inverse_search_command has unbalanced quotes")?;
+    let file = position.file.to_string_lossy();
+    let arguments: Vec<String> = arguments
+        .iter()
+        .map(|argument| {
+            argument
+                .replace("%{file}", &file)
+                .replace("%{line}", &position.line.to_string())
+                .replace("%{column}", &position.column.to_string())
+                .replace("%{byte_column}", &position.byte_column.to_string())
+        })
+        .collect();
+    let (program, rest) = arguments
+        .split_first()
+        .context("inverse_search_command is empty")?;
+    let mut child = std::process::Command::new(program)
+        .args(rest)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .with_context(|| format!("Cannot run {program}"))?;
+    // Reap the editor helper when it exits.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn word(text: &str, x: f32, y: f32) -> Word {
+        Word {
+            text: text.into(),
+            rect: Rect {
+                x,
+                y,
+                width: 10. * text.chars().count() as f32,
+                height: 10.,
+            },
+        }
+    }
+
+    #[test]
+    fn click_context_joins_the_line_and_points_at_the_character() {
+        let words = vec![
+            word("Title", 0., 0.),
+            word("the", 0., 20.),
+            word("quick", 40., 20.),
+            word("fox", 100., 20.),
+            word("next", 0., 40.),
+        ];
+        // Third character of "quick".
+        assert_eq!(click_context(&words, 2, 65.), ("the quick fox".into(), 6));
+        assert_eq!(click_context(&words, 0, 1.), ("Title".into(), 0));
+    }
+
+    #[test]
+    fn byte_columns_become_character_columns() {
+        assert_eq!(character_column("abc", 1), 1);
+        assert_eq!(character_column("abc", 3), 3);
+        assert_eq!(character_column("héllo", 4), 3);
+        assert_eq!(character_column("héllo", 3), 2);
+        assert_eq!(character_column("ab", 99), 3);
+    }
+
+    #[test]
+    fn forward_word_prefers_the_occurrence_with_matching_neighbours() {
+        let page = Page {
+            width: 600.,
+            height: 800.,
+            words: vec![
+                word("the", 0., 100.),
+                word("cat", 40., 100.),
+                word("saw", 80., 100.),
+                word("the", 120., 100.),
+                word("dog.", 160., 100.),
+                word("the", 0., 300.),
+            ]
+            .into(),
+            links: vec![].into(),
+        };
+        let rect = Rect {
+            x: 0.,
+            y: 98.,
+            width: 400.,
+            height: 10.,
+        };
+        let hint = engine::ForwardWord {
+            words: vec!["saw".into(), "the".into(), "dog".into()],
+            selected: 1,
+        };
+        assert_eq!(best_word(&page, &rect, &hint), Some((3, 3)));
+        assert_eq!(words_in(&page, &rect), Some((0, 4)));
+    }
+
+    #[test]
+    fn forward_arguments_keep_colons_in_paths() {
+        let position = parse_forward("12:5:/tmp/a:b.tex").unwrap();
+        assert_eq!(position.line, 12);
+        assert_eq!(position.byte_column, 5);
+        assert_eq!(position.file, PathBuf::from("/tmp/a:b.tex"));
+        assert!(parse_forward("x:1:a.tex").is_err());
+        assert!(parse_forward("3:1").is_err());
+    }
+
+    #[test]
+    fn default_inverse_command_is_one_lua_chunk_then_quit() {
+        let arguments = shlex::split(DEFAULT_INVERSE_COMMAND).unwrap();
+        assert_eq!(arguments.len(), 6);
+        assert_eq!(arguments[..3], ["nvim", "--headless", "-c"]);
+        assert_eq!(arguments[4..], ["-c", "qa!"]);
+        let lua = &arguments[3];
+        assert!(lua.starts_with("lua pcall(function() "));
+        for placeholder in ["%{line}", "%{byte_column}", "[==[%{file}]==]"] {
+            assert_eq!(lua.matches(placeholder).count(), 1, "{placeholder}");
+        }
+        // Preference values end at " #".
+        assert!(!DEFAULT_INVERSE_COMMAND.contains(" #"));
+    }
+}

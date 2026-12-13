@@ -518,7 +518,7 @@ impl Reader {
             page_bounds: BTreeMap::new(),
             generation: 0,
             open_generation: 0,
-            status: "Open a PDF or EPUB with Ctrl+O".into(),
+            status: "Open a PDF, EPUB or DjVu with Ctrl+O".into(),
             prompt: None,
             input: TextBuffer::default(),
             panel: None,
@@ -1322,7 +1322,7 @@ impl Reader {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Open PDF or EPUB".into()),
+            prompt: Some("Open PDF, EPUB or DjVu".into()),
         });
         cx.spawn(async move |this, cx| {
             let result = paths.await;
@@ -2437,6 +2437,108 @@ impl Reader {
             self.set_status("No matches".into());
         }
         cx.notify();
+    }
+
+    /// Ctrl+click on a PDF compiled with SyncTeX: open the clicked word's
+    /// source in the editor. False when the document has no SyncTeX data.
+    fn synctex_inverse(
+        &mut self,
+        page: usize,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(doc) = &self.document else {
+            return false;
+        };
+        if doc.djvu.is_some() || doc.reflowable || !omapdf::synctex::available(&doc.path) {
+            return false;
+        }
+        let Some(point) = self.page_point(page, position) else {
+            return false;
+        };
+        let reply = omapdf::synctex::inverse(doc, page, point);
+        let command = self.config.value("inverse_search_command");
+        cx.spawn(async move |this, cx| {
+            let opened = reply
+                .recv_async()
+                .await
+                .unwrap_or_else(|| Err(anyhow::anyhow!("SyncTeX stopped")))
+                .and_then(|source| omapdf::synctex::open_in_editor(&command, &source));
+            if let Err(error) = opened {
+                let _ = this.update(cx, |this, cx| {
+                    this.set_status(format!("{error:#}"));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        true
+    }
+
+    /// `synctex_forward LINE:COLUMN:FILE`: show and highlight where a TeX
+    /// source position appears in the PDF.
+    fn synctex_forward(&mut self, argument: &str, cx: &mut Context<Self>) {
+        let Some(doc) = &self.document else {
+            self.set_status("SyncTeX: no document is open".into());
+            return;
+        };
+        let source = match omapdf::synctex::parse_forward(argument) {
+            Ok(source) => source,
+            Err(error) => {
+                self.set_status(format!("Usage: synctex_forward LINE:COLUMN:FILE ({error})"));
+                return;
+            }
+        };
+        let id = doc.id.clone();
+        let reply = omapdf::synctex::forward(doc, source);
+        cx.spawn(async move |this, cx| {
+            let target = reply
+                .recv_async()
+                .await
+                .unwrap_or_else(|| Err(anyhow::anyhow!("SyncTeX stopped")));
+            let _ = this.update(cx, |this, cx| {
+                // The document may have reloaded meanwhile; its words would differ.
+                if this.document.as_ref().is_none_or(|doc| doc.id != id) {
+                    return;
+                }
+                match target {
+                    Ok(target) => {
+                        this.goto(target.page, true, cx);
+                        this.selection_page = Some(target.page);
+                        this.selection_end_page = None;
+                        this.selection = target.words;
+                        this.focus_rect(target.page, target.rect);
+                    }
+                    Err(error) => this.set_status(format!("{error:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Scroll so `rect` on `page` sits 40% down the viewport.
+    fn focus_rect(&mut self, page: usize, rect: omapdf::document::Rect) {
+        let Some(content) = self.document.as_ref().and_then(|doc| doc.pages.get(page)) else {
+            return;
+        };
+        let display = self
+            .geometry
+            .as_ref()
+            .and_then(|layout| layout.pages.iter().find(|p| p.page == page))
+            .map(|p| p.width)
+            .unwrap_or(self.display_width);
+        let factor = display / content.width / self.display_width;
+        let center = self.viewport_size[1] * 0.4 / self.display_width;
+        self.tracking_scroll = false;
+        self.pending_offset = Some([
+            if self.config.layout == LayoutMode::Horizontal {
+                -(rect.x * factor - 0.12).max(0.)
+            } else {
+                0.
+            },
+            -(rect.y * factor - center).max(0.),
+        ]);
     }
 
     fn focus_word(&mut self, index: usize) {
@@ -3626,6 +3728,7 @@ impl Reader {
             "toggle_highlight" => self.show_highlights = !self.show_highlights,
             "toggle_statusbar" => self.show_statusbar = !self.show_statusbar,
             "set_status_string" => self.set_status(argument.into()),
+            "synctex_forward" => self.synctex_forward(argument, cx),
             "clear_status_string" => self.status.clear(),
             "close_overview" => {
                 self.close_preview();
@@ -5239,7 +5342,11 @@ impl Reader {
         }
         let (path, page) = target.rsplit_once('#').unwrap_or((target, ""));
         let page = page.parse::<usize>().ok().map(|p| p.saturating_sub(1));
-        if path.to_lowercase().ends_with(".pdf") || path.to_lowercase().ends_with(".epub") {
+        let lower = path.to_lowercase();
+        if [".pdf", ".epub", ".djvu", ".djv"]
+            .iter()
+            .any(|extension| lower.ends_with(extension))
+        {
             if let Some(doc) = &self.document {
                 let path = doc
                     .path
@@ -5712,8 +5819,11 @@ impl Reader {
                     this.region_selection = None;
                     let word = this.word_at(page_index, event.position);
                     if event.modifiers.control {
-                        if let Some((page, word)) = word
-                            .and_then(|word| this.document.as_ref()?.smart_target(page_index, word))
+                        // SyncTeX inverse search when the PDF has SyncTeX data, else smart jump.
+                        if !this.synctex_inverse(page_index, event.position, cx)
+                            && let Some((page, word)) = word.and_then(|word| {
+                                this.document.as_ref()?.smart_target(page_index, word)
+                            })
                         {
                             this.goto(page, true, cx);
                             this.selection_page = Some(page);
@@ -6908,7 +7018,7 @@ impl Render for Reader {
                 )
                 .child(self.tool(
                     "welcome-open",
-                    "Open PDF or EPUB",
+                    "Open PDF, EPUB or DjVu",
                     "open_document",
                     false,
                     cx,
@@ -7094,7 +7204,7 @@ impl Render for Reader {
                     ))
                     .child(self.tool(
                         "open-button",
-                        "Open PDF or EPUB · Ctrl+O",
+                        "Open PDF, EPUB or DjVu · Ctrl+O",
                         "open_document",
                         false,
                         cx,

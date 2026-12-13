@@ -219,6 +219,8 @@ pub struct Document {
     pub reflowable: bool,
     pub epub_options: EpubOptions,
     pub author: String,
+    /// The DjVu decoder, for DjVu files; every other format goes through MuPDF.
+    pub djvu: Option<crate::djvu::Djvu>,
     indexing: Arc<parking_lot::Mutex<()>>,
     password: Option<Arc<Password>>,
 }
@@ -394,6 +396,7 @@ impl Document {
         )
     }
     pub(crate) fn reopen_native(&self, access: &NativeAccess<'_>) -> Result<mupdf::Document> {
+        anyhow::ensure!(self.djvu.is_none(), "Not available for DjVu documents");
         open_native(
             &self.path,
             self.epub_options,
@@ -432,6 +435,9 @@ impl Document {
             &serde_json::to_vec(&options)?,
             cache.as_deref(),
         )?;
+        if crate::djvu::is_djvu(&path) {
+            return Self::open_djvu(path, revision, content_id);
+        }
         let access = native_access(options)?;
         let native = open_native(&path, options, &access, password.as_deref())
             .with_context(|| format!("Cannot read {}", path.display()))?;
@@ -578,8 +584,68 @@ impl Document {
             reflowable,
             epub_options: options,
             author,
+            djvu: None,
             indexing: Default::default(),
         })
+    }
+    fn open_djvu(path: PathBuf, revision: crate::reload::Revision, id: String) -> Result<Self> {
+        let djvu = crate::djvu::Djvu::open(&path)?;
+        let total = djvu.page_count();
+        anyhow::ensure!(
+            total <= 100_000,
+            "Document has no pages or exceeds the page limit"
+        );
+        let mut pages = Vec::with_capacity(total);
+        for index in 0..total {
+            let (width, height) = djvu.page_size(index)?;
+            anyhow::ensure!(
+                width.is_finite() && height.is_finite() && width > 0. && height > 0.,
+                "Invalid page geometry"
+            );
+            pages.push(Page {
+                width,
+                height,
+                words: SharedVec::default(),
+                links: SharedVec::default(),
+            });
+        }
+        // Text layers are decoded lazily, like PDF pages; the first one now.
+        Self::extract_djvu(&djvu, 0, &pages[0])?;
+        let (title, author) = djvu.metadata();
+        let title = title.unwrap_or_else(|| {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        });
+        let outline = djvu.outline();
+        anyhow::ensure!(
+            crate::reload::Revision::read(&path)? == revision,
+            "Document changed while opening; waiting for a complete write"
+        );
+        Ok(Self {
+            password: None,
+            path,
+            id,
+            title,
+            pages,
+            outline,
+            revision,
+            reflowable: false,
+            epub_options: EpubOptions::default(),
+            author,
+            djvu: Some(djvu),
+            indexing: Default::default(),
+        })
+    }
+    fn extract_djvu(djvu: &crate::djvu::Djvu, index: usize, output: &Page) -> Result<()> {
+        if output.words.ready() && output.links.ready() {
+            return Ok(());
+        }
+        let words = djvu.words(index)?;
+        output.links.set(vec![]);
+        output.words.set(words);
+        Ok(())
     }
     pub fn text_ready(&self, page: usize) -> bool {
         self.pages
@@ -592,6 +658,13 @@ impl Document {
     pub fn ensure_page_text(&self, page: usize) -> Result<()> {
         if self.text_ready(page) {
             return Ok(());
+        }
+        if let Some(djvu) = &self.djvu {
+            return Self::extract_djvu(
+                djvu,
+                page,
+                self.pages.get(page).context("Page out of range")?,
+            );
         }
         let access = native_access(self.epub_options)?;
         let native = open_native(
@@ -642,6 +715,15 @@ impl Document {
             None
         };
         if done() {
+            return Ok(());
+        }
+        if let Some(djvu) = &self.djvu {
+            for index in range {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                Self::extract_djvu(djvu, index, &self.pages[index])?;
+            }
             return Ok(());
         }
         let native = {

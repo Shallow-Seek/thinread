@@ -290,6 +290,25 @@ impl Workspace {
     }
 
     pub fn receive(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
+        // SyncTeX forward search reuses the tab showing the PDF, and leaves the
+        // keyboard focus with the editor.
+        if let Some(file) = &request.file
+            && request
+                .commands
+                .iter()
+                .any(|command| command.trim_start().starts_with("synctex_forward "))
+            && let Some(index) = self
+                .tabs
+                .iter()
+                .position(|(reader, _)| reader.read(cx).tab_path() == Some(file))
+        {
+            self.activate(index, window, cx);
+            let _ = self.tabs[index].1.send(Request {
+                file: None,
+                ..request
+            });
+            return;
+        }
         if request.file.is_none() {
             let _ = self.tabs[self.active].1.send(request);
         } else {

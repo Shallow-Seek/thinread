@@ -86,7 +86,7 @@ These commands are available in the palette, keybindings and `--execute-command`
 | `next_page` | Navigate to the next/previous page. |
 | `next_state` | Go forward/backward in history. |
 | `next_tab` | Switch to the next document tab. |
-| `open` | Open a PDF or EPUB path in another tab or window. |
+| `open` | Open a PDF, EPUB or DjVu path in another tab or window. |
 | `open_document` | Open the file browser to open a document. |
 | `open_path` | Enter the path of a document to open. |
 | `open_prev_doc` | Choose a recently opened document. |
@@ -120,6 +120,7 @@ These commands are available in the palette, keybindings and `--execute-command`
 | `set_select_highlight_type` | Set the highlight type used in select highlight mode. |
 | `set_status_string` | Set a message to be displayed in Omapdf's statusbar. |
 | `settings` | Edit reader preferences. |
+| `synctex_forward` | Show and highlight where a TeX source position appears (SyncTeX forward search). Argument: LINE:COLUMN:FILE, with COLUMN a 1-based byte column. |
 | `toggle_dark_mode` | Switch between light/dark colorschemes. |
 | `toggle_fullscreen` | Toggle fullscreen mode. |
 | `toggle_highlight` | Show or hide saved highlights in the reader. |

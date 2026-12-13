@@ -285,7 +285,7 @@ fn read_native(
 
 pub fn read(doc: &Document, colors: &[u32; 26]) -> Result<Imported> {
     ensure!(
-        !doc.reflowable,
+        !doc.reflowable && doc.djvu.is_none(),
         "PDF annotation import is available for PDF documents"
     );
     let _access = crate::document::native_access(doc.epub_options)?;
@@ -401,7 +401,7 @@ pub fn embed(
     destination: &Path,
 ) -> Result<(usize, usize)> {
     ensure!(
-        !doc.reflowable,
+        !doc.reflowable && doc.djvu.is_none(),
         "Embedding annotations is available for PDF documents"
     );
     ensure!(
