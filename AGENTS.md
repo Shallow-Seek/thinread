@@ -78,7 +78,12 @@ new release, update `pkgver`, the checksums and the patch together.
 editors run beside texlab. It never compiles a project until the user runs
 its code action "Thinread: start live preview" (documents can run Lua);
 started projects are listed in `live-projects.json` beside the library and
-restart when one of their files opens. The LSP process hosts the realtime-tex
+restart when one of their files opens. The start command
+(`thinread.live.start`) may carry a 1-based line and byte column after the
+URI: the preview then opens there, as a forward search. The user's Neovim maps
+VimTeX's `<localleader>lv` to it (an `LspAttach` autocmd in `lspconfig.lua`),
+so `\lv` shows the live preview at the cursor; `:VimtexView` still shows the
+compiled PDF. The LSP process hosts the realtime-tex
 session (a pinned submodule, `third_party/realtime-tex`: run
 `git submodule update --init` after cloning), builds into
 `~/.cache/thinread/live/`, and tells the reader to show or reload the layout

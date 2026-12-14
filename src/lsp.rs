@@ -5,6 +5,10 @@
 //! It offers two code actions, "start" and "stop live preview". Starting
 //! remembers the project (see [`crate::live::Projects`]), so opening one of its
 //! files later starts the preview again without asking.
+//!
+//! The start command takes the URI and, optionally, a 1-based line and byte
+//! column: the preview then opens at that source position, as a forward
+//! search would (Neovim's `<localleader>lv` passes the cursor).
 use crate::{
     ipc::Request,
     live::{self, Projects},
@@ -92,11 +96,47 @@ fn uri_path(uri: &str) -> Option<PathBuf> {
 }
 
 /// A running preview: the session and the thread forwarding its layouts.
+/// A source position to show once the preview is on screen.
+#[derive(Clone, Debug, PartialEq)]
+struct Jump {
+    line: u32,
+    column: u32,
+    file: PathBuf,
+}
+
+impl Jump {
+    /// `[uri, line, column]`: the position, when the line is given.
+    fn from_arguments(file: &Path, arguments: &[Value]) -> Option<Self> {
+        let number = |index: usize| {
+            arguments
+                .get(index)
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+        };
+        Some(Self {
+            line: number(1).filter(|&line| line > 0)?,
+            column: number(2).unwrap_or(1).max(1),
+            file: file.to_path_buf(),
+        })
+    }
+
+    /// LINE:COLUMN:FILE, as `--synctex-forward` and its command take it.
+    fn position(&self) -> Option<String> {
+        let file = self
+            .file
+            .to_str()
+            .filter(|file| !file.contains([';', '\n']))?;
+        Some(format!("{}:{}:{file}", self.line, self.column))
+    }
+}
+
 struct Live {
     main: PathBuf,
     root: PathBuf,
     session: Arc<Mutex<Option<Arc<Session>>>>,
     show: Arc<AtomicBool>,
+    /// Where to open the preview the next time it is shown.
+    jump: Arc<Mutex<Option<Jump>>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -143,14 +183,26 @@ impl Reader {
         };
         let _ = crate::ipc::forward(&self.library(), &request);
     }
-    fn notify(&mut self, pdf: &Path, show: bool) {
+    /// Reloads the preview of `pdf`, or shows it when `show`, at `jump`.
+    fn notify(&mut self, pdf: &Path, show: bool, jump: Option<Jump>) {
         let request = Request {
             file: Some(pdf.to_path_buf()),
             page: None,
             commands: vec![if show { "live_open" } else { "live_reload" }.into()],
         };
+        let position = jump.as_ref().filter(|_| show).and_then(Jump::position);
         match crate::ipc::forward(&self.library(), &request) {
-            Ok(true) => {}
+            Ok(true) => {
+                // The forward search finds the live tab through its source map.
+                if let Some(position) = position {
+                    let request = Request {
+                        file: None,
+                        page: None,
+                        commands: vec![format!("synctex_forward {position}")],
+                    };
+                    let _ = crate::ipc::forward(&self.library(), &request);
+                }
+            }
             // No reader: start one for a preview the user asked to see, but
             // never reopen one the user closed while typing.
             Ok(false) | Err(_) if show => {
@@ -164,6 +216,9 @@ impl Reader {
                 if let Ok(executable) = std::env::current_exe() {
                     let mut command = std::process::Command::new(executable);
                     command.arg(pdf);
+                    if let Some(position) = position {
+                        command.arg("--synctex-forward").arg(position);
+                    }
                     if let Some(library) = &self.library {
                         command.arg("--library").arg(library);
                     }
@@ -201,15 +256,19 @@ impl Server {
         live::main_file(path, &text)
     }
 
-    fn start(&mut self, main: &Path, show: bool) {
+    /// Starts the preview of `main`; `show` puts it on screen (at `jump`)
+    /// as soon as there is a layout.
+    fn start(&mut self, main: &Path, show: bool, jump: Option<Jump>) {
         if let Some(index) = self.live_index(main) {
             if show {
                 let live = &self.lives[index];
+                *live.jump.lock() = jump;
                 live.show.store(true, Ordering::Release);
                 let pdf = live::layout_pdf(&live::build_dir(main).unwrap_or_default(), &live.main);
-                if pdf.is_file() {
+                if pdf.is_file() && live::source_map_path(&pdf).is_file() {
                     live.show.store(false, Ordering::Release);
-                    self.reader.lock().notify(&pdf, true);
+                    let jump = live.jump.lock().take();
+                    self.reader.lock().notify(&pdf, true, jump);
                 }
             }
             return;
@@ -219,10 +278,12 @@ impl Server {
         };
         let session = Arc::new(Mutex::new(None));
         let show_flag = Arc::new(AtomicBool::new(show));
+        let jump = Arc::new(Mutex::new(jump.filter(|_| show)));
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
             let (main, root) = (main.to_path_buf(), root.clone());
             let (session, show, stop) = (session.clone(), show_flag.clone(), stop.clone());
+            let jump = jump.clone();
             let documents = self.documents.clone();
             let output = self.output.clone();
             let reader = self.reader.clone();
@@ -230,7 +291,7 @@ impl Server {
                 .name("live-session".into())
                 .spawn(move || {
                     run_session(
-                        &main, &root, &session, &show, &stop, &documents, &output, &reader,
+                        &main, &root, &session, &show, &jump, &stop, &documents, &output, &reader,
                     )
                 })
                 .ok()
@@ -240,6 +301,7 @@ impl Server {
             root,
             session,
             show: show_flag,
+            jump,
             stop,
             thread,
         });
@@ -293,7 +355,8 @@ impl Server {
             show_message(&self.output, true, &format!("Thinread: {error:#}"));
         }
         if start {
-            self.start(&main, true);
+            let jump = Jump::from_arguments(&path, arguments);
+            self.start(&main, true, jump);
         } else {
             self.stop(&main);
         }
@@ -319,7 +382,7 @@ impl Server {
                     self.changed(&path, text);
                     let main = self.main_of(&path);
                     if self.projects.contains(&main) {
-                        self.start(&main, false);
+                        self.start(&main, false, None);
                     }
                 }
                 None
@@ -378,6 +441,7 @@ fn run_session(
     root: &Path,
     slot: &Mutex<Option<Arc<Session>>>,
     show: &AtomicBool,
+    jump: &Mutex<Option<Jump>>,
     stop: &AtomicBool,
     documents: &Mutex<HashMap<PathBuf, String>>,
     output: &Output,
@@ -505,7 +569,8 @@ fn run_session(
                     }
                     if pdf.is_file() {
                         let show = show.swap(false, Ordering::AcqRel);
-                        reader.lock().notify(&pdf, show);
+                        let jump = if show { jump.lock().take() } else { None };
+                        reader.lock().notify(&pdf, show, jump);
                         // Edits typed while the pass ran stay drawn.
                         if !overlays.is_empty() {
                             send_overlay(&mut overlays);
@@ -556,6 +621,17 @@ mod tests {
             Some(PathBuf::from("/home/a b/厄.tex"))
         );
         assert_eq!(uri_path("untitled:1"), None);
+    }
+
+    #[test]
+    fn reads_the_cursor_of_a_start_command() {
+        let file = Path::new("/doc/main.tex");
+        let uri = json!("file:///doc/main.tex");
+        assert_eq!(Jump::from_arguments(file, std::slice::from_ref(&uri)), None);
+        let jump = Jump::from_arguments(file, &[uri.clone(), json!(12), json!(5)]).unwrap();
+        assert_eq!(jump.position().as_deref(), Some("12:5:/doc/main.tex"));
+        let jump = Jump::from_arguments(file, &[uri, json!(3)]).unwrap();
+        assert_eq!(jump.position().as_deref(), Some("3:1:/doc/main.tex"));
     }
 
     #[test]

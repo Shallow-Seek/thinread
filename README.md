@@ -160,6 +160,24 @@ word.
   see [editors/zed/README.md](editors/zed/README.md)), then run the code action
   **Thinread: start live preview** in a `.tex` file.
 
+  In Neovim, register the server and, if you like, put the preview on
+  VimTeX's view key. The start command takes the cursor (1-based line and byte
+  column), so `\lv` opens the live preview at the word under the cursor:
+
+  ```lua
+  vim.lsp.config('thinread', { cmd = { 'thinread', '--lsp' }, filetypes = { 'tex' } })
+  vim.lsp.enable('thinread')
+  vim.api.nvim_create_autocmd('LspAttach', { callback = function(args)
+    local client = vim.lsp.get_client_by_id(args.data.client_id)
+    if not client or client.name ~= 'thinread' then return end
+    vim.keymap.set('n', '<localleader>lv', function()
+      local cursor = vim.api.nvim_win_get_cursor(0)
+      client:request('workspace/executeCommand', { command = 'thinread.live.start',
+        arguments = { vim.uri_from_bufnr(args.buf), cursor[1], cursor[2] + 1 } }, nil, args.buf)
+    end, { buffer = args.buf })
+  end })
+  ```
+
 ### Desktop and appearance
 
 - Native Wayland windows and GPU rendering through GPUI.
