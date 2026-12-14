@@ -69,11 +69,9 @@ impl Span {
                     let words = &page.words[range];
                     Some(Fragment {
                         page: index,
-                        text: words
-                            .iter()
-                            .map(|word| word.text.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" "),
+                        text: crate::document::join_words(
+                            words.iter().map(|word| word.text.as_str()),
+                        ),
                         rects: words.iter().map(|word| word.rect).collect(),
                     })
                 })

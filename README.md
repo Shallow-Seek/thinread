@@ -245,8 +245,8 @@ middle-click it to close the tab. Turn off **Settings → Appearance → Tab mar
 for a tab bar along the top instead, or turn off **Horizontal tabs** to list
 tabs in a column on the left.
 
-The toolbar is hidden by default; the page number and zoom level show briefly
-in the bottom-right corner when they change. Run `toggle_toolbar` or turn on
+The toolbar is hidden by default; the page number then stays in the
+bottom-right corner. Run `toggle_toolbar` or turn on
 **Settings → Appearance → Toolbar** to show it. Press `t` to open the sidebar,
 and use the buttons at its top to switch between the table of contents and
 page thumbnails (`toggle_contents` and `toggle_thumbnails` do the same). Launch Thinread without a file to
@@ -330,8 +330,9 @@ Mouse-wheel scrolling uses a short, crisp animation by default. Enable
 **Settings → Scrolling → Classic mouse-wheel glide** to restore the original
 longer animation. Under **Settings → Appearance**, **Page separators** adds thin
 lines between pages and **Scrollbar** enables click and drag navigation.
-Both appearance options default to off. The scrollbar follows horizontal strip
-layouts horizontally.
+Both appearance options default to off. The scrollbar is a thumb with no track
+that appears while you scroll or move the pointer to the window's right edge,
+then fades out. It follows horizontal strip layouts along the bottom edge.
 
 These options can also be saved with `set_preference wheel_scroll_glide 1`,
 `set_preference page_separators 1`, and `set_preference scrollbar 1`.

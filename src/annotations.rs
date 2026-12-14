@@ -205,14 +205,14 @@ fn read_native(
                         continue;
                     }
                     if extract_text && words.is_none() {
-                        words = Some(page.words(Default::default())?);
+                        words = Some(crate::document::Document::page_words(&page, origin)?);
                     }
                     let selected = words
                         .as_deref()
                         .unwrap_or_default()
                         .iter()
                         .filter(|word| {
-                            let r = local_rect(word.bounds, origin);
+                            let r = word.rect;
                             rects.iter().any(|area| {
                                 let x = r.x + r.width / 2.;
                                 let y = r.y + r.height / 2.;
@@ -222,9 +222,8 @@ fn read_native(
                                     && y <= area.y + area.height + 0.5
                             })
                         })
-                        .map(|word| word.text.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" ");
+                        .map(|word| word.text.as_str());
+                    let selected = crate::document::join_words(selected);
                     let contents = annotation.contents()?.unwrap_or("").to_owned();
                     let kind = annotation
                         .object()

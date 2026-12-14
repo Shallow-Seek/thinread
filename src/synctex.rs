@@ -338,15 +338,29 @@ fn normalized(token: &str) -> String {
 /// The PDF word inside `rect` that best matches the source word under the
 /// cursor, scored by how many of its neighbouring source words also match.
 fn best_word(page: &Page, rect: &Rect, hint: &engine::ForwardWord) -> Option<(usize, usize)> {
-    // Tokenize PDF words the way the engine tokenizes source, keeping each token's word.
-    let mut tokens: Vec<(String, usize)> = vec![];
+    // Tokenize PDF words the way the engine tokenizes source, keeping each
+    // token's first word. Join them first: CJK text has one word per
+    // character, and the engine reads a run of characters as one token.
+    let mut text = String::new();
+    let mut owners: Vec<(usize, usize)> = vec![];
+    let mut previous: Option<&str> = None;
     for (index, word) in page.words.iter().enumerate() {
         if inside(&word.rect, rect) {
-            for (_, token) in engine::words(&word.text) {
-                tokens.push((normalized(token), index));
+            if previous.is_some_and(|previous| !crate::document::glued(previous, &word.text)) {
+                text.push(' ');
             }
+            owners.push((text.len(), index));
+            text.push_str(&word.text);
+            previous = Some(&word.text);
         }
     }
+    let tokens: Vec<(String, usize)> = engine::words(&text)
+        .into_iter()
+        .map(|(start, token)| {
+            let owner = owners[owners.partition_point(|(at, _)| *at <= start) - 1].1;
+            (normalized(token), owner)
+        })
+        .collect();
     let wanted: Vec<String> = hint.words.iter().map(|word| normalized(word)).collect();
     let selected = wanted.get(hint.selected)?;
     tokens

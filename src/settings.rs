@@ -60,7 +60,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "scrollbar",
         title: "Scrollbar",
-        description: "Show a draggable document scrollbar",
+        description: "A draggable thumb at the edge, shown while scrolling or pointing at the edge",
         section: "Appearance",
         kind: Kind::Toggle,
     },
@@ -288,7 +288,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "sidebar_width",
         title: "Sidebar width",
-        description: "Width of the contents and thumbnails sidebar (pixels)",
+        description: "Pixels. Drag the sidebar's right edge to change it; double-click the edge for 260",
         section: "Appearance",
         kind: Kind::Number {
             min: 160.,

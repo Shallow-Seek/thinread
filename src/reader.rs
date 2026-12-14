@@ -243,15 +243,20 @@ pub struct Reader {
     thumbnails: BTreeMap<usize, (u32, Arc<RenderImage>)>,
     thumbnail_tasks: BTreeMap<usize, (u32, Task<()>)>,
     thumbnail_look: Option<omapdf::raster::Look>,
-    /// Pointer height and box height when a drag of the search box's bottom
-    /// edge began.
-    search_resize: Option<(f32, f32)>,
+    /// A drag of the search box's bottom edge or the sidebar's right edge.
+    edge_drag: Option<EdgeDrag>,
     /// Where the search box was last painted, so the wheel scrolls the
     /// document everywhere else.
     search_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// The page and zoom labels last shown, and when they changed, for the
     /// corner label that replaces the hidden toolbar.
-    position_flash: (String, String, Option<std::time::Instant>),
+    /// When the scrollbar last had a reason to show: a scroll, or the pointer
+    /// at the window's edge. It fades out afterwards.
+    scrollbar_seen: Option<std::time::Instant>,
+    /// The scroll offset at the last frame, to notice scrolling.
+    scrollbar_offset: [f32; 2],
+    /// A wake-up for when the scrollbar should start fading.
+    scrollbar_wake: Option<(std::time::Instant, Task<()>)>,
     matches: Vec<(usize, usize, usize)>,
     match_index: usize,
     selection: Option<(usize, usize)>,
@@ -331,6 +336,20 @@ fn save_viewport_hint(hint: ViewportHint) {
 
 const TOOLBAR_HEIGHT: f32 = 36.;
 
+const SIDEBAR_MIN: f32 = 160.;
+const SIDEBAR_MAX: f32 = 600.;
+const SIDEBAR_DEFAULT: f32 = 260.;
+
+/// A drag of a resizable edge, with where the pointer and the size were when
+/// it began.
+#[derive(Clone, Copy, PartialEq)]
+enum EdgeDrag {
+    /// The search box's bottom edge: pointer y and box height.
+    Search { pointer: f32, start: f32 },
+    /// The sidebar's right edge: pointer x and sidebar width.
+    Sidebar { pointer: f32, start: f32 },
+}
+
 const SEARCH_FIELD_HEIGHT: f32 = 34.;
 const SEARCH_PADDING: f32 = 8.;
 const SEARCH_ROW_HEIGHT: f32 = 30.;
@@ -342,6 +361,55 @@ const SEARCH_DEFAULT_HEIGHT: f32 = 400.;
 
 /// A saved search height below the midpoint between one line and two result
 /// rows shows only the input line.
+/// A search result with some context: the text, where the match starts in
+/// it and how long the match is, in bytes. Context is counted in characters
+/// so a line of Chinese, one word per character, gets as much as English.
+fn search_snippet(
+    words: &[omapdf::document::Word],
+    start: usize,
+    end: usize,
+) -> (String, usize, usize) {
+    use omapdf::document::{glued, join_words};
+    let text = |range: Range<usize>| join_words(words[range].iter().map(|w| w.text.as_str()));
+    let mut first = start;
+    let mut length = 0;
+    while first > 0 && length < 24 && start - first < 8 {
+        first -= 1;
+        length += words[first].text.chars().count();
+    }
+    let mut last = end;
+    length = 0;
+    while last < words.len() && length < 72 && last - end < 16 {
+        length += words[last].text.chars().count();
+        last += 1;
+    }
+    let (before, matched, after) = (text(first..start), text(start..end), text(end..last));
+    let space =
+        |a: Option<&omapdf::document::Word>, b: Option<&omapdf::document::Word>| match (a, b) {
+            (Some(a), Some(b)) if !glued(&a.text, &b.text) => " ",
+            _ => "",
+        };
+    let lead = format!(
+        "{before}{}",
+        space(
+            start
+                .checked_sub(1)
+                .and_then(|i| words.get(i))
+                .filter(|_| first < start),
+            words.get(start)
+        )
+    );
+    let tail = space(
+        words.get(end.saturating_sub(1)).filter(|_| end > start),
+        words.get(end).filter(|_| last > end),
+    );
+    (
+        format!("{lead}{matched}{tail}{after}"),
+        lead.len(),
+        matched.len(),
+    )
+}
+
 fn search_collapsed(height: f32) -> bool {
     height < (SEARCH_COLLAPSED_HEIGHT + SEARCH_MIN_EXPANDED) / 2.
 }
@@ -364,13 +432,16 @@ fn search_box_top(reader_height: f32) -> f32 {
 }
 
 /// Fully visible for a moment after a change, then a short fade.
+const FLASH_HOLD: f32 = 1.2;
+const FLASH_FADE: f32 = 0.4;
+
+/// Opacity of something shown briefly: fully visible for `FLASH_HOLD`
+/// seconds, then fading out over `FLASH_FADE`.
 fn flash_opacity(elapsed: f32) -> f32 {
-    const HOLD: f32 = 1.2;
-    const FADE: f32 = 0.4;
-    if elapsed >= HOLD + FADE {
+    if elapsed >= FLASH_HOLD + FLASH_FADE {
         return 0.;
     }
-    (1. - (elapsed - HOLD) / FADE).clamp(0., 1.)
+    (1. - (elapsed - FLASH_HOLD) / FLASH_FADE).clamp(0., 1.)
 }
 
 /// Space the workspace's tabs take from a reader: a bar on top, a column on
@@ -653,9 +724,11 @@ impl Reader {
             thumbnails: BTreeMap::new(),
             thumbnail_tasks: BTreeMap::new(),
             thumbnail_look: None,
-            search_resize: None,
+            edge_drag: None,
             search_bounds: Default::default(),
-            position_flash: (String::new(), String::new(), None),
+            scrollbar_seen: None,
+            scrollbar_offset: [0., 0.],
+            scrollbar_wake: None,
             matches: vec![],
             match_index: 0,
             selection: None,
@@ -1388,7 +1461,7 @@ impl Reader {
 
     fn sidebar_width(&self) -> f32 {
         if self.sidebar_open && self.document.is_some() {
-            self.config.sidebar_width.clamp(160., 600.)
+            self.config.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
         } else {
             0.
         }
@@ -1442,6 +1515,8 @@ impl Reader {
         self.thumbnails.clear();
         self.page_jump = None;
         self.overlays.get_mut().clear_transient();
+        // Another tab names the window now; name it again when shown.
+        self.last_window_title.clear();
     }
     pub fn focus_tab(&self, window: &mut Window) {
         self.focus.focus(window);
@@ -2476,20 +2551,62 @@ impl Reader {
 
     /// Opacity of the corner label that stands in for the hidden toolbar: it
     /// appears when the page or zoom changes and fades out after a moment.
-    fn position_flash_opacity(&mut self, position: &str, zoom: &str) -> f32 {
-        if self.show_toolbar || position.is_empty() {
-            return 0.;
-        }
+    /// Whether the pointer is at the edge where the scrollbar lives.
+    fn near_scrollbar(&self, position: Point<Pixels>) -> bool {
+        let [left, top] = self.viewport_origin;
+        let [width, height] = self.viewport_size;
+        let (x, y) = (f32::from(position.x) - left, f32::from(position.y) - top);
+        let inside = (0. ..=width).contains(&x) && (0. ..=height).contains(&y);
+        inside
+            && if self.config.layout == LayoutMode::Horizontal {
+                y >= height - 20.
+            } else {
+                x >= width - 20.
+            }
+    }
+
+    /// The scrollbar's opacity: shown while scrolling, dragging or with the
+    /// pointer at the edge, then faded out. Schedules the frames it needs.
+    fn scrollbar_opacity(&mut self, window: &Window, cx: &mut Context<Self>) -> f32 {
         let now = std::time::Instant::now();
-        if self.position_flash.0 != position || self.position_flash.1 != zoom {
-            self.position_flash = (position.to_string(), zoom.to_string(), Some(now));
+        let offset = self.scroll.offset();
+        let offset = [f32::from(offset.x), f32::from(offset.y)];
+        if offset != self.scrollbar_offset {
+            self.scrollbar_offset = offset;
+            self.scrollbar_seen = Some(now);
         }
-        let Some(since) = self.position_flash.2 else {
+        if self.scrollbar_grab.is_some() || self.near_scrollbar(window.mouse_position()) {
+            self.scrollbar_seen = Some(now);
+        }
+        let Some(seen) = self.scrollbar_seen else {
             return 0.;
         };
-        let opacity = flash_opacity(now.duration_since(since).as_secs_f32());
+        let elapsed = now.duration_since(seen).as_secs_f32();
+        let opacity = flash_opacity(elapsed);
         if opacity == 0. {
-            self.position_flash.2 = None;
+            self.scrollbar_seen = None;
+        } else if elapsed < FLASH_HOLD {
+            // Sleep until the fade starts rather than drawing every frame.
+            let fade = seen + std::time::Duration::from_secs_f32(FLASH_HOLD);
+            if self
+                .scrollbar_wake
+                .as_ref()
+                .is_none_or(|(at, _)| *at > fade || fade.duration_since(*at).as_millis() > 100)
+            {
+                let executor = cx.background_executor().clone();
+                let delay = fade.saturating_duration_since(now);
+                let task = cx.spawn(async move |this, cx| {
+                    executor.timer(delay).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.scrollbar_wake = None;
+                        cx.notify();
+                    });
+                });
+                self.scrollbar_wake = Some((fade, task));
+            }
+        } else {
+            self.ui_animating = true;
+            self.request_scroll_frame(window, cx);
         }
         opacity
     }
@@ -4792,11 +4909,7 @@ impl Reader {
                 if let Some(doc) = &self.document {
                     for &(page, start, end) in &self.matches {
                         let words = &doc.pages[page].words;
-                        let snippet = words[start.saturating_sub(4)..(end + 6).min(words.len())]
-                            .iter()
-                            .map(|w| w.text.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" ");
+                        let snippet = search_snippet(words, start, end).0;
                         rows.push((
                             format!("p{} · {snippet}", page + 1),
                             Some(Location {
@@ -6460,24 +6573,10 @@ impl Reader {
                             .filter_map(|index| {
                                 let &(page, start, end) = this.matches.get(index)?;
                                 let content = &this.document.as_ref()?.pages[page];
-                                let join = |words: &[omapdf::document::Word]| {
-                                    words
-                                        .iter()
-                                        .map(|w| w.text.as_str())
-                                        .collect::<Vec<_>>()
-                                        .join(" ")
-                                };
-                                let before = join(&content.words[start.saturating_sub(4)..start]);
-                                let matched = join(&content.words[start..end]);
-                                let after =
-                                    join(&content.words[end..(end + 12).min(content.words.len())]);
+                                let (snippet, lead, matched) =
+                                    search_snippet(&content.words, start, end);
                                 let theme = &this.appearance;
                                 let hover = theme.surface;
-                                let lead = if before.is_empty() {
-                                    0
-                                } else {
-                                    before.len() + 1
-                                };
                                 Some(
                                     div()
                                         .id(("search-result", index))
@@ -6511,23 +6610,16 @@ impl Reader {
                                                 .whitespace_nowrap()
                                                 .text_ellipsis()
                                                 .text_sm()
-                                                .child(
-                                                    StyledText::new(
-                                                        [before.as_str(), &matched, &after]
-                                                            .into_iter()
-                                                            .filter(|part| !part.is_empty())
-                                                            .collect::<Vec<_>>()
-                                                            .join(" "),
-                                                    )
-                                                    .with_highlights([(
-                                                        lead..lead + matched.len(),
+                                                .child(StyledText::new(snippet).with_highlights([
+                                                    (
+                                                        lead..lead + matched,
                                                         HighlightStyle {
                                                             color: Some(rgb(theme.accent).into()),
                                                             font_weight: Some(FontWeight::SEMIBOLD),
                                                             ..Default::default()
                                                         },
-                                                    )]),
-                                                ),
+                                                    ),
+                                                ])),
                                         )
                                         .on_click(cx.listener(
                                             move |this, event: &ClickEvent, window, cx| {
@@ -6863,7 +6955,7 @@ impl Reader {
     fn sidebar(&mut self, width: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.appearance.clone();
         let body = match self.sidebar_mode {
-            SidebarMode::Contents => self.sidebar_contents(cx),
+            SidebarMode::Contents => self.sidebar_contents(width, cx),
             SidebarMode::Thumbnails => self.sidebar_thumbnails(width, window, cx),
         };
         let button = |id: &'static str,
@@ -6900,7 +6992,13 @@ impl Reader {
                 }))
         };
         let contents = self.sidebar_mode == SidebarMode::Contents;
-        let header = div()
+        let foldable = contents
+            && !self.config.flat_toc
+            && self
+                .document
+                .as_ref()
+                .is_some_and(|doc| doc.outline.iter().any(|entry| entry.depth > 0));
+        let mut header = div()
             .h(px(34.))
             .flex_shrink_0()
             .px_2()
@@ -6925,17 +7023,38 @@ impl Reader {
                 "toggle_thumbnails",
                 cx,
             ))
-            .child(div().flex_1())
-            .child(button(
-                "sidebar-close",
-                "Close sidebar · t",
-                "icons/x.svg",
-                false,
-                "toggle_sidebar",
-                cx,
-            ));
+            .child(div().flex_1());
+        if foldable {
+            header = header
+                .child(button(
+                    "sidebar-collapse-all",
+                    "Collapse all",
+                    "icons/chevrons-up.svg",
+                    false,
+                    "collapse_toc",
+                    cx,
+                ))
+                .child(button(
+                    "sidebar-expand-all",
+                    "Expand all",
+                    "icons/chevrons-down.svg",
+                    false,
+                    "expand_toc",
+                    cx,
+                ));
+        }
+        let header = header.child(button(
+            "sidebar-close",
+            "Close sidebar · t",
+            "icons/x.svg",
+            false,
+            "toggle_sidebar",
+            cx,
+        ));
+        let handle_hover = theme.border;
         div()
             .id("sidebar")
+            .relative()
             .w(px(width))
             .h_full()
             .flex_shrink_0()
@@ -6948,6 +7067,34 @@ impl Reader {
             .border_color(rgb(theme.border))
             .child(header)
             .child(body)
+            .child(
+                div()
+                    .id("sidebar-resize")
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .h_full()
+                    .w(px(5.))
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .hover(move |style| style.bg(rgb(handle_hover)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            if event.click_count >= 2 {
+                                // Double-click restores the default width.
+                                this.config.sidebar_width = SIDEBAR_DEFAULT;
+                                this.save_sidebar_width();
+                            } else {
+                                this.edge_drag = Some(EdgeDrag::Sidebar {
+                                    pointer: f32::from(event.position.x),
+                                    start: width,
+                                });
+                            }
+                            cx.notify();
+                        }),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -6961,7 +7108,7 @@ impl Reader {
             .into_any_element()
     }
 
-    fn sidebar_contents(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn sidebar_contents(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let Some(doc) = self.document.clone() else {
             return self.sidebar_empty("");
         };
@@ -6981,11 +7128,17 @@ impl Reader {
                 .scroll_to_item(row, ScrollStrategy::Center);
         }
         let count = visible.len();
+        // GPUI only shortens text with an ellipsis when it knows the width up
+        // front, so give titles an exact width: the row less its indent, fold
+        // button, gaps and the page-number column.
+        let number_width = doc.pages.len().to_string().len() as f32 * 8.;
+        let row_width = width - self.mark_inset - 1. - 8.;
         uniform_list(
             "sidebar-contents",
             count,
-            cx.processor(move |this, range: Range<usize>, _, cx| {
+            cx.processor(move |this, range: Range<usize>, window, cx| {
                 let theme = this.appearance.clone();
+                let title_size = rems(0.875).to_pixels(window.rem_size());
                 range
                     .filter_map(|row| {
                         let index = *visible.get(row)?;
@@ -7000,6 +7153,19 @@ impl Reader {
                         let hover = theme.surface;
                         let title: SharedString = entry.title.clone().into();
                         let tooltip_title = title.clone();
+                        let indent = 4. + depth.min(8) as f32 * 14.;
+                        let title_width =
+                            (row_width - indent - 8. - 18. - 8. - number_width).max(24.);
+                        // Shorten the title here: GPUI measures list rows before it
+                        // knows their width and would only clip the text.
+                        let mut title_font = font(theme.font.clone());
+                        if depth == 0 {
+                            title_font.weight = FontWeight::SEMIBOLD;
+                        }
+                        let title = window
+                            .text_system()
+                            .line_wrapper(title_font, title_size)
+                            .truncate_line(title, px(title_width), "…", &mut Vec::new());
                         let tooltip_theme = theme.clone();
                         let location = this.heading_location(&doc, index);
                         Some(
@@ -7007,7 +7173,7 @@ impl Reader {
                                 .id(("sidebar-heading", index))
                                 .h(px(28.))
                                 .w_full()
-                                .pl(px(4. + depth.min(8) as f32 * 14.))
+                                .pl(px(indent))
                                 .pr_2()
                                 .flex()
                                 .items_center()
@@ -7050,8 +7216,9 @@ impl Reader {
                                 )
                                 .child(
                                     div()
-                                        .flex_1()
-                                        .min_w_0()
+                                        .w(px(title_width))
+                                        .flex_shrink_0()
+                                        .overflow_hidden()
                                         .text_sm()
                                         .whitespace_nowrap()
                                         .text_ellipsis()
@@ -7060,7 +7227,10 @@ impl Reader {
                                 )
                                 .child(
                                     div()
+                                        .w(px(number_width))
                                         .flex_shrink_0()
+                                        .flex()
+                                        .justify_end()
                                         .text_xs()
                                         .text_color(rgb(theme.muted))
                                         .child((entry.page + 1).to_string()),
@@ -7116,7 +7286,18 @@ impl Reader {
             .fold(0.5_f32, f32::max)
             .min(2.);
         let row_height = inner * tallest + 34.;
-        let raster_width = (inner * window.scale_factor()).round().clamp(32., 1600.) as u32;
+        // Render in 64-pixel steps so small width changes reuse the images, and
+        // keep the current images (stretched) while the sidebar edge is dragged.
+        let wanted =
+            ((inner * window.scale_factor()).round().clamp(32., 1600.) as u32).div_ceil(64) * 64;
+        let raster_width = if matches!(self.edge_drag, Some(EdgeDrag::Sidebar { .. })) {
+            self.thumbnails
+                .values()
+                .next()
+                .map_or(wanted, |(width, _)| *width)
+        } else {
+            wanted
+        };
         let current = self.page;
         if self.sidebar_followed != Some((SidebarMode::Thumbnails, current)) {
             self.sidebar_followed = Some((SidebarMode::Thumbnails, current));
@@ -7274,8 +7455,6 @@ impl Reader {
         let top = search_box_top(reader_height);
         let height = search_box_height(self.config.search_height, reader_height - top - 16.);
         let painted = self.search_bounds.clone();
-        let dragging = self.search_resize;
-        let reader = cx.entity().downgrade();
         div()
             .id("panel-dialog")
             .occlude()
@@ -7298,7 +7477,7 @@ impl Reader {
                 // The toolbar's search button toggles the box itself.
                 let toolbar_bottom = f32::from(this.tab_insets().height) + this.toolbar_height();
                 if this.panel == Some(Panel::Search)
-                    && this.search_resize.is_none()
+                    && this.edge_drag.is_none()
                     && f32::from(event.position.y) >= toolbar_bottom
                 {
                     this.panel = None;
@@ -7310,38 +7489,7 @@ impl Reader {
             .child(
                 canvas(
                     move |bounds, _, _| painted.set(Some(bounds)),
-                    move |_, _, window, _| {
-                        // While the bottom edge is dragged, follow the pointer
-                        // anywhere in the window, even over occluding elements.
-                        let Some((pointer, start)) = dragging else {
-                            return;
-                        };
-                        window.set_window_cursor_style(CursorStyle::ResizeUpDown);
-                        let moved = reader.clone();
-                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                            if phase == DispatchPhase::Capture {
-                                let _ = moved.update(cx, |this, cx| {
-                                    if event.pressed_button != Some(MouseButton::Left) {
-                                        // The release went elsewhere: end the drag here.
-                                        this.finish_search_resize();
-                                    } else if this.search_resize.is_some() {
-                                        this.config.search_height =
-                                            (start + f32::from(event.position.y) - pointer).max(0.);
-                                    }
-                                    cx.notify();
-                                });
-                            }
-                        });
-                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                            if phase == DispatchPhase::Capture && event.button == MouseButton::Left
-                            {
-                                let _ = reader.update(cx, |this, cx| {
-                                    this.finish_search_resize();
-                                    cx.notify();
-                                });
-                            }
-                        });
-                    },
+                    |_, _, _, _| {},
                 )
                 .absolute()
                 .size_full(),
@@ -7369,7 +7517,10 @@ impl Reader {
                                     };
                                 this.save_search_height();
                             } else {
-                                this.search_resize = Some((f32::from(event.position.y), height));
+                                this.edge_drag = Some(EdgeDrag::Search {
+                                    pointer: f32::from(event.position.y),
+                                    start: height,
+                                });
                             }
                             cx.notify();
                         }),
@@ -7378,10 +7529,75 @@ impl Reader {
             .into_any_element()
     }
 
-    fn finish_search_resize(&mut self) {
-        if self.search_resize.take().is_some() {
-            self.save_search_height();
+    fn drag_edge(&mut self, position: Point<Pixels>) {
+        match self.edge_drag {
+            Some(EdgeDrag::Search { pointer, start }) => {
+                self.config.search_height = (start + f32::from(position.y) - pointer).max(0.);
+            }
+            Some(EdgeDrag::Sidebar { pointer, start }) => {
+                self.config.sidebar_width =
+                    (start + f32::from(position.x) - pointer).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+            }
+            None => {}
         }
+    }
+
+    fn finish_edge_drag(&mut self) {
+        match self.edge_drag.take() {
+            Some(EdgeDrag::Search { .. }) => self.save_search_height(),
+            Some(EdgeDrag::Sidebar { .. }) => self.save_sidebar_width(),
+            None => {}
+        }
+    }
+
+    fn save_sidebar_width(&mut self) {
+        let value = format!("{}", self.config.sidebar_width.round());
+        if let Err(error) = self.config.set_preference("sidebar_width", &value) {
+            self.set_status(format!("Cannot save the sidebar width: {error}"));
+        }
+    }
+
+    /// While an edge is dragged, follow the pointer anywhere in the window,
+    /// even over elements that block the mouse.
+    fn edge_drag_listener(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let drag = self.edge_drag?;
+        let reader = cx.entity().downgrade();
+        Some(
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    window.set_window_cursor_style(match drag {
+                        EdgeDrag::Search { .. } => CursorStyle::ResizeUpDown,
+                        EdgeDrag::Sidebar { .. } => CursorStyle::ResizeLeftRight,
+                    });
+                    let moved = reader.clone();
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Capture {
+                            let _ = moved.update(cx, |this, cx| {
+                                if event.pressed_button == Some(MouseButton::Left) {
+                                    this.drag_edge(event.position);
+                                } else {
+                                    // The release went elsewhere: end the drag here.
+                                    this.finish_edge_drag();
+                                }
+                                cx.notify();
+                            });
+                        }
+                    });
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                            let _ = reader.update(cx, |this, cx| {
+                                this.finish_edge_drag();
+                                cx.notify();
+                            });
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_full()
+            .into_any_element(),
+        )
     }
 
     fn save_search_height(&mut self) {
@@ -7906,22 +8122,21 @@ impl Render for Reader {
                 }
             })
             .unwrap_or_default();
+        let key_feedback = format!("{}{}", self.count, self.sequence.join(""));
         let zoom_label = if self.fit_height {
             "Fit page".to_string()
         } else if self.fit && self.smart_fit {
-            "Fit width · margins cropped".to_string()
+            "Fit text".to_string()
         } else if self.fit {
             "Fit width".to_string()
         } else {
             format!("{:.0}%", self.zoom * 100.)
         };
-        let key_feedback = format!("{}{}", self.count, self.sequence.join(""));
-        let corner_opacity = self.position_flash_opacity(&position, &zoom_label);
-        if corner_opacity > 0. {
-            self.ui_animating = true;
-            self.request_scroll_frame(window, cx);
-        }
-        let corner_label = format!("{position}  ·  {zoom_label}");
+        let scrollbar_opacity = if self.config.scrollbar && self.document.is_some() {
+            self.scrollbar_opacity(window, cx)
+        } else {
+            0.
+        };
         let prompt = self
             .prompt
             .filter(|prompt| {
@@ -7972,6 +8187,13 @@ impl Render for Reader {
                 }
             }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if this.config.scrollbar
+                    && this.scrollbar_seen.is_none()
+                    && this.near_scrollbar(event.position)
+                {
+                    // Reveal the scrollbar; drawing notices the pointer at the edge.
+                    cx.notify();
+                }
                 if this.scrollbar_grab.is_some() {
                     this.drag_scrollbar(event.position, cx);
                     return;
@@ -7985,8 +8207,8 @@ impl Render for Reader {
                 }
             }))
             .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, window, cx| {
-                if event.button == MouseButton::Left && this.search_resize.is_some() {
-                    this.finish_search_resize();
+                if event.button == MouseButton::Left && this.edge_drag.is_some() {
+                    this.finish_edge_drag();
                     cx.notify();
                 }
                 if event.button == MouseButton::Left && this.scrollbar_grab.take().is_some() {
@@ -8002,7 +8224,7 @@ impl Render for Reader {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
                     this.scrollbar_grab = None;
-                    this.finish_search_resize();
+                    this.finish_edge_drag();
                     if this.region_mode {
                         this.finish_region(event.position, window, cx);
                     }
@@ -8076,7 +8298,7 @@ impl Render for Reader {
                                 .child(if position.is_empty() {
                                     "—".into()
                                 } else {
-                                    position
+                                    position.clone()
                                 })
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.prompt(Prompt::Page, cx)),
@@ -8156,6 +8378,7 @@ impl Render for Reader {
                     .flex()
                     .flex_1()
                     .min_h_0()
+                    .children(self.edge_drag_listener(cx))
                     .children(sidebar_view)
                     .child(
                         div()
@@ -8241,7 +8464,8 @@ impl Render for Reader {
                         ),
                 )
             })
-            .when(self.config.scrollbar && self.document.is_some(), |view| {
+            // An overlay thumb with no track, shown only while it is in use.
+            .when(scrollbar_opacity > 0., |view| {
                 let (horizontal, length, thumb, position, limit) = self.scrollbar_metrics();
                 if limit <= 0. {
                     return view;
@@ -8256,7 +8480,7 @@ impl Render for Reader {
                             }
                         }))
                         .absolute()
-                        .bg(rgb(self.appearance.panel))
+                        .opacity(scrollbar_opacity)
                         .when(horizontal, |bar| {
                             bar.left(px(sidebar)).bottom_0().w(px(length)).h(px(12.))
                         })
@@ -8285,7 +8509,7 @@ impl Render for Reader {
                         .child(
                             div()
                                 .absolute()
-                                .rounded_md()
+                                .rounded_full()
                                 .bg(rgb(self.appearance.muted))
                                 .when(horizontal, |thumb_view| {
                                     thumb_view
@@ -8505,24 +8729,27 @@ impl Render for Reader {
                     )
                 },
             )
-            .when(corner_opacity > 0. && prompt.is_none(), |view| {
-                view.child(
-                    div()
-                        .absolute()
-                        .bottom(px(14.))
-                        .right(px(if self.config.scrollbar { 26. } else { 14. }))
-                        .px_2()
-                        .py_1()
-                        .rounded(self.corner_radius(6.))
-                        .border_1()
-                        .border_color(rgb(self.appearance.border))
-                        .bg(rgb(self.appearance.surface))
-                        .text_color(rgb(self.appearance.muted))
-                        .text_xs()
-                        .opacity(corner_opacity)
-                        .child(corner_label),
-                )
-            })
+            // The page number stays in the corner; the toolbar shows its own.
+            .when(
+                !position.is_empty() && !self.show_toolbar && prompt.is_none(),
+                |view| {
+                    view.child(
+                        div()
+                            .absolute()
+                            .bottom(px(14.))
+                            .right(px(14.))
+                            .px_2()
+                            .py_1()
+                            .rounded(self.corner_radius(6.))
+                            .border_1()
+                            .border_color(rgb(self.appearance.border))
+                            .bg(rgb(self.appearance.surface))
+                            .text_color(rgb(self.appearance.muted))
+                            .text_xs()
+                            .child(position.clone()),
+                    )
+                },
+            )
             .child({
                 let reader = cx.weak_entity();
                 canvas(

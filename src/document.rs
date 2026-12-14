@@ -14,10 +14,89 @@ pub struct Rect {
     pub height: f32,
 }
 
+impl Rect {
+    /// The smallest rectangle holding both.
+    pub fn union(&self, other: &Rect) -> Rect {
+        let x = self.x.min(other.x);
+        let y = self.y.min(other.y);
+        Rect {
+            x,
+            y,
+            width: (self.x + self.width).max(other.x + other.width) - x,
+            height: (self.y + self.height).max(other.y + other.height) - y,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Word {
     pub text: String,
     pub rect: Rect,
+}
+
+/// Chinese and Japanese characters (and their punctuation) are written
+/// without spaces, so each is a word of its own: selection and search can
+/// then start and end at any character.
+pub fn is_cjk(c: char) -> bool {
+    matches!(c as u32,
+        0x2E80..=0x2FDF // radicals
+        | 0x3000..=0x30FF // CJK punctuation, hiragana, katakana
+        | 0x3100..=0x312F | 0x31A0..=0x31FF // bopomofo
+        | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF // ideographs
+        | 0xFE30..=0xFE4F // vertical punctuation forms
+        | 0xFF00..=0xFFEF // fullwidth punctuation and forms
+        | 0x20000..=0x3134F)
+}
+
+/// Whether two neighbouring words are written without a space between them.
+pub fn glued(before: &str, after: &str) -> bool {
+    before.chars().next_back().is_some_and(is_cjk) || after.chars().next().is_some_and(is_cjk)
+}
+
+/// Words as text: spaces between them, except next to CJK characters.
+pub fn join_words<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
+    let mut text = String::new();
+    let mut previous: Option<&str> = None;
+    for word in words {
+        if previous.is_some_and(|previous| !glued(previous, word)) {
+            text.push(' ');
+        }
+        text.push_str(word);
+        previous = Some(word);
+    }
+    text
+}
+
+/// The words of one text line: split at spaces, with each CJK character on
+/// its own.
+fn line_words(chars: impl IntoIterator<Item = (char, Rect)>, words: &mut Vec<Word>) {
+    let mut current: Option<Word> = None;
+    for (c, rect) in chars {
+        let alone = is_cjk(c);
+        if (c.is_whitespace() || alone)
+            && let Some(word) = current.take()
+        {
+            words.push(word);
+        }
+        if c.is_whitespace() {
+            continue;
+        }
+        if alone {
+            words.push(Word {
+                text: c.to_string(),
+                rect,
+            });
+        } else if let Some(word) = &mut current {
+            word.text.push(c);
+            word.rect = word.rect.union(&rect);
+        } else {
+            current = Some(Word {
+                text: c.to_string(),
+                rect,
+            });
+        }
+    }
+    words.extend(current);
 }
 
 #[derive(Clone, Debug)]
@@ -113,10 +192,12 @@ impl Page {
     pub fn find_regex(&self, pattern: &regex::Regex) -> Vec<(usize, usize)> {
         let mut text = String::new();
         let mut ranges = vec![];
+        let mut previous: Option<&str> = None;
         for word in &self.words {
-            if !text.is_empty() {
+            if previous.is_some_and(|previous| !glued(previous, &word.text)) {
                 text.push(' ');
             }
+            previous = Some(&word.text);
             let start = text.len();
             text.push_str(&word.text);
             ranges.push(start..text.len());
@@ -132,11 +213,7 @@ impl Page {
             .collect()
     }
     pub fn text(&self) -> String {
-        self.words
-            .iter()
-            .map(|w| w.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ")
+        join_words(self.words.iter().map(|w| w.text.as_str()))
     }
     pub fn find(&self, query: &str) -> Vec<(usize, usize)> {
         let terms: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
@@ -755,6 +832,36 @@ impl Document {
         let page = native.load_page(index as i32)?;
         Self::extract_loaded(&page, page.bounds()?, output)
     }
+    /// A page's words, positioned from the page's top-left corner. MuPDF's own
+    /// words split only at spaces, which makes a whole line of Chinese one
+    /// word, so they are built from characters instead.
+    pub(crate) fn page_words(page: &mupdf::Page, bounds: mupdf::Rect) -> Result<Vec<Word>> {
+        let text = page.to_text_page(mupdf::TextPageFlags::empty())?;
+        let mut words = Vec::new();
+        for block in text.blocks() {
+            if block.r#type() != mupdf::text_page::TextBlockType::Text {
+                continue;
+            }
+            for line in block.lines() {
+                line_words(
+                    line.chars().filter_map(|ch| {
+                        let r = mupdf::Rect::from(ch.quad());
+                        Some((
+                            ch.char()?,
+                            Rect {
+                                x: r.x0 - bounds.x0,
+                                y: r.y0 - bounds.y0,
+                                width: r.x1 - r.x0,
+                                height: r.y1 - r.y0,
+                            },
+                        ))
+                    }),
+                    &mut words,
+                );
+            }
+        }
+        Ok(words)
+    }
     fn extract_loaded(page: &mupdf::Page, bounds: mupdf::Rect, output: &Page) -> Result<()> {
         let rect = |r: mupdf::Rect| Rect {
             x: r.x0 - bounds.x0,
@@ -762,14 +869,7 @@ impl Document {
             width: r.x1 - r.x0,
             height: r.y1 - r.y0,
         };
-        let words = page
-            .words(mupdf::TextExtractOptions::default())?
-            .into_iter()
-            .map(|word| Word {
-                text: word.text,
-                rect: rect(word.bounds),
-            })
-            .collect();
+        let words = Self::page_words(page, bounds)?;
         let links = page
             .links()?
             .map(|link| {
@@ -839,11 +939,11 @@ impl Document {
                 .map(|(i, _)| i)
                 .unwrap_or(0);
             for length in [6, 3, 1] {
-                let text = old_page.words[word..(word + length).min(old_page.words.len())]
-                    .iter()
-                    .map(|w| w.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let text = join_words(
+                    old_page.words[word..(word + length).min(old_page.words.len())]
+                        .iter()
+                        .map(|w| w.text.as_str()),
+                );
                 if let Some((page, start, _)) = self.find_text_near(&text, fraction) {
                     mapped.page = page;
                     mapped.offset = [
@@ -1085,4 +1185,65 @@ pub fn parse_bbox(xml: &str) -> Result<Vec<Page>> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(text: &str) -> Vec<Word> {
+        // One unit of width per character, so rects show which characters a word holds.
+        let mut words = vec![];
+        line_words(
+            text.chars().enumerate().map(|(i, c)| {
+                (
+                    c,
+                    Rect {
+                        x: i as f32,
+                        y: 0.,
+                        width: 1.,
+                        height: 1.,
+                    },
+                )
+            }),
+            &mut words,
+        );
+        words
+    }
+
+    #[test]
+    fn chinese_splits_into_characters_and_latin_into_words() {
+        let words = line("始于19世纪“师夷” and more");
+        let texts: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "始", "于", "19", "世", "纪", "“", "师", "夷", "”", "and", "more"
+            ]
+        );
+        let nineteen = &words[2].rect;
+        assert_eq!((nineteen.x, nineteen.width), (2., 2.));
+    }
+
+    #[test]
+    fn joined_text_has_no_spaces_inside_chinese() {
+        let words = line("始于19世纪“师夷” and more");
+        assert_eq!(
+            join_words(words.iter().map(|w| w.text.as_str())),
+            "始于19世纪“师夷” and more"
+        );
+        assert_eq!(join_words(["hello", "world"]), "hello world");
+    }
+
+    #[test]
+    fn search_finds_part_of_a_chinese_line() {
+        let page = Page {
+            width: 100.,
+            height: 100.,
+            words: line("在历史的风陵渡口").into(),
+            links: vec![].into(),
+        };
+        let pattern = regex::Regex::new("历史").unwrap();
+        assert_eq!(page.find_regex(&pattern), vec![(1, 3)]);
+    }
 }

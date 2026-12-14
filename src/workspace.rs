@@ -15,6 +15,8 @@ pub(crate) const TAB_SIDEBAR_WIDTH: f32 = 192.;
 pub(crate) const TAB_BAR_HEIGHT: f32 = 32.;
 /// Width of the strip of tab marks; the marks themselves are narrower.
 const TAB_MARK_STRIP: f32 = 12.;
+/// Each tab's mark; with many tabs they shrink to fit the window.
+const TAB_MARK_HEIGHT: f32 = 50.;
 /// One colour per tab, in tab order, readable on light and dark themes.
 const TAB_MARK_COLORS: [u32; 8] = [
     0x7fc8ff, 0xffb86c, 0x8bd5a0, 0xf5a3d0, 0xb4a7f5, 0x7ed6c8, 0xf2d27a, 0xf38ba8,
@@ -567,7 +569,8 @@ impl Workspace {
                 .absolute()
                 .left_0()
                 .top_0()
-                .h_full()
+                // Only as tall as its marks, so the rest of the edge stays clickable.
+                .max_h_full()
                 .w(px(TAB_MARK_STRIP))
                 .py(px(8.))
                 .flex()
@@ -581,8 +584,9 @@ impl Workspace {
                     div()
                         .id(("tab-mark", index))
                         .group(group.clone())
-                        .flex_1()
+                        .h(px(TAB_MARK_HEIGHT))
                         .min_h(px(10.))
+                        .flex_shrink()
                         .w_full()
                         .pl(px(3.))
                         .cursor_pointer()

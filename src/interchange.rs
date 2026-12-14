@@ -346,11 +346,7 @@ fn legacy_highlights(native: &Document, doc: &Geometry, record: &Value) -> Resul
             text: if first_page == last_page && !string(record, "description").is_empty() {
                 string(record, "description").into()
             } else {
-                selected
-                    .iter()
-                    .map(|word| word.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" ")
+                crate::document::join_words(selected.iter().map(|word| word.text.as_str()))
             },
             note: (!string(record, "text_annot").is_empty())
                 .then(|| string(record, "text_annot").to_owned()),
