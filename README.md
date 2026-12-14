@@ -116,6 +116,11 @@ word.
   inverse_search_command code --goto %{file}:%{line}:%{column}
   ```
 
+  An editor can also name itself when it opens the PDF, as Zathura's `-x`
+  does: `--inverse-search COMMAND` (same placeholders) sends Ctrl+clicks in that
+  tab back to it. A forward search without it goes back to the default editor,
+  so Neovim and another editor can share one Thinread.
+
   On PDFs without a SyncTeX file, Ctrl+click keeps following references.
 - **Forward search:** `thinread --synctex-forward LINE:COLUMN:FILE paper.pdf`
   shows the PDF, scrolls to the source position and highlights the word under the
@@ -127,6 +132,27 @@ word.
   vim.g.vimtex_view_general_viewer = 'thinread'
   vim.g.vimtex_view_general_options = '--synctex-forward @line:@col:@tex @pdf'
   ```
+
+  With Zed's LaTeX extension, set texlab's forward search in Zed's
+  `settings.json`. Stock texlab passes only the line; the patched texlab in
+  `packaging/texlab` (`make texlab-package`, pacman package `texlab-wordsync`)
+  adds `%c`, the cursor's byte column, and follows the cursor as it moves.
+  texlab drops a lone `%`, so Thinread's placeholders are written `%%{...}`:
+
+  ```json
+  "lsp": { "texlab": { "settings": { "texlab": {
+    "build": { "onSave": true, "forwardSearchAfter": true },
+    "forwardSearch": {
+      "executable": "/usr/bin/thinread",
+      "args": ["--synctex-forward", "%l:%c:%f",
+               "--inverse-search", "zeditor %%{file}:%%{line}:%%{column}", "%p"]
+    }
+  } } } }
+  ```
+
+  Setting `forwardSearch` stops the extension from turning on build-on-save,
+  hence the `build` switches. Without the patch, `%c` arrives as `c` and the
+  forward search falls back to the line.
 
 ### Desktop and appearance
 

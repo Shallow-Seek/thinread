@@ -1,0 +1,47 @@
+# texlab, the LaTeX language server, patched so forward search can pass the
+# cursor's column (%c): Zed then shows the word under the cursor in Thinread,
+# not just its line. Upstream texlab only offers %f, %p and %l.
+#
+#   make texlab-package                                          # as yourself
+#   sudo pacman -U "$PWD"/dist/texlab-wordsync-*.pkg.tar.zst     # install
+#   sudo pacman -R texlab-wordsync                               # remove
+#
+# It provides and conflicts with texlab, so pacman -Syu keeps the patched build.
+# Zed's LaTeX extension prefers a texlab on PATH over its own download.
+pkgname=texlab-wordsync
+pkgver=5.26.0
+pkgrel=1
+pkgdesc='LaTeX language server (texlab) whose forward search passes the cursor column'
+arch=('x86_64' 'aarch64')
+url='https://github.com/latex-lsp/texlab'
+license=('GPL-3.0-only')
+depends=('gcc-libs' 'glibc')
+makedepends=('cargo')
+provides=("texlab=$pkgver")
+conflicts=('texlab')
+source=("texlab-$pkgver.tar.gz::https://github.com/latex-lsp/texlab/archive/refs/tags/v$pkgver.tar.gz"
+        'cursor-column.patch')
+sha256sums=('47af7e71247fe186ddbaa62373ce5fbebc802ab8df9924958ac62788a644f84e'
+            '5ed2e1ef6bdeaff2a0b4c42ff0f971fa0636501b27e38f2f8ca1ee76c93f35cb')
+
+prepare() {
+  cd "texlab-$pkgver"
+  patch -Np1 -i ../cursor-column.patch
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "texlab-$pkgver"
+  cargo build --frozen --release
+}
+
+check() {
+  cd "texlab-$pkgver"
+  cargo test --frozen --release -p commands -p texlab
+}
+
+package() {
+  cd "texlab-$pkgver"
+  install -Dm755 target/release/texlab "$pkgdir/usr/bin/texlab"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

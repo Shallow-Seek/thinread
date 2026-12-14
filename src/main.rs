@@ -35,6 +35,11 @@ struct Arguments {
     /// COLUMN is a 1-based byte column, as Vim's col('.') reports it.
     #[arg(long = "synctex-forward", value_name = "LINE:COLUMN:FILE")]
     synctex_forward: Option<String>,
+    /// The editor command a Ctrl+click on this PDF runs (SyncTeX inverse search),
+    /// for the tab showing it. %{file}, %{line}, %{column} and %{byte_column} are
+    /// replaced. A forward search without it returns clicks to the default editor.
+    #[arg(long = "inverse-search", value_name = "COMMAND")]
+    inverse_search: Option<String>,
 }
 
 /// Thinread was Omapdf: on the first start, copy the named settings or
@@ -108,6 +113,12 @@ fn main() -> anyhow::Result<()> {
         data.join("thinread/library.json")
     });
     let mut commands = arguments.commands.clone();
+    if let Some(command) = omapdf::synctex::editor_command(
+        arguments.inverse_search.as_deref(),
+        arguments.synctex_forward.is_some(),
+    )? {
+        commands.push(command);
+    }
     if let Some(forward) = &arguments.synctex_forward {
         anyhow::ensure!(
             !arguments.files.is_empty(),

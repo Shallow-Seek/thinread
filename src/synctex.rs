@@ -393,7 +393,9 @@ pub fn parse_forward(argument: &str) -> Result<SourcePosition> {
         bail!("Expected LINE:COLUMN:FILE");
     };
     let line: u32 = line.trim().parse().context("Invalid SyncTeX line")?;
-    let byte_column: u32 = column.trim().parse().context("Invalid SyncTeX column")?;
+    // An editor that has no column may leave its placeholder unreplaced (an
+    // unpatched texlab turns %c into "c"): fall back to the line's start.
+    let byte_column: u32 = column.trim().parse().unwrap_or(1);
     anyhow::ensure!(line > 0, "SyncTeX lines start at 1");
     anyhow::ensure!(!file.is_empty(), "Missing TeX file");
     Ok(SourcePosition {
@@ -402,6 +404,28 @@ pub fn parse_forward(argument: &str) -> Result<SourcePosition> {
         column: 0,
         byte_column: byte_column.max(1),
     })
+}
+
+/// The command that tells the tab showing a PDF where Ctrl+clicks go, for a
+/// launch with `--inverse-search` (`template`) and/or `--synctex-forward`
+/// (`forward`). Each editor that shows a PDF names itself, as Zathura's `-x`
+/// does per window; a forward search that names no editor goes back to the
+/// default one (VimTeX), and a plain open leaves the tab's editor alone.
+pub fn editor_command(template: Option<&str>, forward: bool) -> Result<Option<String>> {
+    match template.map(str::trim) {
+        Some(template) => {
+            anyhow::ensure!(!template.is_empty(), "--inverse-search needs a command");
+            // Commands are separated by ';', one per line.
+            anyhow::ensure!(
+                !template.contains([';', '\n']),
+                "--inverse-search cannot contain ';' or a line break"
+            );
+            shlex::split(template).context("--inverse-search has unbalanced quotes")?;
+            Ok(Some(format!("synctex_editor {template}")))
+        }
+        None if forward => Ok(Some("synctex_editor".into())),
+        None => Ok(None),
+    }
 }
 
 /// Run the configured editor command for `position`, without a shell.
@@ -444,6 +468,33 @@ pub fn open_in_editor(template: &str, position: &SourcePosition) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_column_falls_back_to_the_line() {
+        let position = parse_forward("5:c:/tmp/main.tex").unwrap();
+        assert_eq!((position.line, position.byte_column), (5, 1));
+        assert_eq!(parse_forward("5:82:/tmp/main.tex").unwrap().byte_column, 82);
+        assert!(parse_forward("x:1:/tmp/main.tex").is_err());
+    }
+
+    #[test]
+    fn each_editor_names_where_clicks_go() {
+        let zed = "zeditor %{file}:%{line}:%{column}";
+        assert_eq!(
+            editor_command(Some(zed), true).unwrap().as_deref(),
+            Some("synctex_editor zeditor %{file}:%{line}:%{column}")
+        );
+        // A forward search from an editor that names none (VimTeX) resets the tab.
+        assert_eq!(
+            editor_command(None, true).unwrap().as_deref(),
+            Some("synctex_editor")
+        );
+        // A plain open leaves the tab's editor as it was.
+        assert_eq!(editor_command(None, false).unwrap(), None);
+        assert!(editor_command(Some("a; rm -rf x"), false).is_err());
+        assert!(editor_command(Some("  "), false).is_err());
+        assert!(editor_command(Some("zed 'unbalanced"), false).is_err());
+    }
 
     fn word(text: &str, x: f32, y: f32) -> Word {
         Word {

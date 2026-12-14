@@ -97,6 +97,7 @@
   "set_status_string": "Set a message to be displayed in Thinread's statusbar.",
   "settings": "Edit reader preferences.",
   "synctex_forward": "Show and highlight where a TeX source position appears (SyncTeX forward search). Argument: LINE:COLUMN:FILE, with COLUMN a 1-based byte column.",
+  "synctex_editor": "Set the editor command a Ctrl+click on this tab's PDF runs (SyncTeX inverse search); without an argument, go back to inverse_search_command or VimTeX. Thinread's --inverse-search option sends it.",
   "toggle_dark_mode": "Switch between light/dark colorschemes.",
   "toggle_contents": "Show the table of contents in the sidebar, or close the sidebar if it already shows it.",
   "toggle_fullscreen": "Toggle fullscreen mode.",

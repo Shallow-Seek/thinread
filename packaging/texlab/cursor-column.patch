@@ -1,0 +1,114 @@
+diff --git a/crates/commands/src/fwd_search.rs b/crates/commands/src/fwd_search.rs
+index 12646af..95b1d89 100644
+--- a/crates/commands/src/fwd_search.rs
++++ b/crates/commands/src/fwd_search.rs
+@@ -38,12 +38,14 @@ pub struct ForwardSearch {
+ }
+ 
+ impl ForwardSearch {
++    /// `position` is a zero-based line and UTF-8 column; without it, the
++    /// document's last known cursor is used.
+     pub fn new(
+         workspace: &Workspace,
+         uri: &Url,
+-        line: Option<u32>,
++        position: Option<(u32, u32)>,
+     ) -> Result<Self, ForwardSearchError> {
+-        log::debug!("[FwdSearch] Preparing forward search: document={uri}, line={line:#?}");
++        log::debug!("[FwdSearch] Preparing forward search: document={uri}, position={position:#?}");
+         let synctex_config = workspace
+             .config()
+             .synctex
+@@ -71,13 +73,16 @@ impl ForwardSearch {
+             .ok_or_else(|| ForwardSearchError::InvalidPath(child.uri.clone()))?;
+         let tex_path = tex_path.to_string_lossy().into_owned();
+ 
+-        let line = line.unwrap_or(child.cursor.line);
++        let (line, column) = position.unwrap_or((child.cursor.line, child.cursor.col));
+         let line = (line + 1).to_string();
++        // %c: the 1-based UTF-8 byte column, as Vim's col() counts, so a viewer
++        // can find the word at the cursor rather than only its line.
++        let column = (column + 1).to_string();
+ 
+         let program = synctex_config.program.clone();
+         let args = replace_placeholders(
+             &synctex_config.args,
+-            &[('f', &tex_path), ('p', &pdf_path), ('l', &line)],
++            &[('f', &tex_path), ('p', &pdf_path), ('l', &line), ('c', &column)],
+         );
+ 
+         Ok(Self { program, args })
+diff --git a/crates/texlab/src/server.rs b/crates/texlab/src/server.rs
+index 6e2bd46..1b2ed8b 100644
+--- a/crates/texlab/src/server.rs
++++ b/crates/texlab/src/server.rs
+@@ -15,7 +15,7 @@ use base_db::{Owner, Workspace, deps};
+ use commands::{BuildCommand, CleanCommand, CleanTarget, ForwardSearch};
+ use crossbeam_channel::{Receiver, Sender};
+ use distro::{Distro, Language};
+-use line_index::LineCol;
++use line_index::{LineCol, LineColUtf16};
+ use lsp_server::{Connection, ErrorCode, Message, RequestId};
+ use lsp_types::{notification::*, request::*, *};
+ use notify::event::ModifyKind;
+@@ -536,13 +536,25 @@ impl Server {
+ 
+     fn update_cursor(&self, uri: &lsp_types::Uri, position: Position) {
+         let uri = &from_proto::url(uri);
+-        self.workspace.write().set_cursor(
+-            uri,
+-            LineCol {
++        let mut workspace = self.workspace.write();
++        let cursor = Self::utf8_position(&workspace, uri, position);
++        workspace.set_cursor(uri, cursor);
++    }
++
++    /// An LSP position (UTF-16 column) as a line and UTF-8 column.
++    fn utf8_position(workspace: &Workspace, uri: &Url, position: Position) -> LineCol {
++        workspace
++            .lookup(uri)
++            .and_then(|document| {
++                document.line_index.to_utf8(LineColUtf16 {
++                    line: position.line,
++                    col: position.character,
++                })
++            })
++            .unwrap_or(LineCol {
+                 line: position.line,
+                 col: 0,
+-            },
+-        );
++            })
+     }
+ 
+     fn completion_resolve(&self, id: RequestId, mut item: CompletionItem) -> Result<()> {
+@@ -598,6 +610,10 @@ impl Server {
+     }
+ 
+     fn document_highlight(&self, id: RequestId, params: DocumentHighlightParams) -> Result<()> {
++        // Editors ask for highlights as the cursor moves, so this keeps the
++        // cursor that a forward search after a build uses up to date.
++        let uri_and_pos = &params.text_document_position_params;
++        self.update_cursor(&uri_and_pos.text_document.uri, uri_and_pos.position);
+         self.run_query(id, move |db| {
+             highlight::find_all(db, params).unwrap_or_default()
+         });
+@@ -781,11 +797,13 @@ impl Server {
+         normalize_uri(&mut uri);
+ 
+         let client = self.client.clone();
+-        let command = ForwardSearch::new(
+-            &self.workspace.read(),
+-            &uri,
+-            position.map(|position| position.line),
+-        );
++        let workspace = self.workspace.read();
++        let position = position.map(|position| {
++            let cursor = Self::utf8_position(&workspace, &uri, position);
++            (cursor.line, cursor.col)
++        });
++        let command = ForwardSearch::new(&workspace, &uri, position);
++        drop(workspace);
+ 
+         self.pool.execute(move || {
+             let status = match command.and_then(ForwardSearch::run) {

@@ -120,6 +120,7 @@ These commands are available in the palette, keybindings and `--execute-command`
 | `set_select_highlight_type` | Set the highlight type used in select highlight mode. |
 | `set_status_string` | Set a message to be displayed in Thinread's statusbar. |
 | `settings` | Edit reader preferences. |
+| `synctex_editor` | Set the editor command a Ctrl+click on this tab's PDF runs (SyncTeX inverse search); without an argument, go back to inverse_search_command or VimTeX. Thinread's --inverse-search option sends it. |
 | `synctex_forward` | Show and highlight where a TeX source position appears (SyncTeX forward search). Argument: LINE:COLUMN:FILE, with COLUMN a 1-based byte column. |
 | `toggle_contents` | Show the table of contents in the sidebar, or close the sidebar if it already shows it. |
 | `toggle_dark_mode` | Switch between light/dark colorschemes. |

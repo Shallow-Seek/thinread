@@ -116,6 +116,7 @@ pub const COMMANDS: &[&str] = &[
     "set_select_highlight_type",
     "set_status_string",
     "settings",
+    "synctex_editor",
     "synctex_forward",
     "toggle_contents",
     "toggle_dark_mode",
@@ -292,6 +293,9 @@ pub fn description(command: &str) -> &'static str {
         "set_select_highlight_type" => "Set the highlight type used in select highlight mode.",
         "set_status_string" => "Set a message to be displayed in Thinread's statusbar.",
         "settings" => "Edit reader preferences.",
+        "synctex_editor" => {
+            "Set the editor command a Ctrl+click on this tab's PDF runs (SyncTeX inverse search); without an argument, go back to inverse_search_command or VimTeX. Thinread's --inverse-search option sends it."
+        }
         "synctex_forward" => {
             "Show and highlight where a TeX source position appears (SyncTeX forward search). Argument: LINE:COLUMN:FILE, with COLUMN a 1-based byte column."
         }

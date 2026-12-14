@@ -253,6 +253,10 @@ pub struct Reader {
     /// When the scrollbar last had a reason to show: a scroll, or the pointer
     /// at the window's edge. It fades out afterwards.
     scrollbar_seen: Option<std::time::Instant>,
+    /// Where a Ctrl+click on this tab's PDF goes, as the editor that showed it
+    /// asked (`--inverse-search`); unset, the `inverse_search_command`
+    /// preference or VimTeX.
+    inverse_editor: Option<String>,
     /// The scroll offset at the last frame, to notice scrolling.
     scrollbar_offset: [f32; 2],
     /// A wake-up for when the scrollbar should start fading.
@@ -727,6 +731,7 @@ impl Reader {
             edge_drag: None,
             search_bounds: Default::default(),
             scrollbar_seen: None,
+            inverse_editor: None,
             scrollbar_offset: [0., 0.],
             scrollbar_wake: None,
             matches: vec![],
@@ -2811,7 +2816,10 @@ impl Reader {
             return false;
         };
         let reply = omapdf::synctex::inverse(doc, page, point);
-        let command = self.config.value("inverse_search_command");
+        let command = self
+            .inverse_editor
+            .clone()
+            .unwrap_or_else(|| self.config.value("inverse_search_command"));
         cx.spawn(async move |this, cx| {
             let opened = reply
                 .recv_async()
@@ -4097,6 +4105,11 @@ impl Reader {
             }
             "set_status_string" => self.set_status(argument.into()),
             "synctex_forward" => self.synctex_forward(argument, cx),
+            "synctex_editor" => {
+                self.inverse_editor = Some(argument.trim())
+                    .filter(|editor| !editor.is_empty())
+                    .map(str::to_owned);
+            }
             "clear_status_string" => self.status.clear(),
             "close_overview" => {
                 self.close_preview();
