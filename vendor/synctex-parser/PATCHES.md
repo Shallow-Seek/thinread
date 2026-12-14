@@ -1,0 +1,15 @@
+# SyncTeX engine patch
+
+Upstream: crates.io `synctex-parser` 0.1.3, package SHA-256
+`4a1e18faaf36fc6a155389d46df9617be99362eb9563a1071ee3bcee39b0b5a3`.
+The original MIT license is kept in `LICENSE`.
+
+Forward search drops the word hint and highlights only the line when the
+source file is newer than its `.synctex.gz`. Saving without changes makes it
+newer while latexmk, seeing identical content, skips the build, so an editor
+that syncs on save (texlab in Zed) never got word precision.
+
+`ForwardSource::source_unchanged` lets the caller say that the saved source
+still matches what was compiled; the newer-source check is then skipped. Thinread
+sets it when latexmk's `.fdb_latexmk` records the source file's current MD5.
+The change is in `src/lib.rs`.

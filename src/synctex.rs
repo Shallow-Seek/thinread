@@ -8,6 +8,7 @@
 use crate::document::{Document, Page, Rect, Word};
 use crate::ipc::{SignalReceiver, SignalSender, signal_channel};
 use anyhow::{Context, Result, bail};
+use md5::{Digest, Md5};
 use std::{
     path::{Path, PathBuf},
     sync::{OnceLock, mpsc},
@@ -250,13 +251,16 @@ fn forward_now(document: &Document, source: &SourcePosition) -> Result<Target> {
         .nth(source.line.saturating_sub(1) as usize)
         .map(str::to_owned)
         .unwrap_or_default();
-    let column = character_column(&line, source.byte_column);
+    let column = word_column(&line, character_column(&line, source.byte_column));
     let result = engine::resolve_forward_with_selector(
         &document.path,
         &source.file,
         source.line,
         column,
-        engine::ForwardSource::default(),
+        engine::ForwardSource {
+            source_unchanged: latexmk_compiled_this(&document.path, &source.file),
+            ..engine::ForwardSource::default()
+        },
         |_, candidates, hint, anchor| {
             // A source line can span several PDF lines; take the one holding the cursor's word.
             Ok(candidates
@@ -298,6 +302,54 @@ fn search_rect(rect: engine::SearchRect) -> Rect {
         y: rect.top,
         width: rect.right - rect.left,
         height: rect.bottom - rect.top,
+    }
+}
+
+/// Whether latexmk's record next to `pdf` shows that it compiled `source` with
+/// the content it has now. Saving without changes makes the source newer than
+/// its SyncTeX file while latexmk skips the build; the word under the cursor is
+/// still right then, so forward search can keep it.
+fn latexmk_compiled_this(pdf: &Path, source: &Path) -> bool {
+    let Ok(record) = std::fs::read_to_string(pdf.with_extension("fdb_latexmk")) else {
+        return false;
+    };
+    let Ok(source) = source.canonicalize() else {
+        return false;
+    };
+    let Ok(content) = std::fs::read(&source) else {
+        return false;
+    };
+    let digest = format!("{:x}", Md5::digest(&content));
+    let folders = [pdf.parent(), source.parent()];
+    record.lines().any(|line| {
+        let Some((path, rest)) = line
+            .trim_start()
+            .strip_prefix('"')
+            .and_then(|line| line.split_once('"'))
+        else {
+            return false;
+        };
+        rest.split_whitespace().nth(2) == Some(digest.as_str())
+            && folders.iter().flatten().any(|folder| {
+                folder
+                    .join(path)
+                    .canonicalize()
+                    .is_ok_and(|path| path == source)
+            })
+    })
+}
+
+/// A cursor on the space right after a word (where a click at the word's end
+/// puts it) means that word.
+fn word_column(line: &str, column: u32) -> u32 {
+    let mut characters = line.chars().skip(column.saturating_sub(2) as usize);
+    match (characters.next(), characters.next()) {
+        (Some(before), Some(at))
+            if column > 1 && at.is_whitespace() && before.is_alphanumeric() =>
+        {
+            column - 1
+        }
+        _ => column,
     }
 }
 
@@ -559,6 +611,43 @@ mod tests {
         };
         assert_eq!(best_word(&page, &rect, &hint), Some((3, 3)));
         assert_eq!(words_in(&page, &rect), Some((0, 4)));
+    }
+
+    #[test]
+    fn a_cursor_after_a_word_means_that_word() {
+        let line = "A bond with a 价值 value";
+        // 1-based characters: "bond" is 3..=6, the space after it 7.
+        assert_eq!(super::word_column(line, 7), 6);
+        assert_eq!(super::word_column(line, 4), 4);
+        // The space after the one-letter word "A".
+        assert_eq!(super::word_column(line, 2), 1);
+        // After "价值" (characters 15 and 16).
+        assert_eq!(super::word_column(line, 17), 16);
+        assert_eq!(super::word_column(line, 1), 1);
+        assert_eq!(super::word_column(line, 99), 99);
+    }
+
+    #[test]
+    fn latexmk_checksums_tell_an_unchanged_save() {
+        let dir = std::env::temp_dir().join(format!("thinread-fdb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tex = dir.join("main.tex");
+        std::fs::write(&tex, "Hello\n").unwrap();
+        let digest = format!("{:x}", Md5::digest(b"Hello\n"));
+        std::fs::write(
+            dir.join("main.fdb_latexmk"),
+            format!(
+                "# Fdb version 4\n[\"pdflatex\"] 1 \"{}\" \"main.pdf\" \"main\" 1 0\n  \"main.tex\" 1 6 {digest} \"\"\n",
+                tex.display()
+            ),
+        )
+        .unwrap();
+        let pdf = dir.join("main.pdf");
+        assert!(super::latexmk_compiled_this(&pdf, &tex));
+        std::fs::write(&tex, "Hello, edited\n").unwrap();
+        assert!(!super::latexmk_compiled_this(&pdf, &tex));
+        assert!(!super::latexmk_compiled_this(&dir.join("other.pdf"), &tex));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
