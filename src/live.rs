@@ -41,6 +41,62 @@ pub fn layout_pdf(build_dir: &Path, main: &Path) -> PathBuf {
     build_dir.join("bg").join(stem).with_extension("pdf")
 }
 
+/// Where each part of the source sits in a live layout, written by the LSP
+/// beside the layout PDF: rtex writes no SyncTeX file, so forward and
+/// inverse search in a live tab use this.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct SourceMap {
+    /// The sources as the layout was built from them (unsaved edits included).
+    pub files: std::collections::BTreeMap<PathBuf, String>,
+    pub units: Vec<MapUnit>,
+}
+
+/// One unit rtex typesets: a paragraph, display, heading or environment.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct MapUnit {
+    pub file: PathBuf,
+    /// 1-based source lines, inclusive.
+    pub first_line: u32,
+    pub last_line: u32,
+    pub rows: Vec<MapRow>,
+}
+
+/// A row of a unit, in page points from the page's top-left corner.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct MapRow {
+    /// 0-based page.
+    pub page: usize,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// The source map of the live layout `pdf`.
+pub fn source_map_path(pdf: &Path) -> PathBuf {
+    pdf.with_extension("thinread-map.json")
+}
+
+/// The source map beside `pdf`, if it is a live layout; parsed maps are
+/// kept until the file changes.
+pub fn source_map(pdf: &Path) -> Option<std::sync::Arc<SourceMap>> {
+    use std::sync::{Arc, Mutex, OnceLock};
+    type Cache = Mutex<Option<(PathBuf, std::time::SystemTime, Arc<SourceMap>)>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let path = source_map_path(pdf);
+    let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+    let mut cache = CACHE.get_or_init(Default::default).lock().ok()?;
+    if let Some((cached, time, map)) = cache.as_ref()
+        && *cached == path
+        && *time == modified
+    {
+        return Some(map.clone());
+    }
+    let map: Arc<SourceMap> = Arc::new(serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?);
+    *cache = Some((path, modified, map.clone()));
+    Some(map)
+}
+
 fn is_live_output(path: &Path) -> bool {
     cache_root()
         .and_then(|root| root.canonicalize().ok())

@@ -339,6 +339,81 @@ impl Overlays {
         self.units.retain(|_, unit| unit.revision > revision);
     }
 
+    /// The source map of the last layout: `units` from
+    /// `Session::layout_units`, their files relative to `root`, with `text`
+    /// giving each file's content as rtex holds it.
+    pub fn source_map(
+        &self,
+        units: &[rtex_core::session::LayoutUnitInfo],
+        root: &Path,
+        text: impl Fn(&str) -> Option<String>,
+    ) -> crate::live::SourceMap {
+        let mut map = crate::live::SourceMap::default();
+        let mut names = HashMap::new();
+        for unit in units {
+            let (Some(par_id), Some(file)) = (unit.span, unit.file.as_deref()) else {
+                continue;
+            };
+            let Some(fragments) = self.placements.get(&par_id.0) else {
+                continue;
+            };
+            let path = names
+                .entry(file.to_string())
+                .or_insert_with(|| {
+                    let relative = file.trim_start_matches("./");
+                    let path = root.join(relative);
+                    let path = path.canonicalize().unwrap_or(path);
+                    if let Some(content) =
+                        text(relative).or_else(|| std::fs::read_to_string(&path).ok())
+                    {
+                        map.files.insert(path.clone(), content);
+                    }
+                    path
+                })
+                .clone();
+            let mut rows = Vec::new();
+            for fragment in fragments {
+                for (x, baseline) in fragment.xs.iter().zip(&fragment.baselines) {
+                    let found = self.rows.get(&fragment.page).and_then(|rows| {
+                        rows.iter()
+                            .find(|(row_x, row_y, _)| row_y == baseline && row_x == x)
+                    });
+                    // A row the layout does not list: assume a text line.
+                    let row = found.map_or(
+                        Box_ {
+                            x: *x,
+                            top: baseline - 8 * SP_PER_BP as i64,
+                            width: self
+                                .page_size
+                                .get(&fragment.page)
+                                .map_or(400 * SP_PER_BP as i64, |(width, _)| width - 2 * x),
+                            height: 11 * SP_PER_BP as i64,
+                        },
+                        |(_, _, row)| *row,
+                    );
+                    rows.push(crate::live::MapRow {
+                        page: (fragment.page - 1).max(0) as usize,
+                        x: (row.x as f64 / SP_PER_BP) as f32,
+                        y: (row.top as f64 / SP_PER_BP) as f32,
+                        width: (row.width as f64 / SP_PER_BP) as f32,
+                        height: (row.height as f64 / SP_PER_BP) as f32,
+                    });
+                }
+            }
+            map.units.push(crate::live::MapUnit {
+                file: path,
+                first_line: unit.first_line.max(1) as u32,
+                last_line: unit
+                    .last_line
+                    .unwrap_or(unit.first_line)
+                    .max(unit.first_line)
+                    .max(1) as u32,
+                rows,
+            });
+        }
+        map
+    }
+
     /// Loads the fonts of the layout's pages ahead of the first edit.
     pub fn prepare_fonts(&mut self, pages: &[rtex_core::session::PageUpdate]) {
         let fonts = pages

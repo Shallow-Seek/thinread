@@ -89,8 +89,13 @@ over the old rows, then the new glyphs; TeX fonts found through
 `pdftex.map` and kpsewhich and embedded), the LSP sends `live_overlay
 <generation> <path>`, and the rasterizer draws that page over the layout
 page. About 0.1 s from keystroke to screen. Once typing pauses, a layout
-pass replaces the overlay and moves what follows the paragraph. Next:
-forward and inverse search inside the live tab.
+pass replaces the overlay and moves what follows the paragraph.
+
+rtex writes no SyncTeX file. At each layout the LSP writes
+`<job>.thinread-map.json` beside the layout PDF (each unit's source lines
+and rows, and the sources as built); `src/synctex.rs` searches it instead.
+A forward search for a source shown in a live tab goes to that tab, not
+to the PDF the editor compiled.
 
 ## Desktop integration
 

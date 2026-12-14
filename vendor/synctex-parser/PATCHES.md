@@ -13,3 +13,7 @@ that syncs on save (texlab in Zed) never got word precision.
 still matches what was compiled; the newer-source check is then skipped. Thinread
 sets it when latexmk's `.fdb_latexmk` records the source file's current MD5.
 The change is in `src/lib.rs`.
+
+`ForwardWord::at` is public: Thinread's live LaTeX preview has no SyncTeX
+file and uses it to pick the word under the editor's cursor from its own
+source map.

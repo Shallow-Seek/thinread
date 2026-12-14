@@ -287,7 +287,9 @@ pub struct ForwardWord {
 }
 
 impl ForwardWord {
-    fn at(text: &str, column: u32) -> Option<Self> {
+    /// The prose word at 1-based character `column` of the source line
+    /// `text`, with its neighbours (Thinread: public for live layouts).
+    pub fn at(text: &str, column: u32) -> Option<Self> {
         let text = source_line_text(text);
         let byte = text.char_indices().nth(column.checked_sub(1)? as usize)?.0;
         let hidden = nonprinting_source_ranges(text);

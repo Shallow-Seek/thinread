@@ -74,7 +74,7 @@ pub fn available(pdf: &Path) -> bool {
             candidates.push(base.with_extension(extension));
         }
     }
-    candidates.iter().any(|path| path.is_file())
+    candidates.iter().any(|path| path.is_file()) || crate::live::source_map_path(pdf).is_file()
 }
 
 enum Job {
@@ -138,9 +138,16 @@ pub fn inverse(
         let _ = reply.send(Err(anyhow::anyhow!("Page out of range")));
         return receiver;
     };
-    let hint = content
-        .word_at(x, y)
-        .map(|word| click_context(&content.words, word, x));
+    // A live layout's units can be long (a proof, the bibliography), so its
+    // matcher gets the words around the click across lines too.
+    let live = crate::live::source_map_path(&document.path).is_file();
+    let hint = content.word_at(x, y).map(|word| {
+        if live {
+            wide_context(&content.words, word, x)
+        } else {
+            click_context(&content.words, word, x)
+        }
+    });
     let job = Job::Inverse {
         pdf: document.path.clone(),
         point: engine::InversePoint {
@@ -178,6 +185,9 @@ fn inverse_now(
     hint: Option<(String, usize)>,
     cache: &mut engine::SyncTeXCache,
 ) -> Result<SourcePosition> {
+    if let Some(map) = crate::live::source_map(pdf) {
+        return live_inverse(&map, &point, hint);
+    }
     let resolution = engine::resolve_inverse_with_cache(
         pdf,
         point,
@@ -200,6 +210,12 @@ fn inverse_now(
 /// The words on the clicked word's line, and the byte offset of the clicked
 /// character in their joined text: the matcher compares whole phrases, which
 /// tells repeated words apart.
+fn wide_context(words: &[Word], clicked: usize, x: f32) -> (String, usize) {
+    let first = clicked.saturating_sub(25);
+    let last = (clicked + 25).min(words.len() - 1);
+    joined_context(words, first, last, clicked, x)
+}
+
 fn click_context(words: &[Word], clicked: usize, x: f32) -> (String, usize) {
     let same_line = |a: &Rect, b: &Rect| {
         let overlap = (a.y + a.height).min(b.y + b.height) - a.y.max(b.y);
@@ -222,6 +238,18 @@ fn click_context(words: &[Word], clicked: usize, x: f32) -> (String, usize) {
     {
         last += 1;
     }
+    joined_context(words, first, last, clicked, x)
+}
+
+/// Words `first..=last` joined by spaces, and the byte offset of the clicked
+/// character of word `clicked` in them.
+fn joined_context(
+    words: &[Word],
+    first: usize,
+    last: usize,
+    clicked: usize,
+    x: f32,
+) -> (String, usize) {
     let mut text = String::new();
     let mut offset = 0;
     for (index, word) in words.iter().enumerate().take(last + 1).skip(first) {
@@ -245,6 +273,9 @@ fn click_context(words: &[Word], clicked: usize, x: f32) -> (String, usize) {
 }
 
 fn forward_now(document: &Document, source: &SourcePosition) -> Result<Target> {
+    if let Some(map) = crate::live::source_map(&document.path) {
+        return live_forward(&map, document, source);
+    }
     let line = std::fs::read_to_string(&source.file)
         .with_context(|| format!("Cannot read {}", source.file.display()))?
         .lines()
@@ -294,6 +325,246 @@ fn forward_now(document: &Document, source: &SourcePosition) -> Result<Target> {
         .map(|(_, word)| (word, word))
         .or_else(|| words_in(content, &rect));
     Ok(Target { page, rect, words })
+}
+
+/// Whether the live layout `pdf` shows `source` (a canonical path).
+pub fn live_shows(pdf: &Path, source: &Path) -> bool {
+    crate::live::source_map(pdf).is_some_and(|map| map.files.contains_key(source))
+}
+
+fn map_rect(row: &crate::live::MapRow) -> Rect {
+    Rect {
+        x: row.x,
+        y: row.y,
+        width: row.width,
+        height: row.height,
+    }
+}
+
+/// The lines of `text` from 1-based `first` to `last`, with the byte offset
+/// where they start.
+fn line_range(text: &str, first: u32, last: u32) -> (usize, &str) {
+    let mut start = text.len();
+    let mut end = text.len();
+    let mut line = 1;
+    if first <= 1 {
+        start = 0;
+    }
+    for (index, byte) in text.bytes().enumerate() {
+        if byte == b'\n' {
+            line += 1;
+            if line == first {
+                start = index + 1;
+            }
+            if line == last + 1 {
+                end = index;
+                break;
+            }
+        }
+    }
+    (start.min(end), &text[start.min(end)..end])
+}
+
+/// Forward search in a live layout: the rows of the unit holding the line,
+/// then the row holding the cursor's word.
+fn live_forward(
+    map: &crate::live::SourceMap,
+    document: &Document,
+    source: &SourcePosition,
+) -> Result<Target> {
+    let file = source
+        .file
+        .canonicalize()
+        .unwrap_or_else(|_| source.file.clone());
+    let unit = map
+        .units
+        .iter()
+        .filter(|unit| {
+            unit.file == file
+                && !unit.rows.is_empty()
+                && (unit.first_line..=unit.last_line).contains(&source.line)
+        })
+        .min_by_key(|unit| unit.last_line - unit.first_line)
+        .or_else(|| {
+            // Between units (a blank line, a comment): the next one shown.
+            map.units
+                .iter()
+                .filter(|unit| unit.file == file && !unit.rows.is_empty())
+                .filter(|unit| unit.first_line >= source.line)
+                .min_by_key(|unit| unit.first_line)
+        })
+        .context("Live preview: this line is not on the pages")?;
+    let lines_of: Vec<&str> = map
+        .files
+        .get(&file)
+        .map(|text| text.lines().collect())
+        .unwrap_or_default();
+    let index = source.line.saturating_sub(1) as usize;
+    let line = lines_of.get(index).copied().unwrap_or_default();
+    let column = word_column(line, character_column(line, source.byte_column));
+    // A short line ("L.~Chen.") says little: its neighbours in the source,
+    // comments left out, tell repeated words apart.
+    let uncommented = |line: &str| -> String {
+        let mut escaped = false;
+        let end = line
+            .char_indices()
+            .find(|(_, c)| {
+                let comment = *c == '%' && !escaped;
+                escaped = *c == '\\' && !escaped;
+                comment
+            })
+            .map_or(line.len(), |(at, _)| at);
+        line[..end].to_string()
+    };
+    let before = lines_of[index.saturating_sub(2).min(lines_of.len())..index.min(lines_of.len())]
+        .iter()
+        .map(|line| uncommented(line))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let after = lines_of
+        .iter()
+        .skip(index + 1)
+        .take(2)
+        .map(|line| uncommented(line))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let context = format!("{before} {} {after}", uncommented(line));
+    let hint = engine::ForwardWord::at(&context, column + before.chars().count() as u32 + 1)
+        .or_else(|| engine::ForwardWord::at(line, column));
+    // The row as far into the unit as the line is: where to look first, and
+    // the answer when the line has no word to match.
+    let lines = (unit.last_line - unit.first_line + 1) as usize;
+    let at = source.line.saturating_sub(unit.first_line) as usize;
+    let expected = (at * unit.rows.len() / lines).min(unit.rows.len() - 1);
+    let best = hint.as_ref().and_then(|hint| {
+        unit.rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| {
+                document.ensure_page_text(row.page).ok()?;
+                let rect = map_rect(row);
+                let (score, word) = best_word(document.pages.get(row.page)?, &rect, hint)?;
+                Some((
+                    (score, std::cmp::Reverse(index.abs_diff(expected))),
+                    row,
+                    word,
+                ))
+            })
+            .max_by_key(|(score, _, _)| *score)
+    });
+    if let Some((_, row, word)) = best {
+        return Ok(Target {
+            page: row.page,
+            rect: map_rect(row),
+            words: Some((word, word)),
+        });
+    }
+    let row = &unit.rows[expected];
+    let page = document
+        .pages
+        .get(row.page)
+        .context("Live preview: page out of range")?;
+    document.ensure_page_text(row.page)?;
+    let rect = map_rect(row);
+    let words = words_in(page, &rect);
+    Ok(Target {
+        page: row.page,
+        rect,
+        words,
+    })
+}
+
+/// Inverse search in a live layout: the unit row under the click, then the
+/// clicked word among the unit's source words.
+fn live_inverse(
+    map: &crate::live::SourceMap,
+    point: &engine::InversePoint,
+    hint: Option<(String, usize)>,
+) -> Result<SourcePosition> {
+    let page = point.page.saturating_sub(1) as usize;
+    let [x, y] = [point.x, point.y_from_top];
+    let distance = |row: &crate::live::MapRow| {
+        let dy = (row.y - y).max(y - row.y - row.height).max(0.);
+        let dx = (row.x - x).max(x - row.x - row.width).max(0.);
+        dy * 4. + dx
+    };
+    let (unit, index) = map
+        .units
+        .iter()
+        .flat_map(|unit| {
+            unit.rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| row.page == page)
+                .map(move |(index, row)| (unit, index, distance(row)))
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(unit, index, _)| (unit, index))
+        .context("Live preview: nothing on this page comes from the source")?;
+    let text = map.files.get(&unit.file).map_or("", String::as_str);
+    let (offset, lines) = line_range(text, unit.first_line, unit.last_line);
+    let found = hint.and_then(|(phrase, at)| {
+        let clicked = engine::words(&phrase);
+        let selected = engine::word_index_at(&phrase, &clicked, at)?;
+        let clicked: Vec<String> = clicked.iter().map(|(_, word)| normalized(word)).collect();
+        let source: Vec<(usize, String)> = engine::words(lines)
+            .into_iter()
+            .filter(|(start, _)| !lines[..*start].ends_with('\\'))
+            .map(|(start, word)| (start, normalized(word)))
+            .collect();
+        // Rows hold the unit's words in order: prefer matches near the
+        // clicked row's share of the unit.
+        let expected = index as f32 / unit.rows.len().max(1) as f32;
+        source
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, word))| *word == clicked[selected])
+            .map(|(at, (start, _))| {
+                // Math reads differently in the PDF and the source ("2α" is
+                // `2\alpha`), so a neighbour may sit a few words off.
+                let mut score = 0.;
+                for (offset, word) in clicked.iter().enumerate() {
+                    if offset == selected {
+                        continue;
+                    }
+                    let wanted = (at + offset) as isize - selected as isize;
+                    let found = (wanted - 3..=wanted + 3)
+                        .filter(|position| (*position < at as isize) == (offset < selected))
+                        .filter_map(|position| usize::try_from(position).ok())
+                        .any(|position| {
+                            position != at
+                                && source
+                                    .get(position)
+                                    .is_some_and(|(_, source)| source == word)
+                        });
+                    if found {
+                        score += 1.;
+                    }
+                }
+                let share = at as f32 / source.len().max(1) as f32;
+                (score - (share - expected).abs(), *start)
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, start)| offset + start)
+    });
+    let byte = found.unwrap_or_else(|| {
+        // The row's share of the unit's lines.
+        let line = (index * (unit.last_line - unit.first_line + 1) as usize) / unit.rows.len();
+        line_range(
+            text,
+            unit.first_line + line as u32,
+            unit.first_line + line as u32,
+        )
+        .0
+    });
+    let before = &text[..byte.min(text.len())];
+    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+    Ok(SourcePosition {
+        file: unit.file.clone(),
+        line: before.matches('\n').count() as u32 + 1,
+        column: before[line_start..].chars().count() as u32 + 1,
+        byte_column: (byte - line_start) as u32 + 1,
+    })
 }
 
 fn search_rect(rect: engine::SearchRect) -> Rect {
@@ -520,6 +791,50 @@ pub fn open_in_editor(template: &str, position: &SourcePosition) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_ranges_cover_whole_lines() {
+        let text = "one\ntwo\nthree\nfour";
+        assert_eq!(line_range(text, 1, 1), (0, "one"));
+        assert_eq!(line_range(text, 2, 3), (4, "two\nthree"));
+        assert_eq!(line_range(text, 4, 9), (14, "four"));
+    }
+
+    #[test]
+    fn live_inverse_finds_the_clicked_repeat() {
+        let file = PathBuf::from("/paper/main.tex");
+        let text = "Intro line.\nWe say hello world here.\n% note\nThen hello again, my friend.\n";
+        let row = |y| crate::live::MapRow {
+            page: 0,
+            x: 72.,
+            y,
+            width: 400.,
+            height: 10.,
+        };
+        let map = crate::live::SourceMap {
+            files: [(file.clone(), text.to_string())].into(),
+            units: vec![crate::live::MapUnit {
+                file: file.clone(),
+                first_line: 2,
+                last_line: 4,
+                rows: vec![row(100.), row(112.)],
+            }],
+        };
+        let point = engine::InversePoint {
+            page: 1,
+            x: 100.,
+            y_from_top: 115.,
+            page_height_pt: 800.,
+        };
+        // The second "hello", clicked with its neighbours.
+        let phrase = "Then hello again, my friend.";
+        let position = live_inverse(&map, &point, Some((phrase.into(), 6))).unwrap();
+        assert_eq!((position.line, position.byte_column), (4, 6));
+        assert_eq!(position.file, file);
+        // Without words, the clicked row's share of the unit.
+        let position = live_inverse(&map, &point, None).unwrap();
+        assert_eq!(position.line, 3);
+    }
 
     #[test]
     fn a_missing_column_falls_back_to_the_line() {

@@ -492,6 +492,17 @@ fn run_session(
                         pages_total,
                         &placements,
                     );
+                    // Forward and inverse search in the live tab read this map.
+                    let map = overlays.source_map(&session.layout_units(), root, |file| {
+                        session.document_text(file)
+                    });
+                    let map_path = live::source_map_path(&pdf);
+                    let partial = map_path.with_extension("partial");
+                    if let Ok(json) = serde_json::to_vec(&map)
+                        && std::fs::write(&partial, json).is_ok()
+                    {
+                        let _ = std::fs::rename(&partial, &map_path);
+                    }
                     if pdf.is_file() {
                         let show = show.swap(false, Ordering::AcqRel);
                         reader.lock().notify(&pdf, show);

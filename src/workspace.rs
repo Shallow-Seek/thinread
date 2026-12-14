@@ -354,6 +354,24 @@ impl Workspace {
             cx.notify();
             return;
         }
+        // A forward search into a source with a live preview goes to the live
+        // tab, which shows what is being typed, rather than the compiled PDF.
+        if let Some(source) = request.commands.iter().find_map(|command| {
+            let argument = command.trim_start().strip_prefix("synctex_forward ")?;
+            omapdf::synctex::parse_forward(argument).ok()
+        }) && let Some(index) = self.tabs.iter().position(|(reader, _)| {
+            reader
+                .read(cx)
+                .tab_path()
+                .is_some_and(|pdf| omapdf::synctex::live_shows(pdf, &source.file))
+        }) {
+            self.activate(index, window, cx);
+            let _ = self.tabs[index].1.send(Request {
+                file: None,
+                ..request
+            });
+            return;
+        }
         // SyncTeX forward search reuses the tab showing the PDF, and leaves the
         // keyboard focus with the editor.
         if let Some(file) = &request.file
