@@ -85,8 +85,13 @@ session (a pinned submodule, `third_party/realtime-tex`: run
 PDF over the control socket (`live_open`, `live_reload`). The reader keeps one
 library entry per live project and leaves Recent alone. rtex's TeX support
 files are embedded by `build.rs`. Neovim registers the server in
-`~/.config/nvim/lua/plugins/lspconfig.lua`; Zed through the dev extension in
-`editors/zed` (it needs the `rust-wasm` package to build).
+`~/.config/nvim/lua/plugins/lspconfig.lua`; Zed through the extension in
+`editors/zed` (it needs the `rust-wasm` package to build). A ready-made copy
+for users without Rust is committed in `editors/zed/prebuilt/thinread-live/`:
+after changing `editors/zed/src` or its `extension.toml`, run
+`editors/zed/build-prebuilt.sh` and commit the result with the change. On this
+machine that copy is what Zed loads, from
+`~/.local/share/zed/extensions/installed/thinread-live/`.
 
 Each retypeset paragraph is drawn at once: `src/live_overlay.rs` writes
 its display list as an overlay PDF (one page per layout page: white boxes

@@ -153,6 +153,12 @@ word.
   Setting `forwardSearch` stops the extension from turning on build-on-save,
   hence the `build` switches. Without the patch, `%c` arrives as `c` and the
   forward search falls back to the line.
+- **Live LaTeX preview:** `thinread --lsp` is a language server that runs
+  beside texlab and redraws the document in Thinread as you type, before you
+  save. In Zed, install the ready-made extension in
+  `editors/zed/prebuilt/thinread-live/` (two files to copy, no build needed;
+  see [editors/zed/README.md](editors/zed/README.md)), then run the code action
+  **Thinread: start live preview** in a `.tex` file.
 
 ### Desktop and appearance
 
