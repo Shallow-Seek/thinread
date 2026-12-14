@@ -17,7 +17,7 @@ This README has two parts:
    (reading, search, annotations, EPUB, keys, configuration, building),
    kept from the original with the names changed to Thinread.
 
-![Omapdf, which Thinread is based on, with Omarchy document colors and a highlighted CC0 sample](docs/images/omapdf.png)
+![Thinread in dark mode searching the PGF/TikZ manual: matches highlighted on the page and listed with their page numbers above the search box](docs/images/thinread.webp)
 
 ## What Thinread adds
 
@@ -28,17 +28,13 @@ This README has two parts:
   just the line, in both directions. Each editor can name its own inverse
   search command, so Neovim and Zed can share one reader.
   See [SyncTeX](#synctex-with-neovim-and-zed).
-- **A forward search that needs no PDF.** `thinread --synctex-forward
-  LINE:COLUMN:FILE` finds the project's main file and its PDF itself, so an
-  editor key can show the current line without saving or building.
 - **DjVu** through the pure-Rust `djvu-rs` decoder, with its OCR text layer for
   search and selection and its bookmarks as the table of contents.
 - **A minimal interface.** No toolbar by default (the page number sits in the
   bottom-right corner); several tabs show as thin coloured marks on the left
   edge; `t` opens a sidebar with the table of contents or page thumbnails; `W`
-  fits the width with the page's empty margins cropped.
-- **Arch packaging.** `make package` builds a pacman package, so pacman and
-  paru install, upgrade and remove it.
+  fits the width with the page's empty margins cropped, minimal and adjustable search window.
+
 
 ## Install
 
@@ -76,14 +72,11 @@ xdg-mime default io.thinread.desktop application/pdf
 
 ## Live LaTeX preview
 
-The live preview shows your document as you type, before you save. It is the
-most involved part of Thinread to set up, because it needs three things to
-work together: a TeX Live with LuaLaTeX, your editor, and Thinread.
+The live preview shows your document as you type, before you save.
 
 ### How it works
 
-`thinread --lsp` is a small language server. Your editor starts it beside
-texlab and sends it every change of every open `.tex` buffer. It does nothing
+`thinread --lsp` is a small language server. Your editor starts it and sends it every change of every open `.tex` buffer. It does nothing
 else until you start the preview for a project. Then it runs a
 [realtime-tex](https://github.com/HenryXiaoYang/realtime-tex) session (rtex):
 a LuaLaTeX process that has already loaded your preamble.
