@@ -189,9 +189,7 @@ word.
 
   Forward search needs nothing more: a forward search into a source shown in a
   live tab goes to that tab, so VimTeX's `\lv` shows the live preview while it
-  runs and the compiled PDF once it is stopped. Editors that call
-  `thinread.live.start` themselves may pass a 1-based line and byte column after
-  the URI to open the preview there.
+  runs and the compiled PDF once it is stopped.
 
 ### Desktop and appearance
 
