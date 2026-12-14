@@ -1,35 +1,68 @@
 # Thinread
 
 A minimal PDF, EPUB and DjVu reader for Linux Wayland, built in Rust with GPUI
-and MuPDF. It stays out of the way like Zathura: no toolbar by default, tabs as
-thin coloured marks on the window edge, and a sidebar with the table of contents
-or page thumbnails when you want it. Word-precise SyncTeX connects it to Neovim
-and VimTeX.
+and MuPDF, made for reading papers and writing LaTeX. It stays out of the way
+like Zathura, jumps between Neovim or Zed and the PDF to the exact word, and
+can redraw a LaTeX document while you type, before you save.
 
 Thinread is a fork of [Omapdf](https://github.com/qwlp/omapdf) by qwlp, which
-began as a rewrite of Sioyek. It keeps Omapdf's license (GPL-3.0-or-later) and
-its smooth scrolling, research tools and Omarchy theme and font integration.
+began as a rewrite of Sioyek. Almost all of the reader comes from Omapdf, and
+it keeps Omapdf's license (GPL-3.0-or-later).
+
+This README has two parts:
+
+1. **[Thinread](#what-thinread-adds)**: what this fork adds, how to install it,
+   and how to set up SyncTeX and the live LaTeX preview.
+2. **[Omapdf's README](#part-2-omapdfs-readme)**: the reader it is built on
+   (reading, search, annotations, EPUB, keys, configuration, building),
+   kept from the original with the names changed to Thinread.
 
 ![Omapdf, which Thinread is based on, with Omarchy document colors and a highlighted CC0 sample](docs/images/omapdf.png)
 
+## What Thinread adds
+
+- **Live LaTeX preview.** `thinread --lsp` runs beside texlab in Neovim or Zed
+  and redraws the paragraph you are typing in about 0.1 s, from the unsaved
+  buffer, with exactly LuaLaTeX's output. See [the setup guide](#live-latex-preview).
+- **Word-precise SyncTeX.** Forward and inverse search land on the word, not
+  just the line, in both directions. Each editor can name its own inverse
+  search command, so Neovim and Zed can share one reader.
+  See [SyncTeX](#synctex-with-neovim-and-zed).
+- **A forward search that needs no PDF.** `thinread --synctex-forward
+  LINE:COLUMN:FILE` finds the project's main file and its PDF itself, so an
+  editor key can show the current line without saving or building.
+- **DjVu** through the pure-Rust `djvu-rs` decoder, with its OCR text layer for
+  search and selection and its bookmarks as the table of contents.
+- **A minimal interface.** No toolbar by default (the page number sits in the
+  bottom-right corner); several tabs show as thin coloured marks on the left
+  edge; `t` opens a sidebar with the table of contents or page thumbnails; `W`
+  fits the width with the page's empty margins cropped.
+- **Arch packaging.** `make package` builds a pacman package, so pacman and
+  paru install, upgrade and remove it.
+
 ## Install
 
-On Arch Linux, build a pacman package as your own user and install it:
+On Arch Linux, build a pacman package as your own user and install it. Clone
+with the realtime-tex submodule, which the live preview is built from:
 
 ```sh
+git clone --recurse-submodules https://github.com/Shallow-Seek/thinread.git
+cd thinread
 make package
 sudo pacman -U dist/thinread-*.pkg.tar.zst
 ```
 
+In an existing checkout, run `git submodule update --init` first.
+
 This installs `/usr/bin/thinread`, a launcher entry (`io.thinread.desktop`) and
-the icon. Pacman and paru manage it like any other package: run the same two
-commands again to upgrade, and `sudo pacman -R thinread` (or `paru -R thinread`)
-to remove it. Each commit gets a newer package version
-(`0.0.16.r131.g1a2b3c4`). Thinread is not in the AUR, so `paru -Syu` does not
-update it.
+the icon. Run `git pull --recurse-submodules` and the last two commands again
+to upgrade, and `sudo pacman -R thinread` (or `paru -R thinread`) to remove it.
+Each commit gets a newer package version (`0.0.16.r131.g1a2b3c4`). Thinread is
+not in the AUR, so `paru -Syu` does not update it.
 
 Without pacman, `make portable && sudo make install` installs under
-`/usr/local`, and `sudo make uninstall` removes it.
+`/usr/local`, and `sudo make uninstall` removes it. Building needs a Rust
+toolchain and the libraries listed in [Build and run](#build-and-run).
 
 On first start, Thinread copies your settings and reading history from an
 earlier Omapdf (`~/.config/omapdf`, `~/.local/share/omapdf`) into its own
@@ -41,13 +74,289 @@ To make Thinread your default PDF reader:
 xdg-mime default io.thinread.desktop application/pdf
 ```
 
+## Live LaTeX preview
+
+The live preview shows your document as you type, before you save. It is the
+most involved part of Thinread to set up, because it needs three things to
+work together: a TeX Live with LuaLaTeX, your editor, and Thinread.
+
+### How it works
+
+`thinread --lsp` is a small language server. Your editor starts it beside
+texlab and sends it every change of every open `.tex` buffer. It does nothing
+else until you start the preview for a project. Then it runs a
+[realtime-tex](https://github.com/HenryXiaoYang/realtime-tex) session (rtex):
+a LuaLaTeX process that has already loaded your preamble.
+
+- **Each keystroke** retypesets only the paragraph you are editing. Thinread
+  draws the new lines over the page about 0.1 s later.
+- **When you pause**, a full LuaLaTeX pass in the background updates page
+  breaks, floats, references, the table of contents and bibliographies, and
+  Thinread reloads the page.
+
+The output is exactly what LuaLaTeX produces: the same line breaks and glyphs.
+The preview opens in its own tab of the running Thinread, or starts Thinread
+if none is running. LuaLaTeX runs inside the language server, not inside the
+reader, so a hanging or crashing document cannot take the reader down.
+
+A document can run Lua with your privileges, so a project is only ever
+compiled after you start its preview yourself.
+
+### Requirements
+
+- **TeX Live with LuaLaTeX** and a LaTeX kernel from 2021 or later. Only
+  LuaLaTeX is supported: documents that need pdfLaTeX or XeLaTeX features
+  won't preview. `lualatex` must be on the `PATH` your editor starts language
+  servers with, or set `RTEX_TEXLIVE_BIN` to TeX Live's `bin` directory.
+  `kpsewhich` must be on the same `PATH`.
+- **Thinread built with the realtime-tex submodule** (see [Install](#install)).
+  The rtex TeX support files are embedded in the binary; nothing else needs
+  installing.
+- **An editor that runs a second language server for LaTeX** and offers code
+  actions. Setup for Zed and Neovim follows.
+
+Check TeX Live from the terminal you start your editor from:
+
+```sh
+lualatex --version
+kpsewhich -format=map pdftex.map
+```
+
+### Zed
+
+The preview needs Zed's **LaTeX** extension (install it from Zed's Extensions
+page); it provides the LaTeX language and texlab.
+
+Then install Thinread's extension, which starts `thinread --lsp` for LaTeX
+files. A ready-made copy is committed, so you don't need Rust or a wasm
+toolchain: copy two files into Zed's installed-extensions folder.
+
+```sh
+mkdir -p ~/.local/share/zed/extensions/installed
+cp -r editors/zed/prebuilt/thinread-live ~/.local/share/zed/extensions/installed/
+```
+
+Restart Zed. **Thinread Live** appears on the Extensions page
+(`zed: extensions`), where you can also uninstall it. With Flatpak Zed or a
+custom data folder the destination differs; see
+[editors/zed/README.md](editors/zed/README.md). The extension runs `thinread`
+from `PATH`, or `/usr/bin/thinread`.
+
+To start the preview, open a `.tex` file, press `Ctrl+.` (code actions) and
+choose **Thinread: start live preview**.
+
+### Neovim
+
+Neovim 0.11 or later. Register the server beside texlab (or beside VimTeX
+alone, which needs no texlab), for example in your LSP configuration:
+
+```lua
+vim.lsp.config('thinread', {
+  cmd = { '/usr/bin/thinread', '--lsp' },
+  filetypes = { 'tex', 'plaintex' },
+})
+vim.lsp.enable('thinread')
+```
+
+Open a `.tex` file and check that the server is attached with
+`:checkhealth vim.lsp`. To start the preview, run the code action
+**Thinread: start live preview** with `gra` (Neovim's default mapping) or
+`:lua vim.lsp.buf.code_action()`.
+
+### Using it
+
+1. Open any file of the project. Thinread finds the main file through a
+   `% !TEX root = …` comment, a `\documentclass` in the file itself, or a
+   file in the same folder or one folder up that includes this one.
+2. Run the code action **Thinread: start live preview**. The first pass loads
+   the preamble and can take a few seconds; then the preview opens in a live
+   tab and follows your typing.
+3. The project is remembered: the preview starts again whenever you open one
+   of its files. **Thinread: stop live preview** turns it off and forgets the
+   project. While it runs, **Thinread: show live preview** brings the tab back
+   if you closed it.
+
+Forward and inverse search work in the live tab too. A forward search
+(VimTeX's `\lv`, or the Zed task in [SyncTeX](#synctex-with-neovim-and-zed))
+goes to the live tab while the preview runs, and to the compiled PDF once you
+stop it. Ctrl+click in the live tab jumps back to the source. Forward search
+never starts the preview: only the code actions turn it on and off.
+
+The preview does not replace your build. Your editor or `latexmk` still writes
+the real PDF; the preview writes its own under `~/.cache/thinread/live/`.
+
+### Faster updates
+
+Font shaping costs more than anything else. With fontspec's default OpenType
+shaping, a paragraph takes several times longer to retypeset than with basic
+shaping. For Latin, Greek and Cyrillic text, basic shaping gives the same
+result:
+
+```latex
+\usepackage{fontspec}
+\setmainfont{TeX Gyre Pagella}[Renderer=Basic]
+```
+
+or classic fonts (`\usepackage[T1]{fontenc}` with `\usepackage{lmodern}`). To
+make basic shaping the default for every document, add this line to a copy of
+`fontspec.cfg` in your TEXMFHOME (`kpsewhich -var-value TEXMFHOME`, then
+`tex/latex/fontspec.cfg`):
+
+```latex
+\defaultfontfeatures+{Renderer=Basic}
+```
+
+Scripts that need complex shaping (Arabic, Indic scripts) need the default
+renderer; they still update live, only slower. Edits to the preamble restart
+the live engine, and long paragraphs take longer than short ones.
+
+### Limits
+
+These come from realtime-tex ([details](https://github.com/HenryXiaoYang/realtime-tex/blob/main/docs/live-editing.md)):
+
+- When rtex can't prove a live result would be exact (preamble edits, the
+  table of contents, margin notes, text that depends on page state), that
+  paragraph updates with the next background pass instead.
+- Pages with TikZ or other vector drawings are redrawn from the background
+  pass, not on each keystroke.
+- `\input` and `\include` are followed, but not file names built from macros,
+  `\includeonly` or `\import`.
+- `biber`, `bibtex` and `makeindex` run automatically; `xindy` and
+  `makeglossaries` don't.
+
+### Troubleshooting
+
+- **Nothing happens after the code action.** Read the language server's log:
+  `zed: open log` in Zed, `:LspLog` in Neovim (with nvim-lspconfig). "lualatex not found on PATH"
+  means the editor was started without TeX Live on its `PATH`: a desktop
+  launcher often doesn't read your shell profile. Start the editor from a
+  terminal, or set `RTEX_TEXLIVE_BIN`.
+- **The code action is missing.** The server isn't attached to the buffer.
+  In Zed, check that the LaTeX extension is installed and the file's language
+  is LaTeX; in Neovim, check `:checkhealth vim.lsp`.
+- **The document fails in the preview but builds with pdfLaTeX.** It needs
+  LuaLaTeX; build it once with `lualatex` to see the error.
+- **Updates are slow.** See [Faster updates](#faster-updates).
+
+Started projects are listed in `~/.local/share/thinread/live-projects.json`;
+live builds go to `~/.cache/thinread/live/` and can be deleted at any time.
+
+## SyncTeX with Neovim and Zed
+
+Word-precise navigation between TeX sources and PDFs compiled with `-synctex=1`.
+SyncTeX records only lines; Thinread matches words on both sides to find the
+exact word.
+
+### Inverse search
+
+Ctrl+click a word to open its source position in your editor. By default
+Thinread asks VimTeX to jump in the Neovim instance that has the project open
+and puts the cursor on the clicked word, by byte position, so it stays exact on
+lines wrapped with `linebreak`. For another editor, set
+`inverse_search_command`; `%{file}`, `%{line}`, `%{column}` (character) and
+`%{byte_column}` are replaced:
+
+```text
+inverse_search_command code --goto %{file}:%{line}:%{column}
+```
+
+An editor can also name itself when it opens the PDF, as Zathura's `-x` does:
+`--inverse-search COMMAND` (same placeholders) sends Ctrl+clicks in that tab
+back to it. A forward search without it goes back to the default editor, so
+Neovim and another editor can share one Thinread.
+
+On PDFs without a SyncTeX file, Ctrl+click keeps following references.
+
+### Forward search
+
+`thinread --synctex-forward LINE:COLUMN:FILE paper.pdf` shows the PDF, scrolls
+to the source position and highlights the word under the cursor. COLUMN is a
+1-based byte column, as Vim's `col('.')` reports it. A running Thinread reuses
+the tab that shows the PDF.
+
+Without a PDF, `--synctex-forward` shows the project's: Thinread finds the main
+file (`%!TEX root`, `\documentclass`, or the file that `\input`s this one) and
+its PDF, or the live tab while the live preview runs.
+
+### Neovim with VimTeX
+
+```lua
+vim.g.vimtex_view_method = 'general'
+vim.g.vimtex_view_general_viewer = 'thinread'
+vim.g.vimtex_view_general_options = '--synctex-forward @line:@col:@tex @pdf'
+```
+
+`\lv` then forward-searches, and Ctrl+click returns to Neovim.
+
+### Zed
+
+With Zed's LaTeX extension, set texlab's forward search in Zed's
+`settings.json`. Stock texlab passes only the line; the patched texlab in
+`packaging/texlab` (`make texlab-package`, pacman package `texlab-wordsync`)
+adds `%c`, the cursor's byte column, and follows the cursor as it moves. texlab
+drops a lone `%`, so Thinread's placeholders are written `%%{...}`:
+
+```json
+"lsp": { "texlab": { "settings": { "texlab": {
+  "build": { "onSave": true, "forwardSearchAfter": true },
+  "forwardSearch": {
+    "executable": "/usr/bin/thinread",
+    "args": ["--synctex-forward", "%l:%c:%f",
+             "--inverse-search", "zeditor %%{file}:%%{line}:%%{column}", "%p"]
+  }
+} } } }
+```
+
+Setting `forwardSearch` stops the extension from turning on build-on-save,
+hence the `build` switches. Without the patch, `%c` arrives as `c` and the
+forward search falls back to the line.
+
+For a "show here" key that neither saves nor builds, add a task that runs the
+forward search without a PDF. `$ZED_COLUMN` is already a byte column. In
+`~/.config/zed/tasks.json`:
+
+```json
+[{ "label": "Thinread: show here",
+   "command": "setsid -f thinread --synctex-forward \"$ZED_ROW:$ZED_COLUMN:$ZED_FILE\" >/dev/null 2>&1",
+   "allow_concurrent_runs": true, "reveal": "never", "hide": "always" }]
+```
+
+and in `keymap.json`, with vim mode, VimTeX's `\lv`:
+
+```json
+{ "context": "Editor && vim_mode == normal && extension == tex",
+  "bindings": { "\\ l v": ["task::Spawn", { "task_name": "Thinread: show here" }] } }
+```
+
+## Interface
+
+With several documents open, each tab appears as a coloured mark on the left
+edge of the window: hover a mark to see its file name, click it to switch, and
+middle-click it to close the tab. Turn off **Settings → Appearance → Tab marks**
+for a tab bar along the top instead, or turn off **Horizontal tabs** to list
+tabs in a column on the left.
+
+The toolbar is hidden by default; the page number then stays in the
+bottom-right corner. Run `toggle_toolbar` or turn on
+**Settings → Appearance → Toolbar** to show it. Press `t` to open the sidebar,
+and use the buttons at its top to switch between the table of contents and
+page thumbnails (`toggle_contents` and `toggle_thumbnails` do the same).
+
+---
+
+# Part 2: Omapdf's README
+
+Everything below is Omapdf's README, which describes the reader Thinread is
+built on. Commands, paths and the binary name are changed to Thinread's so
+they work as written; otherwise it follows
+[the original](https://github.com/qwlp/omapdf#readme), where you can also find
+Omapdf's own releases and AUR package.
+
 ## Features
 
 ### Reading
 
 - PDF and EPUB support through the bundled native MuPDF engine.
-- DjVu support through the pure-Rust `djvu-rs` decoder, with its OCR text layer
-  for search and selection, and its bookmarks as the table of contents.
 - Single-page, two-page spread, continuous horizontal and continuous vertical layouts.
 - Smooth keyboard and mouse-wheel scrolling, adjustable response and wheel speed,
   and direct trackpad scrolling.
@@ -99,106 +408,12 @@ xdg-mime default io.thinread.desktop application/pdf
   marks and matching highlights.
 - The same search, annotations, layouts and reading history used for PDFs.
 
-### SyncTeX
-
-Word-precise navigation between TeX sources and PDFs compiled with `-synctex=1`.
-SyncTeX records only lines; Thinread matches words on both sides to find the exact
-word.
-
-- **Inverse search:** Ctrl+click a word to open its source position in your
-  editor. By default Thinread asks VimTeX to jump in the Neovim instance that has
-  the project open and puts the cursor on the clicked word, by byte position, so
-  it stays exact on lines wrapped with `linebreak`. For another editor, set
-  `inverse_search_command`; `%{file}`, `%{line}`, `%{column}` (character) and
-  `%{byte_column}` are replaced:
-
-  ```
-  inverse_search_command code --goto %{file}:%{line}:%{column}
-  ```
-
-  An editor can also name itself when it opens the PDF, as Zathura's `-x`
-  does: `--inverse-search COMMAND` (same placeholders) sends Ctrl+clicks in that
-  tab back to it. A forward search without it goes back to the default editor,
-  so Neovim and another editor can share one Thinread.
-
-  On PDFs without a SyncTeX file, Ctrl+click keeps following references.
-- **Forward search:** `thinread --synctex-forward LINE:COLUMN:FILE paper.pdf`
-  shows the PDF, scrolls to the source position and highlights the word under the
-  cursor. COLUMN is a 1-based byte column, as Vim's `col('.')` reports it. A
-  running Thinread reuses the tab that shows the PDF. With VimTeX:
-
-  ```lua
-  vim.g.vimtex_view_method = 'general'
-  vim.g.vimtex_view_general_viewer = 'thinread'
-  vim.g.vimtex_view_general_options = '--synctex-forward @line:@col:@tex @pdf'
-  ```
-
-  With Zed's LaTeX extension, set texlab's forward search in Zed's
-  `settings.json`. Stock texlab passes only the line; the patched texlab in
-  `packaging/texlab` (`make texlab-package`, pacman package `texlab-wordsync`)
-  adds `%c`, the cursor's byte column, and follows the cursor as it moves.
-  texlab drops a lone `%`, so Thinread's placeholders are written `%%{...}`:
-
-  ```json
-  "lsp": { "texlab": { "settings": { "texlab": {
-    "build": { "onSave": true, "forwardSearchAfter": true },
-    "forwardSearch": {
-      "executable": "/usr/bin/thinread",
-      "args": ["--synctex-forward", "%l:%c:%f",
-               "--inverse-search", "zeditor %%{file}:%%{line}:%%{column}", "%p"]
-    }
-  } } } }
-  ```
-
-  Setting `forwardSearch` stops the extension from turning on build-on-save,
-  hence the `build` switches. Without the patch, `%c` arrives as `c` and the
-  forward search falls back to the line.
-
-  Without a PDF, `--synctex-forward` shows the project's: Thinread finds the
-  main file (`%!TEX root`, `\documentclass`, or the file that `\input`s this
-  one). That makes a "show here" key in Zed that neither saves nor builds, and
-  goes to the live tab when the live preview runs. `$ZED_COLUMN` is already a
-  byte column. In `~/.config/zed/tasks.json`:
-
-  ```json
-  [{ "label": "Thinread: show here",
-     "command": "setsid -f thinread --synctex-forward \"$ZED_ROW:$ZED_COLUMN:$ZED_FILE\" >/dev/null 2>&1",
-     "allow_concurrent_runs": true, "reveal": "never", "hide": "always" }]
-  ```
-
-  and in `keymap.json`, with vim mode, VimTeX's `\lv`:
-
-  ```json
-  { "context": "Editor && vim_mode == normal && extension == tex",
-    "bindings": { "\\ l v": ["task::Spawn", { "task_name": "Thinread: show here" }] } }
-  ```
-- **Live LaTeX preview:** `thinread --lsp` is a language server that runs
-  beside texlab and redraws the document in Thinread as you type, before you
-  save. In Zed, install the ready-made extension in
-  `editors/zed/prebuilt/thinread-live/` (two files to copy, no build needed;
-  see [editors/zed/README.md](editors/zed/README.md)), then run the code action
-  **Thinread: start live preview** in a `.tex` file.
-
-  In Neovim, register the server beside texlab and run the same code actions
-  with `vim.lsp.buf.code_action()`:
-
-  ```lua
-  vim.lsp.config('thinread', { cmd = { 'thinread', '--lsp' }, filetypes = { 'tex' } })
-  vim.lsp.enable('thinread')
-  ```
-
-  Forward search needs nothing more: a forward search into a source shown in a
-  live tab goes to that tab, so VimTeX's `\lv` shows the live preview while it
-  runs and the compiled PDF once it is stopped.
-
 ### Desktop and appearance
 
 - Native Wayland windows and GPU rendering through GPUI.
 - Live Omarchy palette and system monospace font integration, with built-in fallbacks.
 - Optional document colors that follow Omarchy’s paper and ink colors while
   preserving embedded images and colored figures.
-- Minimal by default: the toolbar is optional, and with several tabs each one
-  is a coloured mark on the left edge.
 - Compact icon toolbar, tooltips, rounded-corner preference and optional UI animations.
 - Searchable settings, editable preference/keybinding files and live configuration reload.
 - Automatic document reload that tolerates partial writes and atomic file replacement,
@@ -302,20 +517,9 @@ on a touchscreen to zoom around the midpoint of your fingers.
 See [default keybindings](assets/keys.config) and the
 [command reference](docs/COMMANDS.md) for more actions.
 
-With several documents open, each tab appears as a coloured mark on the left
-edge of the window: hover a mark to see its file name, click it to switch, and
-middle-click it to close the tab. Turn off **Settings → Appearance → Tab marks**
-for a tab bar along the top instead, or turn off **Horizontal tabs** to list
-tabs in a column on the left.
-
-The toolbar is hidden by default; the page number then stays in the
-bottom-right corner. Run `toggle_toolbar` or turn on
-**Settings → Appearance → Toolbar** to show it. Press `t` to open the sidebar,
-and use the buttons at its top to switch between the table of contents and
-page thumbnails (`toggle_contents` and `toggle_thumbnails` do the same). Launch Thinread without a file to
-restore the main window’s tabs and active document. Launching with file
-arguments starts with those documents. Tabs opened in separate windows are
-outside the saved tab session.
+Launch Thinread without a file to restore the main window’s tabs and active
+document. Launching with file arguments starts with those documents. Tabs
+opened in separate windows are outside the saved tab session.
 
 ## Configuration and library
 
