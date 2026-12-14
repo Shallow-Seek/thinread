@@ -37,11 +37,12 @@ After changing application code, runtime assets, dependencies, or packaging:
    `dist/thinread-<version>-<arch>.pkg.tar.zst`. The version comes from the
    commit, so build after committing.
 
-3. Installing needs root. The user cannot see terminal tabs that agents open,
-   so ask for the password with the desktop's polkit dialog: run
-   `pkexec pacman -U --noconfirm <package>` in the background, after telling
-   the user that a password dialog is about to appear. Agents never type the
-   password themselves.
+3. Installing needs root. Run
+   `sudo pacman -U --noconfirm <absolute path to package>` in a tab of the
+   user's Terminal panel (the desktop app's `run_in_terminal`), link that tab,
+   and ask the user to type the password there. Do not use pkexec: on niri its
+   polkit dialog may never appear on screen, leaving the user nothing to find.
+   Agents never type the password themselves.
 
 4. Verify:
    ```sh
