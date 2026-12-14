@@ -47,6 +47,28 @@ pub fn visible(
     included.into_iter().collect()
 }
 
+/// The section being read: the last heading that starts on or before `page`.
+pub fn current(entries: &[Outline], page: usize) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.page <= page && best.is_none_or(|b| entries[b].page <= entry.page) {
+            best = Some(index);
+        }
+    }
+    best
+}
+
+/// `index` itself when it is listed, else its nearest listed ancestor.
+pub fn shown(entries: &[Outline], visible: &[usize], mut index: usize) -> Option<usize> {
+    loop {
+        if visible.binary_search(&index).is_ok() {
+            return Some(index);
+        }
+        let depth = entries.get(index)?.depth;
+        index = (0..index).rev().find(|&i| entries[i].depth < depth)?;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,5 +135,33 @@ mod tests {
             vec![0, 1, 2, 3, 4, 5]
         );
         assert!(collapsed_branches(&[]).is_empty());
+    }
+
+    #[test]
+    fn current_section_follows_the_page_and_folded_parents() {
+        let entries: Vec<_> = [
+            ("Intro", 0, 0),
+            ("Part", 0, 2),
+            ("One", 1, 2),
+            ("Two", 1, 5),
+        ]
+        .into_iter()
+        .map(|(title, depth, page)| Outline {
+            title: title.into(),
+            depth,
+            page,
+            position: None,
+        })
+        .collect();
+        assert_eq!(current(&entries, 0), Some(0));
+        // Several headings on one page: the last one is where reading is.
+        assert_eq!(current(&entries, 3), Some(2));
+        assert_eq!(current(&entries, 9), Some(3));
+        let late: Vec<_> = entries[1..].to_vec();
+        assert_eq!(current(&late, 0), None);
+        let folded = visible(&entries, &BTreeSet::from([1]), "", false);
+        assert_eq!(folded, vec![0, 1]);
+        assert_eq!(shown(&entries, &folded, 3), Some(1));
+        assert_eq!(shown(&entries, &folded, 0), Some(0));
     }
 }

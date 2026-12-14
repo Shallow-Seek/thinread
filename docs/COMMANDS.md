@@ -58,7 +58,7 @@ These commands are available in the palette, keybindings and `--execute-command`
 | `goto_prev_highlight_of_type` | Go to the next/previous highlight in the current document with following symbol's type. |
 | `goto_right` | Go to the left/right/top/bottom of the current page. |
 | `goto_selected_text` | Jump to the location of current selected text. |
-| `goto_toc` | Open the table of contents. |
+| `goto_toc` | Open the searchable table of contents in a popup. |
 | `goto_top_of_page` | Go to the left/right/top/bottom of the current page. |
 | `help` | Show keyboard shortcuts and reading commands. |
 | `import` | Merge a reader JSON backup or legacy JSON/SQLite library. |
@@ -121,11 +121,15 @@ These commands are available in the palette, keybindings and `--execute-command`
 | `set_status_string` | Set a message to be displayed in Omapdf's statusbar. |
 | `settings` | Edit reader preferences. |
 | `synctex_forward` | Show and highlight where a TeX source position appears (SyncTeX forward search). Argument: LINE:COLUMN:FILE, with COLUMN a 1-based byte column. |
+| `toggle_contents` | Show the table of contents in the sidebar, or close the sidebar if it already shows it. |
 | `toggle_dark_mode` | Switch between light/dark colorschemes. |
 | `toggle_fullscreen` | Toggle fullscreen mode. |
 | `toggle_highlight` | Show or hide saved highlights in the reader. |
+| `toggle_sidebar` | Show or hide the sidebar with the table of contents or page thumbnails. |
 | `toggle_smooth_scroll_mode` | Toggle smooth scroll mode. In this mode, scrolling is done smoothly. |
 | `toggle_statusbar` | Toggle the statusbar at the bottom of the screen. |
+| `toggle_thumbnails` | Show page thumbnails in the sidebar, or close the sidebar if it already shows them. |
+| `toggle_toolbar` | Show or hide the toolbar above the document. |
 | `toggle_visual_scroll` | Toggle visual scroll mode. In visual scroll mode, mouse wheel moves the ruler (the visual mark) instead of scrolling the document. |
 | `toggle_window_configuration` | Toggle between one window/two window configuration settings. |
 | `visual_mark_under_cursor` | Place a visual mark (ruler) under the mouse cursor. |

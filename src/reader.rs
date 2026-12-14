@@ -38,6 +38,12 @@ enum Prompt {
     Password,
     ExportImage,
 }
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum SidebarMode {
+    Contents,
+    Thumbnails,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Panel {
     Recent,
@@ -214,6 +220,23 @@ pub struct Reader {
     highlight_type: char,
     show_highlights: bool,
     show_statusbar: bool,
+    show_toolbar: bool,
+    sidebar_open: bool,
+    sidebar_mode: SidebarMode,
+    /// Width of the workspace's tab marks over the left edge, which the
+    /// sidebar and toolbar keep clear of.
+    mark_inset: f32,
+    contents_scroll: UniformListScrollHandle,
+    thumbnail_scroll: UniformListScrollHandle,
+    /// What the sidebar last scrolled to, so it follows reading without
+    /// fighting the user's own scrolling.
+    sidebar_followed: Option<(SidebarMode, usize)>,
+    thumbnails: BTreeMap<usize, (u32, Arc<RenderImage>)>,
+    thumbnail_tasks: BTreeMap<usize, (u32, Task<()>)>,
+    thumbnail_look: Option<omapdf::raster::Look>,
+    /// The page and zoom labels last shown, and when they changed, for the
+    /// corner label that replaces the hidden toolbar.
+    position_flash: (String, String, Option<std::time::Instant>),
     matches: Vec<(usize, usize, usize)>,
     match_index: usize,
     selection: Option<(usize, usize)>,
@@ -291,6 +314,30 @@ fn save_viewport_hint(hint: ViewportHint) {
     }
 }
 
+const TOOLBAR_HEIGHT: f32 = 36.;
+
+/// Fully visible for a moment after a change, then a short fade.
+fn flash_opacity(elapsed: f32) -> f32 {
+    const HOLD: f32 = 1.2;
+    const FADE: f32 = 0.4;
+    if elapsed >= HOLD + FADE {
+        return 0.;
+    }
+    (1. - (elapsed - HOLD) / FADE).clamp(0., 1.)
+}
+
+/// Space the workspace's tabs take from a reader: a bar on top, a column on
+/// the left, or nothing when tabs are marks drawn over the left edge.
+fn tab_insets(config: &Config) -> (f32, f32) {
+    if !config.horizontal_tabs {
+        (crate::workspace::TAB_SIDEBAR_WIDTH, 0.)
+    } else if config.tab_indicators {
+        (0., 0.)
+    } else {
+        (0., crate::workspace::TAB_BAR_HEIGHT)
+    }
+}
+
 fn estimate_initial_raster_width(
     doc: &Document,
     page_index: usize,
@@ -299,13 +346,10 @@ fn estimate_initial_raster_width(
     saved_fit: bool,
 ) -> u32 {
     let hint = load_viewport_hint();
-    let (tab_w, tab_h) = if config.horizontal_tabs {
-        (0., crate::workspace::TAB_BAR_HEIGHT)
-    } else {
-        (crate::workspace::TAB_SIDEBAR_WIDTH, 0.)
-    };
+    let (tab_w, tab_h) = tab_insets(config);
+    let toolbar = if config.toolbar { TOOLBAR_HEIGHT } else { 0. };
     let viewport_width = (hint.width - tab_w).max(150.);
-    let viewport_height = (hint.height - tab_h - 36.).max(100.);
+    let viewport_height = (hint.height - tab_h - toolbar).max(100.);
     let padding = config.page_padding;
     let available = (viewport_width - padding * 2.).max(150.);
     let mode = config.layout;
@@ -417,6 +461,7 @@ impl Reader {
         focus.focus(window);
         let config_highlights = config.highlights;
         let config_statusbar = config.statusbar;
+        let config_toolbar = config.toolbar;
         let appearance = Appearance::load();
         rasterizer.set_palette(config.document_theme.then_some(DocumentTheme::new(
             appearance.background,
@@ -540,6 +585,17 @@ impl Reader {
             highlight_type: 'a',
             show_highlights: config_highlights,
             show_statusbar: config_statusbar,
+            show_toolbar: config_toolbar,
+            sidebar_open: false,
+            sidebar_mode: SidebarMode::Contents,
+            mark_inset: 0.,
+            contents_scroll: UniformListScrollHandle::new(),
+            thumbnail_scroll: UniformListScrollHandle::new(),
+            sidebar_followed: None,
+            thumbnails: BTreeMap::new(),
+            thumbnail_tasks: BTreeMap::new(),
+            thumbnail_look: None,
+            position_flash: (String::new(), String::new(), None),
             matches: vec![],
             match_index: 0,
             selection: None,
@@ -551,7 +607,7 @@ impl Reader {
             zoom_transition: None,
             pinch_zoom: None,
             page_jump: None,
-            viewport_origin: [0., 36.],
+            viewport_origin: [0., 0.],
             viewport_size: [0., 0.],
             canvas_inset: [0., 0.],
             history: History::default(),
@@ -567,6 +623,7 @@ impl Reader {
         }
         cx.on_release(|this, cx| {
             this.raster_tasks.clear();
+            this.thumbnail_tasks.clear();
             if let Some(helper) = this.helper.take() {
                 let _ = helper.update(cx, |_, window, _| window.remove_window());
             }
@@ -735,8 +792,12 @@ impl Reader {
                         && this.config != shared
                     {
                         let old = this.config.clone();
-                        let (dark, highlights, statusbar) =
-                            (this.dark, this.show_highlights, this.show_statusbar);
+                        let (dark, highlights, statusbar, toolbar) = (
+                            this.dark,
+                            this.show_highlights,
+                            this.show_statusbar,
+                            this.show_toolbar,
+                        );
                         this.config = shared;
                         this.sequence.clear();
                         this.count.clear();
@@ -749,6 +810,9 @@ impl Reader {
                         }
                         if old.statusbar == this.config.statusbar {
                             this.show_statusbar = statusbar;
+                        }
+                        if old.toolbar == this.config.toolbar {
+                            this.show_toolbar = toolbar;
                         }
                     }
                 });
@@ -1237,11 +1301,35 @@ impl Reader {
         self.config.horizontal_tabs
     }
 
+    pub fn tab_indicators(&self) -> bool {
+        self.config.tab_indicators
+    }
+
+    pub fn set_mark_inset(&mut self, inset: f32, cx: &mut Context<Self>) {
+        if self.mark_inset != inset {
+            self.mark_inset = inset;
+            cx.notify();
+        }
+    }
+
     fn tab_insets(&self) -> Size<Pixels> {
-        if self.horizontal_tabs() {
-            size(px(0.), px(crate::workspace::TAB_BAR_HEIGHT))
+        let (width, height) = tab_insets(&self.config);
+        size(px(width), px(height))
+    }
+
+    fn sidebar_width(&self) -> f32 {
+        if self.sidebar_open && self.document.is_some() {
+            self.config.sidebar_width.clamp(160., 600.)
         } else {
-            size(px(crate::workspace::TAB_SIDEBAR_WIDTH), px(0.))
+            0.
+        }
+    }
+
+    fn toolbar_height(&self) -> f32 {
+        if self.show_toolbar {
+            TOOLBAR_HEIGHT
+        } else {
+            0.
         }
     }
 
@@ -1281,6 +1369,8 @@ impl Reader {
         self.image = None;
         self.raster_tasks.clear();
         self.raster_images.clear();
+        self.thumbnail_tasks.clear();
+        self.thumbnails.clear();
         self.page_jump = None;
         self.overlays.get_mut().clear_transient();
     }
@@ -2211,7 +2301,7 @@ impl Reader {
         };
         let (horizontal, length, thumb, _, limit) = self.scrollbar_metrics();
         let coordinate = if horizontal {
-            f32::from(pointer.x)
+            f32::from(pointer.x) - self.viewport_origin[0]
         } else {
             f32::from(pointer.y) - self.viewport_origin[1]
         };
@@ -2257,6 +2347,26 @@ impl Reader {
         self.pending_offset = Some(offset);
         self.tracking_scroll = false;
         self.motion.cancel();
+    }
+
+    /// Opacity of the corner label that stands in for the hidden toolbar: it
+    /// appears when the page or zoom changes and fades out after a moment.
+    fn position_flash_opacity(&mut self, position: &str, zoom: &str) -> f32 {
+        if self.show_toolbar || position.is_empty() {
+            return 0.;
+        }
+        let now = std::time::Instant::now();
+        if self.position_flash.0 != position || self.position_flash.1 != zoom {
+            self.position_flash = (position.to_string(), zoom.to_string(), Some(now));
+        }
+        let Some(since) = self.position_flash.2 else {
+            return 0.;
+        };
+        let opacity = flash_opacity(now.duration_since(since).as_secs_f32());
+        if opacity == 0. {
+            self.position_flash.2 = None;
+        }
+        opacity
     }
 
     fn request_scroll_frame(&mut self, window: &Window, cx: &Context<Self>) {
@@ -3727,6 +3837,17 @@ impl Reader {
             }
             "toggle_highlight" => self.show_highlights = !self.show_highlights,
             "toggle_statusbar" => self.show_statusbar = !self.show_statusbar,
+            "toggle_toolbar" => self.show_toolbar = !self.show_toolbar,
+            "toggle_sidebar" => self.sidebar_open = !self.sidebar_open,
+            "toggle_contents" | "toggle_thumbnails" => {
+                let mode = if name == "toggle_contents" {
+                    SidebarMode::Contents
+                } else {
+                    SidebarMode::Thumbnails
+                };
+                self.sidebar_open = !(self.sidebar_open && self.sidebar_mode == mode);
+                self.sidebar_mode = mode;
+            }
             "set_status_string" => self.set_status(argument.into()),
             "synctex_forward" => self.synctex_forward(argument, cx),
             "clear_status_string" => self.status.clear(),
@@ -4425,6 +4546,25 @@ impl Reader {
         cx.notify();
     }
 
+    fn heading_location(&self, doc: &Document, index: usize) -> Location {
+        let entry = &doc.outline[index];
+        Location {
+            document: doc.id.clone(),
+            page: entry.page,
+            zoom: self.zoom,
+            fit: self.fit,
+            offset: entry
+                .position
+                .map(|[x, y]| {
+                    [
+                        -x / doc.pages[entry.page].width,
+                        -y / doc.pages[entry.page].width,
+                    ]
+                })
+                .unwrap_or([0., 0.]),
+        }
+    }
+
     fn panel_rows(&self) -> (&'static str, Vec<(String, Option<Location>)>) {
         self.panel_rows_for(self.panel)
     }
@@ -4552,21 +4692,7 @@ impl Reader {
                                 entry.title,
                                 entry.page + 1
                             ),
-                            Some(Location {
-                                document: doc.id.clone(),
-                                page: entry.page,
-                                zoom: self.zoom,
-                                fit: self.fit,
-                                offset: entry
-                                    .position
-                                    .map(|[x, y]| {
-                                        [
-                                            -x / doc.pages[entry.page].width,
-                                            -y / doc.pages[entry.page].width,
-                                        ]
-                                    })
-                                    .unwrap_or([0., 0.]),
-                            }),
+                            Some(self.heading_location(doc, index)),
                         ));
                     }
                 }
@@ -4669,6 +4795,7 @@ impl Reader {
         self.dark = self.config.dark;
         self.show_highlights = self.config.highlights;
         self.show_statusbar = self.config.statusbar;
+        self.show_toolbar = self.config.toolbar;
         self.rasterizer.set_contrast(self.config.dark_contrast);
         self.rasterizer.set_quality(self.config.render_scale);
         self.rasterizer.set_sharpness(self.config.render_sharpness);
@@ -4737,6 +4864,9 @@ impl Reader {
                 }
                 if key == "show_statusbar" {
                     self.show_statusbar = self.config.statusbar;
+                }
+                if key == "show_toolbar" {
+                    self.show_toolbar = self.config.toolbar;
                 }
                 self.rasterizer.set_contrast(self.config.dark_contrast);
                 self.rasterizer.set_quality(self.config.render_scale);
@@ -5878,6 +6008,7 @@ impl Reader {
         let path = match command {
             "open_document" => "icons/folder-open.svg",
             "goto_toc" => "icons/book-open.svg",
+            "toggle_sidebar" => "icons/panel-left.svg",
             "collapse_toc" => "icons/chevrons-up.svg",
             "expand_toc" => "icons/chevrons-down.svg",
             "search" | "filter_settings" => "icons/search.svg",
@@ -6603,6 +6734,411 @@ impl Reader {
             .into_any_element()
     }
 
+    /// The docked sidebar: the table of contents or page thumbnails, chosen
+    /// with the buttons in its header.
+    fn sidebar(&mut self, width: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.appearance.clone();
+        let body = match self.sidebar_mode {
+            SidebarMode::Contents => self.sidebar_contents(cx),
+            SidebarMode::Thumbnails => self.sidebar_thumbnails(width, window, cx),
+        };
+        let button = |id: &'static str,
+                      label: &'static str,
+                      icon: &'static str,
+                      active: bool,
+                      command: &'static str,
+                      cx: &mut Context<Self>| {
+            let tooltip_theme = theme.clone();
+            let hover = theme.surface;
+            let color = if active { theme.accent } else { theme.muted };
+            div()
+                .id(id)
+                .size(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(self.corner_radius(4.))
+                .cursor_pointer()
+                .when(active, |v| v.bg(rgb(theme.selection)))
+                .hover(move |style| style.bg(rgb(hover)))
+                .child(svg().path(icon).size(px(15.)).text_color(rgb(color)))
+                .tooltip(move |_, cx| {
+                    cx.new(|_| crate::helper::Hint {
+                        label: label.into(),
+                        appearance: tooltip_theme.clone(),
+                    })
+                    .into()
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.focus.focus(window);
+                    this.execute(command, window, cx);
+                    cx.notify();
+                }))
+        };
+        let contents = self.sidebar_mode == SidebarMode::Contents;
+        let header = div()
+            .h(px(34.))
+            .flex_shrink_0()
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_1()
+            .border_b_1()
+            .border_color(rgb(theme.border))
+            .child(button(
+                "sidebar-contents",
+                "Contents",
+                "icons/list-tree.svg",
+                contents,
+                "toggle_contents",
+                cx,
+            ))
+            .child(button(
+                "sidebar-thumbnails",
+                "Thumbnails",
+                "icons/gallery-vertical.svg",
+                !contents,
+                "toggle_thumbnails",
+                cx,
+            ))
+            .child(div().flex_1())
+            .child(button(
+                "sidebar-close",
+                "Close sidebar · t",
+                "icons/x.svg",
+                false,
+                "toggle_sidebar",
+                cx,
+            ));
+        div()
+            .id("sidebar")
+            .w(px(width))
+            .h_full()
+            .flex_shrink_0()
+            .pl(px(self.mark_inset))
+            .flex()
+            .flex_col()
+            .bg(rgb(theme.panel))
+            .text_color(rgb(theme.foreground))
+            .border_r_1()
+            .border_color(rgb(theme.border))
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    fn sidebar_empty(&self, message: &'static str) -> AnyElement {
+        div()
+            .flex_1()
+            .p_4()
+            .text_sm()
+            .text_color(rgb(self.appearance.muted))
+            .child(message)
+            .into_any_element()
+    }
+
+    fn sidebar_contents(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(doc) = self.document.clone() else {
+            return self.sidebar_empty("");
+        };
+        if doc.outline.is_empty() {
+            return self.sidebar_empty("This document has no table of contents.");
+        }
+        let flat = self.config.flat_toc;
+        let visible = omapdf::outline::visible(&doc.outline, &self.collapsed_headings, "", flat);
+        let current = omapdf::outline::current(&doc.outline, self.page)
+            .and_then(|index| omapdf::outline::shown(&doc.outline, &visible, index));
+        let current_row = current.and_then(|index| visible.binary_search(&index).ok());
+        if let Some(row) = current_row
+            && self.sidebar_followed != Some((SidebarMode::Contents, row))
+        {
+            self.sidebar_followed = Some((SidebarMode::Contents, row));
+            self.contents_scroll
+                .scroll_to_item(row, ScrollStrategy::Center);
+        }
+        let count = visible.len();
+        uniform_list(
+            "sidebar-contents",
+            count,
+            cx.processor(move |this, range: Range<usize>, _, cx| {
+                let theme = this.appearance.clone();
+                range
+                    .filter_map(|row| {
+                        let index = *visible.get(row)?;
+                        let entry = doc.outline.get(index)?;
+                        let children = doc
+                            .outline
+                            .get(index + 1)
+                            .is_some_and(|next| next.depth > entry.depth);
+                        let depth = if flat { 0 } else { entry.depth };
+                        let folded = this.collapsed_headings.contains(&index);
+                        let active = Some(index) == current;
+                        let hover = theme.surface;
+                        let title: SharedString = entry.title.clone().into();
+                        let tooltip_title = title.clone();
+                        let tooltip_theme = theme.clone();
+                        let location = this.heading_location(&doc, index);
+                        Some(
+                            div()
+                                .id(("sidebar-heading", index))
+                                .h(px(28.))
+                                .w_full()
+                                .pl(px(4. + depth.min(8) as f32 * 14.))
+                                .pr_2()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .rounded(this.corner_radius(4.))
+                                .cursor_pointer()
+                                .hover(move |style| style.bg(rgb(hover)))
+                                .when(active, |v| {
+                                    v.bg(rgb(theme.selection)).text_color(rgb(theme.accent))
+                                })
+                                .child(
+                                    div()
+                                        .id(("sidebar-fold", index))
+                                        .size(px(18.))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when(children && !flat, |v| {
+                                            v.child(
+                                                svg()
+                                                    .path(if folded {
+                                                        "icons/chevron-right.svg"
+                                                    } else {
+                                                        "icons/chevron-down.svg"
+                                                    })
+                                                    .size(px(13.))
+                                                    .text_color(rgb(theme.muted)),
+                                            )
+                                            .on_click(
+                                                cx.listener(move |this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    if !this.collapsed_headings.remove(&index) {
+                                                        this.collapsed_headings.insert(index);
+                                                    }
+                                                    cx.notify();
+                                                }),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_sm()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .when(depth == 0, |v| v.font_weight(FontWeight::SEMIBOLD))
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_xs()
+                                        .text_color(rgb(theme.muted))
+                                        .child((entry.page + 1).to_string()),
+                                )
+                                .tooltip(move |_, cx| {
+                                    cx.new(|_| crate::helper::Hint {
+                                        label: tooltip_title.clone(),
+                                        appearance: tooltip_theme.clone(),
+                                    })
+                                    .into()
+                                })
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.focus.focus(window);
+                                    if let Some(current) = this.location() {
+                                        this.history.push(current);
+                                    }
+                                    this.restore(location.clone(), cx);
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(self.contents_scroll.clone())
+        .flex_1()
+        .min_h_0()
+        .p_1()
+        .into_any_element()
+    }
+
+    fn sidebar_thumbnails(
+        &mut self,
+        width: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(doc) = self.document.clone() else {
+            return self.sidebar_empty("");
+        };
+        let look = self.rasterizer.look(&doc, self.dark);
+        if self.thumbnail_look.as_ref() != Some(&look) {
+            self.thumbnails.clear();
+            self.thumbnail_tasks.clear();
+            self.thumbnail_look = Some(look);
+        }
+        // Every row has one height; pages are fitted into the tallest shape.
+        let inner = (width - self.mark_inset - 40.).max(60.);
+        let tallest = doc
+            .pages
+            .iter()
+            .map(|page| page.height / page.width.max(1.))
+            .fold(0.5_f32, f32::max)
+            .min(2.);
+        let row_height = inner * tallest + 34.;
+        let raster_width = (inner * window.scale_factor()).round().clamp(32., 1600.) as u32;
+        let current = self.page;
+        if self.sidebar_followed != Some((SidebarMode::Thumbnails, current)) {
+            self.sidebar_followed = Some((SidebarMode::Thumbnails, current));
+            self.thumbnail_scroll
+                .scroll_to_item(current, ScrollStrategy::Center);
+        }
+        let paper = if self.config.document_theme {
+            self.appearance.background
+        } else if self.dark {
+            0x000000
+        } else {
+            0xffffff
+        };
+        uniform_list(
+            "sidebar-thumbnails",
+            doc.pages.len(),
+            cx.processor(move |this, range: Range<usize>, _, cx| {
+                this.request_thumbnails(&doc, range.clone(), raster_width, cx);
+                let theme = this.appearance.clone();
+                range
+                    .filter_map(|page| {
+                        let size = doc.pages.get(page)?;
+                        let height = inner * (size.height / size.width.max(1.)).min(tallest);
+                        let image = this.thumbnails.get(&page).map(|(_, image)| image.clone());
+                        let active = page == current;
+                        let hover = theme.surface;
+                        Some(
+                            div()
+                                .id(("sidebar-thumbnail", page))
+                                .h(px(row_height))
+                                .w_full()
+                                .pt(px(8.))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap(px(4.))
+                                .cursor_pointer()
+                                .child(
+                                    div()
+                                        .w(px(inner + 4.))
+                                        .h(px(height + 4.))
+                                        .flex_shrink_0()
+                                        .border_2()
+                                        .rounded(px(3.))
+                                        .border_color(if active {
+                                            rgb(theme.accent)
+                                        } else {
+                                            rgba(0)
+                                        })
+                                        .hover(move |style| {
+                                            if active {
+                                                style
+                                            } else {
+                                                style.border_color(rgb(hover))
+                                            }
+                                        })
+                                        .child(
+                                            div()
+                                                .size_full()
+                                                .bg(rgb(paper))
+                                                .when_some(image, |frame, image| {
+                                                    frame.child(img(image).size_full())
+                                                }),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(if active {
+                                            theme.accent
+                                        } else {
+                                            theme.muted
+                                        }))
+                                        .child((page + 1).to_string()),
+                                )
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.focus.focus(window);
+                                    this.goto(page, true, cx);
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(self.thumbnail_scroll.clone())
+        .flex_1()
+        .min_h_0()
+        .pb_2()
+        .into_any_element()
+    }
+
+    /// Render thumbnails for the rows on screen, newest request first, and
+    /// forget work and images far from them.
+    fn request_thumbnails(
+        &mut self,
+        doc: &Arc<Document>,
+        range: Range<usize>,
+        width: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let keep = range.start.saturating_sub(12)..range.end + 12;
+        self.thumbnail_tasks
+            .retain(|page, (w, _)| range.contains(page) && *w == width);
+        self.thumbnails
+            .retain(|page, (w, _)| keep.contains(page) && *w == width);
+        for page in range {
+            if self.thumbnails.contains_key(&page) || self.thumbnail_tasks.contains_key(&page) {
+                continue;
+            }
+            if let Some(image) = self
+                .rasterizer
+                .cached_thumbnail(doc, page, width, self.dark)
+            {
+                self.thumbnails.insert(page, (width, image));
+                continue;
+            }
+            let rasterizer = self.rasterizer.clone();
+            let executor = cx.background_executor().clone();
+            let (doc, dark) = (doc.clone(), self.dark);
+            let task = cx.spawn(async move |this, cx| {
+                let owner = Arc::new(());
+                let weak = Arc::downgrade(&owner);
+                let result = executor
+                    .spawn(async move { rasterizer.thumbnail_while(doc, page, width, dark, weak) })
+                    .await;
+                drop(owner);
+                let _ = this.update(cx, |this, cx| {
+                    if this
+                        .thumbnail_tasks
+                        .get(&page)
+                        .is_none_or(|(w, _)| *w != width)
+                    {
+                        return;
+                    }
+                    this.thumbnail_tasks.remove(&page);
+                    if let Ok(image) = result {
+                        this.thumbnails.insert(page, (width, image));
+                        cx.notify();
+                    }
+                });
+            });
+            self.thumbnail_tasks.insert(page, (width, task));
+        }
+    }
+
     fn panel_dialog(&self, opacity: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let viewport = self.reader_viewport(window);
         let width = (f32::from(viewport.width) - 48.).clamp(180., 720.);
@@ -6728,11 +7264,15 @@ impl Render for Reader {
             self.presented_preview = None;
         }
         let padding = self.config.page_padding;
-        let viewport = self.reader_viewport(window);
+        let mut viewport = self.reader_viewport(window);
+        viewport.width -= px(self.sidebar_width());
         let available = (f32::from(viewport.width) - padding * 2.).max(150.);
         let mode = self.config.layout;
         let viewport_width = f32::from(viewport.width).max(150.);
-        let viewport_height = (f32::from(viewport.height) - 36.).max(100.);
+        let viewport_height = (f32::from(viewport.height) - self.toolbar_height()).max(100.);
+        let toolbar = self.toolbar_height();
+        let sidebar = self.sidebar_width();
+        let sidebar_view = (sidebar > 0.).then(|| self.sidebar(sidebar, window, cx));
         let columns = if mode == LayoutMode::Spread { 2. } else { 1. };
         let gap = 16.;
         let page_available = ((available - (columns - 1.) * gap) / columns).max(100.);
@@ -6768,7 +7308,11 @@ impl Render for Reader {
         } else {
             self.zoom_transition = None;
         }
-        self.viewport_origin = [0., 66.];
+        let insets = self.tab_insets();
+        self.viewport_origin = [
+            f32::from(insets.width) + self.sidebar_width(),
+            f32::from(insets.height) + self.toolbar_height(),
+        ];
         self.viewport_size = [viewport_width, viewport_height];
         self.display_width = width;
         if self.motion.target.is_some() {
@@ -7092,6 +7636,12 @@ impl Render for Reader {
             format!("{:.0}%", self.zoom * 100.)
         };
         let key_feedback = format!("{}{}", self.count, self.sequence.join(""));
+        let corner_opacity = self.position_flash_opacity(&position, &zoom_label);
+        if corner_opacity > 0. {
+            self.ui_animating = true;
+            self.request_scroll_frame(window, cx);
+        }
+        let corner_label = format!("{position}  ·  {zoom_label}");
         let prompt = self
             .prompt
             .filter(|prompt| {
@@ -7131,6 +7681,7 @@ impl Render for Reader {
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 if this.region_mode {
                     if event.button == MouseButton::Left
+                        && f32::from(event.position.x) >= this.viewport_origin[0]
                         && f32::from(event.position.y) >= this.viewport_origin[1]
                     {
                         let point = [f32::from(event.position.x), f32::from(event.position.y)];
@@ -7184,151 +7735,161 @@ impl Render for Reader {
                     this.open_additional(path.clone(), cx);
                 }
             }))
+            .when(self.show_toolbar, |view| {
+                view.child(
+                    div()
+                        .h(px(TOOLBAR_HEIGHT))
+                        .flex_shrink_0()
+                        .px_2()
+                        .pl(px(8. + self.mark_inset))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .bg(rgb(self.appearance.panel))
+                        .border_b_1()
+                        .border_color(rgb(self.appearance.border))
+                        .child(self.tool(
+                            "contents-button",
+                            "Sidebar · t",
+                            "toggle_sidebar",
+                            self.sidebar_open,
+                            cx,
+                        ))
+                        .child(self.tool(
+                            "open-button",
+                            "Open PDF, EPUB or DjVu · Ctrl+O",
+                            "open_document",
+                            false,
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .pl_2()
+                                .text_ellipsis()
+                                .text_size(px(self.config.font_size))
+                                .child(title),
+                        )
+                        .child(self.tool(
+                            "previous-button",
+                            "Previous page",
+                            "previous_page",
+                            false,
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .id("page-chip")
+                                .px_2()
+                                .h(px(26.))
+                                .flex()
+                                .items_center()
+                                .rounded(self.corner_radius(4.))
+                                .cursor_pointer()
+                                .text_color(rgb(self.appearance.foreground))
+                                .child(if position.is_empty() {
+                                    "—".into()
+                                } else {
+                                    position
+                                })
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.prompt(Prompt::Page, cx)),
+                                ),
+                        )
+                        .child(self.tool("next-button", "Next page", "next_page", false, cx))
+                        .child(
+                            div()
+                                .w(px(1.))
+                                .h(px(14.))
+                                .mx_1()
+                                .bg(rgb(self.appearance.border)),
+                        )
+                        .child(self.tool("zoom-out-button", "Zoom out · −", "zoom_out", false, cx))
+                        .child(
+                            div()
+                                .w(px(68.))
+                                .text_center()
+                                .text_color(rgb(self.appearance.muted))
+                                .text_xs()
+                                .child(zoom_label),
+                        )
+                        .child(self.tool("zoom-in-button", "Zoom in · +", "zoom_in", false, cx))
+                        .child(self.tool(
+                            "layout-button",
+                            "Page layout · L",
+                            "layout_menu",
+                            self.layout_menu,
+                            cx,
+                        ))
+                        .child(self.tool(
+                            "fit-button",
+                            "Toggle fit width / page · w / f",
+                            "fit_to_page_width",
+                            self.fit,
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .w(px(1.))
+                                .h(px(14.))
+                                .mx_1()
+                                .bg(rgb(self.appearance.border)),
+                        )
+                        .child(self.tool(
+                            "search-button",
+                            "Search · /",
+                            "search",
+                            self.panel == Some(Panel::Search),
+                            cx,
+                        ))
+                        .child(self.tool(
+                            "notes-button",
+                            "Highlights · H",
+                            "goto_highlight",
+                            self.panel == Some(Panel::Highlights),
+                            cx,
+                        ))
+                        .child(self.tool(
+                            "theme-button",
+                            "Dark pages · F8",
+                            "toggle_dark_mode",
+                            self.dark || self.config.document_theme,
+                            cx,
+                        ))
+                        .child(self.tool(
+                            "settings-button",
+                            "Settings · Ctrl+,",
+                            "settings",
+                            self.panel == Some(Panel::Settings),
+                            cx,
+                        )),
+                )
+            })
             .child(
                 div()
-                    .h(px(36.))
-                    .flex_shrink_0()
-                    .px_2()
                     .flex()
-                    .items_center()
-                    .gap_1()
-                    .bg(rgb(self.appearance.panel))
-                    .border_b_1()
-                    .border_color(rgb(self.appearance.border))
-                    .child(self.tool(
-                        "contents-button",
-                        "Contents · t",
-                        "goto_toc",
-                        self.panel == Some(Panel::Toc),
-                        cx,
-                    ))
-                    .child(self.tool(
-                        "open-button",
-                        "Open PDF, EPUB or DjVu · Ctrl+O",
-                        "open_document",
-                        false,
-                        cx,
-                    ))
+                    .flex_1()
+                    .min_h_0()
+                    .children(sidebar_view)
                     .child(
                         div()
+                            .id("pages")
+                            .relative()
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                    if this.document.is_some() {
+                                        this.open_context(this.page, event.position, cx);
+                                    }
+                                }),
+                            )
+                            .track_scroll(&self.scroll)
+                            .overflow_scroll()
                             .flex_1()
                             .min_w_0()
-                            .pl_2()
-                            .text_ellipsis()
-                            .text_size(px(self.config.font_size))
-                            .child(title),
-                    )
-                    .child(self.tool(
-                        "previous-button",
-                        "Previous page",
-                        "previous_page",
-                        false,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .id("page-chip")
-                            .px_2()
-                            .h(px(26.))
-                            .flex()
-                            .items_center()
-                            .rounded(self.corner_radius(4.))
-                            .cursor_pointer()
-                            .text_color(rgb(self.appearance.foreground))
-                            .child(if position.is_empty() {
-                                "—".into()
-                            } else {
-                                position
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| this.prompt(Prompt::Page, cx))),
-                    )
-                    .child(self.tool("next-button", "Next page", "next_page", false, cx))
-                    .child(
-                        div()
-                            .w(px(1.))
-                            .h(px(14.))
-                            .mx_1()
-                            .bg(rgb(self.appearance.border)),
-                    )
-                    .child(self.tool("zoom-out-button", "Zoom out · −", "zoom_out", false, cx))
-                    .child(
-                        div()
-                            .w(px(68.))
-                            .text_center()
-                            .text_color(rgb(self.appearance.muted))
-                            .text_xs()
-                            .child(zoom_label),
-                    )
-                    .child(self.tool("zoom-in-button", "Zoom in · +", "zoom_in", false, cx))
-                    .child(self.tool(
-                        "layout-button",
-                        "Page layout · L",
-                        "layout_menu",
-                        self.layout_menu,
-                        cx,
-                    ))
-                    .child(self.tool(
-                        "fit-button",
-                        "Toggle fit width / page · w / f",
-                        "fit_to_page_width",
-                        self.fit,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .w(px(1.))
-                            .h(px(14.))
-                            .mx_1()
-                            .bg(rgb(self.appearance.border)),
-                    )
-                    .child(self.tool(
-                        "search-button",
-                        "Search · /",
-                        "search",
-                        self.panel == Some(Panel::Search),
-                        cx,
-                    ))
-                    .child(self.tool(
-                        "notes-button",
-                        "Highlights · H",
-                        "goto_highlight",
-                        self.panel == Some(Panel::Highlights),
-                        cx,
-                    ))
-                    .child(self.tool(
-                        "theme-button",
-                        "Dark pages · F8",
-                        "toggle_dark_mode",
-                        self.dark || self.config.document_theme,
-                        cx,
-                    ))
-                    .child(self.tool(
-                        "settings-button",
-                        "Settings · Ctrl+,",
-                        "settings",
-                        self.panel == Some(Panel::Settings),
-                        cx,
-                    )),
-            )
-            .child(
-                div().flex().flex_1().min_h_0().child(
-                    div()
-                        .id("pages")
-                        .relative()
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                                if this.document.is_some() {
-                                    this.open_context(this.page, event.position, cx);
-                                }
-                            }),
-                        )
-                        .track_scroll(&self.scroll)
-                        .overflow_scroll()
-                        .flex_1()
-                        .min_w_0()
-                        .child(page_view),
-                ),
+                            .child(page_view),
+                    ),
             )
             .when(self.layout_menu || layout_opacity > 0., |view| {
                 view.child(
@@ -7338,13 +7899,19 @@ impl Render for Reader {
                         .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
                         .opacity(layout_opacity)
                         .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                            if event.position.y > px(36.) + this.tab_insets().height {
+                            if event.position.y
+                                > px(this.toolbar_height()) + this.tab_insets().height
+                            {
                                 this.layout_menu = false;
                                 cx.notify();
                             }
                         }))
                         .absolute()
-                        .top(px(36. - 5. * (1. - layout_opacity)))
+                        .top(px(if self.show_toolbar {
+                            TOOLBAR_HEIGHT
+                        } else {
+                            8.
+                        } - 5. * (1. - layout_opacity)))
                         .right_3()
                         .w(px(224.))
                         .p_2()
@@ -7406,18 +7973,18 @@ impl Render for Reader {
                         .absolute()
                         .bg(rgb(self.appearance.panel))
                         .when(horizontal, |bar| {
-                            bar.left_0().bottom_0().w(px(length)).h(px(12.))
+                            bar.left(px(sidebar)).bottom_0().w(px(length)).h(px(12.))
                         })
                         .when(!horizontal, |bar| {
-                            bar.right_0().top(px(36.)).h(px(length)).w(px(12.))
+                            bar.right_0().top(px(toolbar)).h(px(length)).w(px(12.))
                         })
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                                 let coordinate = if horizontal {
-                                    f32::from(event.position.x)
+                                    f32::from(event.position.x) - this.viewport_origin[0]
                                 } else {
-                                    f32::from(event.position.y) - 66.
+                                    f32::from(event.position.y) - this.viewport_origin[1]
                                 };
                                 this.scrollbar_grab = Some(
                                     if coordinate >= position && coordinate <= position + thumb {
@@ -7581,8 +8148,8 @@ impl Render for Reader {
                 view.child(
                     div()
                         .absolute()
-                        .left_0()
-                        .top(px(36.))
+                        .left(px(sidebar))
+                        .top(px(toolbar))
                         .w(px(viewport_width))
                         .h(px(viewport_height))
                         .overflow_hidden()
@@ -7653,6 +8220,24 @@ impl Render for Reader {
                     )
                 },
             )
+            .when(corner_opacity > 0. && prompt.is_none(), |view| {
+                view.child(
+                    div()
+                        .absolute()
+                        .bottom(px(14.))
+                        .right(px(if self.config.scrollbar { 26. } else { 14. }))
+                        .px_2()
+                        .py_1()
+                        .rounded(self.corner_radius(6.))
+                        .border_1()
+                        .border_color(rgb(self.appearance.border))
+                        .bg(rgb(self.appearance.surface))
+                        .text_color(rgb(self.appearance.muted))
+                        .text_xs()
+                        .opacity(corner_opacity)
+                        .child(corner_label),
+                )
+            })
             .child({
                 let reader = cx.weak_entity();
                 canvas(
@@ -7663,6 +8248,7 @@ impl Render for Reader {
                             if phase == DispatchPhase::Capture {
                                 let _ = pinch_reader.update(cx, |this, cx| {
                                     let inside = bounds.contains(&event.position)
+                                        && event.position.x >= px(this.viewport_origin[0])
                                         && event.position.y >= px(this.viewport_origin[1]);
                                     if inside || this.pinch_zoom.is_some() {
                                         this.pinch(event, cx);
@@ -7691,7 +8277,9 @@ impl Render for Reader {
                                             return;
                                         }
                                         let inside_document = event.position.y
-                                            >= bounds.origin.y + px(36.)
+                                            >= bounds.origin.y + px(this.toolbar_height())
+                                            && event.position.x
+                                                >= bounds.origin.x + px(this.sidebar_width())
                                             && event.position.y < bounds.bottom();
                                         if inside_document
                                             && this.panel.is_none()
@@ -7867,5 +8455,38 @@ mod keyboard_tests {
             let key = Keystroke::parse(input).unwrap();
             assert_eq!(menu_keystroke(&key, popup, prompt, panel).key, expected);
         }
+    }
+}
+
+#[cfg(test)]
+mod chrome_tests {
+    use super::{Config, flash_opacity, tab_insets};
+
+    #[test]
+    fn corner_label_holds_then_fades() {
+        assert_eq!(flash_opacity(0.), 1.);
+        assert_eq!(flash_opacity(1.2), 1.);
+        assert!((flash_opacity(1.4) - 0.5).abs() < 1e-5);
+        assert_eq!(flash_opacity(1.6), 0.);
+        assert_eq!(flash_opacity(30.), 0.);
+    }
+
+    #[test]
+    fn tab_marks_take_no_space_from_the_document() {
+        let mut config = Config {
+            horizontal_tabs: true,
+            tab_indicators: true,
+            ..Config::default()
+        };
+        assert_eq!(tab_insets(&config), (0., 0.));
+        config.tab_indicators = false;
+        assert_eq!(tab_insets(&config), (0., crate::workspace::TAB_BAR_HEIGHT));
+        // The vertical tab column is unchanged by the marks preference.
+        config.horizontal_tabs = false;
+        config.tab_indicators = true;
+        assert_eq!(
+            tab_insets(&config),
+            (crate::workspace::TAB_SIDEBAR_WIDTH, 0.)
+        );
     }
 }

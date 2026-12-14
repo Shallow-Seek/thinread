@@ -66,7 +66,8 @@ or Calibre commands to install.
 - Cursor-anchored zoom, fit to width, fit to height and whole-page fit.
 - Tabs or separate windows, recent documents, file chooser, typed paths and drag/drop.
 - Fullscreen reading, dark mode and saved reading positions, zoom and offsets.
-- Collapsible, searchable table of contents and chapter navigation.
+- A sidebar with a collapsible table of contents or page thumbnails, plus a
+  searchable contents popup and chapter navigation.
 - Internal links, external web/email links, local/global marks and back/forward history.
 - A text-line reading ruler with keyboard movement across pages and optional
   line-by-line wheel scrolling.
@@ -145,6 +146,8 @@ word.
 - Live Omarchy palette and system monospace font integration, with built-in fallbacks.
 - Optional document colors that follow Omarchy’s paper and ink colors while
   preserving embedded images and colored figures.
+- Minimal by default: the toolbar is optional, and with several tabs each one
+  is a coloured mark on the left edge.
 - Compact icon toolbar, tooltips, rounded-corner preference and optional UI animations.
 - Searchable settings, editable preference/keybinding files and live configuration reload.
 - Automatic document reload that tolerates partial writes and atomic file replacement,
@@ -235,7 +238,7 @@ on a touchscreen to zoom around the midpoint of your fingers.
 | `+` / `-` | Zoom |
 | `w` / `f` | Fit width / whole page |
 | `L` | Cycle layouts |
-| `t` | Contents |
+| `t` / `T` | Sidebar (contents or thumbnails) / searchable contents popup |
 | `/` or `Ctrl+f` | Search |
 | `n` / `N` | Next / previous match |
 | `b` / `B` | Add / list bookmarks |
@@ -257,8 +260,17 @@ on a touchscreen to zoom around the midpoint of your fingers.
 See [default keybindings](assets/keys.config) and the
 [command reference](docs/COMMANDS.md) for more actions.
 
-Document tabs run along the top by default. Turn off **Settings →
-Appearance → Horizontal tabs** to move them to the left sidebar. Launch Omapdf without a file to
+With several documents open, each tab appears as a coloured mark on the left
+edge of the window: hover a mark to see its file name, click it to switch, and
+middle-click it to close the tab. Turn off **Settings → Appearance → Tab marks**
+for a tab bar along the top instead, or turn off **Horizontal tabs** to list
+tabs in a column on the left.
+
+The toolbar is hidden by default; the page number and zoom level show briefly
+in the bottom-right corner when they change. Run `toggle_toolbar` or turn on
+**Settings → Appearance → Toolbar** to show it. Press `t` to open the sidebar,
+and use the buttons at its top to switch between the table of contents and
+page thumbnails (`toggle_contents` and `toggle_thumbnails` do the same). Launch Omapdf without a file to
 restore the main window’s tabs and active document. Launching with file
 arguments starts with those documents. Tabs opened in separate windows are
 outside the saved tab session.

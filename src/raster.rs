@@ -24,17 +24,27 @@ struct Key {
     sharpness: u8,
     theme: Option<DocumentTheme>,
 }
+/// See [`Rasterizer::look`].
+#[derive(Clone, PartialEq, Eq)]
+pub struct Look(Key);
 struct Entry {
     key: Key,
     image: Arc<RenderImage>,
     bytes: usize,
 }
-#[derive(Default)]
 struct Cache {
     entries: VecDeque<Entry>,
     bytes: usize,
+    budget: usize,
 }
 impl Cache {
+    fn with_budget(budget: usize) -> Self {
+        Self {
+            entries: VecDeque::new(),
+            bytes: 0,
+            budget,
+        }
+    }
     fn get(&mut self, key: &Key) -> Option<Arc<RenderImage>> {
         let index = self.entries.iter().position(|entry| &entry.key == key)?;
         let entry = self.entries.remove(index)?;
@@ -66,7 +76,7 @@ impl Cache {
         self.entries.push_front(Entry { key, image, bytes });
         // Reserve headroom for the native store and atlas copies. Keep one
         // oversized current page so it does not trigger a render loop.
-        while self.bytes > 128 * 1024 * 1024 && self.entries.len() > 1 {
+        while self.bytes > self.budget && self.entries.len() > 1 {
             if let Some(entry) = self.entries.pop_back() {
                 self.bytes -= entry.bytes;
             }
@@ -81,11 +91,15 @@ struct Work {
     document: Arc<Document>,
     key: Key,
     replies: Vec<Reply>,
+    /// Sidebar thumbnails: rendered after visible pages, kept in their own
+    /// small cache so they never evict the pages being read.
+    thumbnail: bool,
 }
 
 #[derive(Default)]
 struct Queue {
     foreground: VecDeque<Work>,
+    thumbnails: VecDeque<Work>,
     prefetch: VecDeque<Work>,
     stop: bool,
     released: std::collections::HashSet<String>,
@@ -100,6 +114,7 @@ pub struct Rasterizer {
     theme: Mutex<Option<DocumentTheme>>,
     queue: Arc<(FastMutex<Queue>, Condvar)>,
     cache: Arc<FastMutex<Cache>>,
+    thumbnail_cache: Arc<FastMutex<Cache>>,
 }
 impl Default for Rasterizer {
     fn default() -> Self {
@@ -110,8 +125,10 @@ impl Rasterizer {
     pub fn new() -> Self {
         let queue = Arc::new((FastMutex::new(Queue::default()), Condvar::new()));
         let worker_queue = queue.clone();
-        let cache = Arc::new(FastMutex::new(Cache::default()));
+        let cache = Arc::new(FastMutex::new(Cache::with_budget(128 * 1024 * 1024)));
         let worker_cache = cache.clone();
+        let thumbnail_cache = Arc::new(FastMutex::new(Cache::with_budget(32 * 1024 * 1024)));
+        let worker_thumbnails = thumbnail_cache.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
         let worker = std::thread::Builder::new()
@@ -135,14 +152,22 @@ impl Rasterizer {
                                     active = None;
                                     resizer.reset_internal_buffers();
                                 }
-                                let mut cache = worker_cache.lock();
-                                cache
-                                    .entries
-                                    .retain(|e| !state.released.contains(&e.key.document));
-                                cache.bytes = cache.entries.iter().map(|e| e.bytes).sum();
+                                for cache in [&worker_cache, &worker_thumbnails] {
+                                    let mut cache = cache.lock();
+                                    cache
+                                        .entries
+                                        .retain(|e| !state.released.contains(&e.key.document));
+                                    cache.bytes = cache.entries.iter().map(|e| e.bytes).sum();
+                                }
                                 state.released.clear();
                             }
                             if let Some(work) = state.foreground.pop_front() {
+                                if work.replies.iter().any(|r| r.owner.strong_count() > 0) {
+                                    break work;
+                                }
+                                continue;
+                            }
+                            if let Some(work) = state.thumbnails.pop_front() {
                                 if work.replies.iter().any(|r| r.owner.strong_count() > 0) {
                                     break work;
                                 }
@@ -154,8 +179,13 @@ impl Rasterizer {
                             condvar.wait(&mut state);
                         }
                     };
+                    let target = if work.thumbnail {
+                        &worker_thumbnails
+                    } else {
+                        &worker_cache
+                    };
                     let result = (|| {
-                        if let Some(image) = worker_cache.lock().get(&work.key) {
+                        if let Some(image) = target.lock().get(&work.key) {
                             return Ok(image);
                         }
                         if active
@@ -196,7 +226,10 @@ impl Rasterizer {
                             work.key.theme,
                         )?;
                         // The worker already has the unlocked, laid-out document open.
-                        if !work.replies.is_empty() && !work.document.text_ready(work.key.page) {
+                        if !work.thumbnail
+                            && !work.replies.is_empty()
+                            && !work.document.text_ready(work.key.page)
+                        {
                             active.as_ref().unwrap().1.extract_text(
                                 &work.document,
                                 work.key.page,
@@ -242,7 +275,7 @@ impl Rasterizer {
                             }
                         }
                         let image = Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]));
-                        worker_cache.lock().insert(work.key, image.clone());
+                        target.lock().insert(work.key, image.clone());
                         Ok(image)
                     })();
                     if resizer.size_of_internal_buffers() > 32 * 1024 * 1024 {
@@ -268,12 +301,14 @@ impl Rasterizer {
             theme: Mutex::new(None),
             queue,
             cache,
+            thumbnail_cache,
         }
     }
     pub fn release_document(&self, id: &str) {
         let (lock, cv) = &*self.queue;
         let mut queue = lock.lock();
         queue.prefetch.retain(|work| work.key.document != id);
+        queue.thumbnails.retain(|work| work.key.document != id);
         queue.released.insert(id.into());
         cv.notify_one();
     }
@@ -284,6 +319,7 @@ impl Rasterizer {
             let mut state = lock.lock();
             state.stop = true;
             state.foreground.clear();
+            state.thumbnails.clear();
             state.prefetch.clear();
             condvar.notify_all();
         }
@@ -319,6 +355,11 @@ impl Rasterizer {
             (contrast.clamp(0.1, 1.) * 255.).round() as u8,
             Ordering::Relaxed,
         );
+    }
+    /// How pages of `document` currently look, apart from page and size: when
+    /// this changes, images rendered earlier are out of date.
+    pub fn look(&self, document: &Document, dark: bool) -> Look {
+        Look(self.make_key(document, 0, 0, dark))
     }
     fn make_key(&self, document: &Document, page: usize, width: u32, dark: bool) -> Key {
         Key {
@@ -400,6 +441,58 @@ impl Rasterizer {
                     document,
                     key,
                     replies: vec![reply],
+                    thumbnail: false,
+                });
+            }
+            condvar.notify_one();
+        }
+        result.recv().context("PDF worker stopped")?
+    }
+    pub fn cached_thumbnail(
+        &self,
+        document: &Document,
+        page: usize,
+        width: u32,
+        dark: bool,
+    ) -> Option<Arc<RenderImage>> {
+        let key = self.make_key(document, page, width, dark);
+        self.thumbnail_cache.lock().get(&key)
+    }
+    /// A sidebar thumbnail, rendered after the pages on screen. The caller
+    /// keeps the owner alive only while the thumbnail is still wanted.
+    pub fn thumbnail_while(
+        &self,
+        document: Arc<Document>,
+        page: usize,
+        width: u32,
+        dark: bool,
+        owner: std::sync::Weak<()>,
+    ) -> Result<Arc<RenderImage>> {
+        anyhow::ensure!(!self.stop.load(Ordering::Acquire), "PDF renderer is closed");
+        let key = self.make_key(&document, page, width, dark);
+        if let Some(image) = self.thumbnail_cache.lock().get(&key) {
+            return Ok(image);
+        }
+        let (reply, result) = mpsc::channel();
+        {
+            let (lock, condvar) = &*self.queue;
+            let mut state = lock.lock();
+            anyhow::ensure!(!state.stop, "PDF worker stopped");
+            let reply = Reply {
+                sender: reply,
+                owner,
+            };
+            state
+                .thumbnails
+                .retain(|work| work.replies.iter().any(|r| r.owner.strong_count() > 0));
+            if let Some(work) = state.thumbnails.iter_mut().find(|w| w.key == key) {
+                work.replies.push(reply);
+            } else {
+                state.thumbnails.push_back(Work {
+                    document,
+                    key,
+                    replies: vec![reply],
+                    thumbnail: true,
                 });
             }
             condvar.notify_one();
@@ -432,6 +525,7 @@ impl Rasterizer {
             document,
             key,
             replies: vec![],
+            thumbnail: false,
         });
         condvar.notify_one();
     }

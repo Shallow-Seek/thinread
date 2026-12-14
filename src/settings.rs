@@ -30,6 +30,20 @@ pub const SETTINGS: &[Setting] = &[
         kind: Kind::Toggle,
     },
     Setting {
+        key: "tab_indicators",
+        title: "Tab marks",
+        description: "With horizontal tabs, show coloured marks on the left edge instead of a tab bar",
+        section: "Appearance",
+        kind: Kind::Toggle,
+    },
+    Setting {
+        key: "show_toolbar",
+        title: "Toolbar",
+        description: "Show the row of buttons above the document",
+        section: "Appearance",
+        kind: Kind::Toggle,
+    },
+    Setting {
         key: "rounded_corners",
         title: "Rounded corners",
         description: "Smooth rounded dialogs, menus, controls and single pages",
@@ -269,6 +283,17 @@ pub const SETTINGS: &[Setting] = &[
             min: 0.,
             max: 64.,
             step: 4.,
+        },
+    },
+    Setting {
+        key: "sidebar_width",
+        title: "Sidebar width",
+        description: "Width of the contents and thumbnails sidebar (pixels)",
+        section: "Appearance",
+        kind: Kind::Number {
+            min: 160.,
+            max: 600.,
+            step: 20.,
         },
     },
     Setting {

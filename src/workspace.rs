@@ -13,6 +13,16 @@ actions!(workspace, [NextTab, PreviousTab, CloseTab]);
 
 pub(crate) const TAB_SIDEBAR_WIDTH: f32 = 192.;
 pub(crate) const TAB_BAR_HEIGHT: f32 = 32.;
+/// Width of the strip of tab marks; the marks themselves are narrower.
+const TAB_MARK_STRIP: f32 = 12.;
+/// One colour per tab, in tab order, readable on light and dark themes.
+const TAB_MARK_COLORS: [u32; 8] = [
+    0x7fc8ff, 0xffb86c, 0x8bd5a0, 0xf5a3d0, 0xb4a7f5, 0x7ed6c8, 0xf2d27a, 0xf38ba8,
+];
+
+fn tab_mark_color(index: usize) -> u32 {
+    TAB_MARK_COLORS[index % TAB_MARK_COLORS.len()]
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Session {
@@ -426,6 +436,7 @@ impl Render for Workspace {
         }
         let reader = self.tabs[self.active].0.read(cx);
         let horizontal = reader.horizontal_tabs();
+        let marks = horizontal && reader.tab_indicators();
         if self.horizontal_tabs != horizontal {
             self.horizontal_tabs = horizontal;
             self.tab_scroll = ScrollHandle::new();
@@ -433,6 +444,17 @@ impl Render for Workspace {
         }
         let (theme, font_size) = reader.ui_appearance();
         let theme = theme.clone();
+        let inset = if marks && self.tabs.len() > 1 {
+            TAB_MARK_STRIP
+        } else {
+            0.
+        };
+        self.tabs[self.active]
+            .0
+            .update(cx, |reader, cx| reader.set_mark_inset(inset, cx));
+        if marks {
+            return self.render_with_marks(theme, font_size, cx);
+        }
         let bar =
             div()
                 .id("document-tabs")
@@ -490,13 +512,27 @@ impl Render for Workspace {
                             }),
                         ))
                 }));
-        div()
+        Self::tab_keys(div(), cx)
             .size_full()
             .font_family(theme.font.clone())
             .text_size(px(font_size))
             .flex()
             .when(horizontal, |workspace| workspace.flex_col())
-            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle(false, window, cx)))
+            .child(bar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(self.tabs[self.active].0.clone()),
+            )
+            .into_any_element()
+    }
+}
+
+impl Workspace {
+    fn tab_keys(root: Div, cx: &mut Context<Self>) -> Div {
+        root.on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle(false, window, cx)))
             .on_action(
                 cx.listener(|this, _: &PreviousTab, window, cx| this.cycle(true, window, cx)),
             )
@@ -513,14 +549,78 @@ impl Render for Workspace {
                     cx.stop_propagation();
                 }
             }))
-            .child(bar)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .child(self.tabs[self.active].0.clone()),
-            )
+    }
+
+    /// Tabs as niri-style marks: one coloured bar per tab along the left edge,
+    /// the active one wider and brighter; hover names the file, click switches
+    /// and middle-click closes. A single tab shows no mark.
+    fn render_with_marks(
+        &mut self,
+        theme: omapdf::appearance::Appearance,
+        font_size: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let strip = (self.tabs.len() > 1).then(|| {
+            div()
+                .id("tab-marks")
+                .occlude()
+                .absolute()
+                .left_0()
+                .top_0()
+                .h_full()
+                .w(px(TAB_MARK_STRIP))
+                .py(px(8.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .children(self.tabs.iter().enumerate().map(|(index, (reader, _))| {
+                    let title: SharedString = reader.read(cx).tab_title().into();
+                    let active = index == self.active;
+                    let group = SharedString::from(format!("tab-mark-{index}"));
+                    let appearance = theme.clone();
+                    div()
+                        .id(("tab-mark", index))
+                        .group(group.clone())
+                        .flex_1()
+                        .min_h(px(10.))
+                        .w_full()
+                        .pl(px(3.))
+                        .cursor_pointer()
+                        .child(
+                            div()
+                                .h_full()
+                                .w(px(if active { 5. } else { 3. }))
+                                .rounded(px(2.))
+                                .bg(rgb(tab_mark_color(index)))
+                                .opacity(if active { 1. } else { 0.45 })
+                                .group_hover(group, |mark| mark.opacity(0.85)),
+                        )
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| crate::helper::Hint {
+                                label: title.clone(),
+                                appearance: appearance.clone(),
+                            })
+                            .into()
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.activate(index, window, cx);
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Middle,
+                            cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.close(index, window, cx);
+                            }),
+                        )
+                }))
+        });
+        Self::tab_keys(div(), cx)
+            .size_full()
+            .relative()
+            .font_family(theme.font.clone())
+            .text_size(px(font_size))
+            .child(div().size_full().child(self.tabs[self.active].0.clone()))
+            .children(strip)
             .into_any_element()
     }
 }
