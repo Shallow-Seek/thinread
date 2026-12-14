@@ -83,9 +83,10 @@ its code action "Thinread: start live preview" (documents can run Lua);
 started projects are listed in `live-projects.json` beside the library and
 restart when one of their files opens. The start command
 (`thinread.live.start`) may carry a 1-based line and byte column after the
-URI: the preview then opens there, as a forward search. The user's Neovim maps
-VimTeX's `<localleader>lv` to it (an `LspAttach` autocmd in `lspconfig.lua`),
-so `\lv` shows the live preview at the cursor; `:VimtexView` still shows the
+URI: the preview then opens there, as a forward search. Editor view keys
+(VimTeX's `\lv`, the Zed task) only forward-search: they must never start the
+preview, which the user turns on and off with the code actions. A forward
+search goes to the live tab while it shows the source, otherwise to the
 compiled PDF. The LSP process hosts the realtime-tex
 session (a pinned submodule, `third_party/realtime-tex`: run
 `git submodule update --init` after cloning), builds into
