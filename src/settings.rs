@@ -299,7 +299,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "search_height",
         title: "Search box height",
-        description: "Pixels; 0 shows only the input line. Drag the box's bottom edge to change it",
+        description: "Pixels; 0 shows only the input line. Drag the box's top edge to change it",
         section: "Appearance",
         kind: Kind::Number {
             min: 0.,

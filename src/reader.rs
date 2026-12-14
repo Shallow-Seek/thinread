@@ -414,7 +414,7 @@ fn search_collapsed(height: f32) -> bool {
     height < (SEARCH_COLLAPSED_HEIGHT + SEARCH_MIN_EXPANDED) / 2.
 }
 
-/// The search box's height for a saved height and the room below its top.
+/// The search box's height for a saved height and the room above its bottom.
 fn search_box_height(height: f32, available: f32) -> f32 {
     if search_collapsed(height) {
         SEARCH_COLLAPSED_HEIGHT
@@ -423,13 +423,13 @@ fn search_box_height(height: f32, available: f32) -> f32 {
     }
 }
 
-/// The search box keeps its top edge fixed so resizing moves only the bottom.
-fn search_box_top(reader_height: f32) -> f32 {
-    (reader_height * 0.2).clamp(
-        24.,
-        (reader_height - SEARCH_COLLAPSED_HEIGHT - 16.).max(24.),
-    )
-}
+/// Gap between the search box and the window's bottom edge, the same as the
+/// page number's. The box sits there like Vim's command line: its input stays
+/// on the last line and resizing moves only the top edge, so the results grow
+/// upward, away from matches, which are shown near the top.
+const SEARCH_BOTTOM_GAP: f32 = 14.;
+/// The least room kept above the search box.
+const SEARCH_TOP_GAP: f32 = 24.;
 
 /// Fully visible for a moment after a change, then a short fade.
 const FLASH_HOLD: f32 = 1.2;
@@ -6552,10 +6552,10 @@ impl Reader {
             .flex()
             .flex_col()
             .p(px(SEARCH_PADDING))
-            .gap(px(SEARCH_PADDING))
-            .child(field);
+            .gap(px(SEARCH_PADDING));
+        // The input is the last line; results stack above it.
         if search_collapsed(self.config.search_height) {
-            return panel.into_any_element();
+            return panel.child(field).into_any_element();
         }
         let gutter = (self
             .document
@@ -6641,6 +6641,7 @@ impl Reader {
                 .flex_1()
                 .min_h_0(),
             )
+            .child(field)
             .into_any_element()
     }
 
@@ -7444,16 +7445,17 @@ impl Reader {
         }
     }
 
-    /// The search box floats over the page without dimming it: the wheel still
-    /// scrolls the document, a click elsewhere closes it, and dragging its
-    /// bottom edge resizes it down to just the input line.
+    /// The search box floats over the bottom of the page without dimming it:
+    /// the wheel still scrolls the document, a click elsewhere closes it, and
+    /// dragging its top edge resizes it down to just the input line.
     fn search_dialog(&self, opacity: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let viewport = self.reader_viewport(window);
         let insets = self.tab_insets();
         let (reader_width, reader_height) = (f32::from(viewport.width), f32::from(viewport.height));
         let width = (reader_width - 48.).clamp(180., 720.);
-        let top = search_box_top(reader_height);
-        let height = search_box_height(self.config.search_height, reader_height - top - 16.);
+        let room = reader_height - SEARCH_BOTTOM_GAP - SEARCH_TOP_GAP - self.toolbar_height();
+        let height = search_box_height(self.config.search_height, room);
+        let top = (reader_height - SEARCH_BOTTOM_GAP - height).max(0.);
         let painted = self.search_bounds.clone();
         div()
             .id("panel-dialog")
@@ -7499,7 +7501,7 @@ impl Reader {
                     .id("search-resize")
                     .absolute()
                     .left_0()
-                    .bottom_0()
+                    .top_0()
                     .w_full()
                     .h(px(6.))
                     .cursor(CursorStyle::ResizeUpDown)
@@ -7532,7 +7534,8 @@ impl Reader {
     fn drag_edge(&mut self, position: Point<Pixels>) {
         match self.edge_drag {
             Some(EdgeDrag::Search { pointer, start }) => {
-                self.config.search_height = (start + f32::from(position.y) - pointer).max(0.);
+                // The top edge moves: dragging up makes the box taller.
+                self.config.search_height = (start + pointer - f32::from(position.y)).max(0.);
             }
             Some(EdgeDrag::Sidebar { pointer, start }) => {
                 self.config.sidebar_width =
@@ -8694,10 +8697,18 @@ impl Render for Reader {
             .when(
                 (toast_opacity > 0. || !key_feedback.is_empty()) && prompt.is_none(),
                 |view| {
+                    // Above the search box, which sits at the bottom.
+                    let bottom = self
+                        .search_bounds
+                        .get()
+                        .filter(|_| self.panel == Some(Panel::Search))
+                        .map_or(24., |bounds| {
+                            f32::from(window.viewport_size().height - bounds.origin.y) + 10.
+                        });
                     view.child(
                         div()
                             .absolute()
-                            .bottom(px(24.))
+                            .bottom(px(bottom))
                             .w_full()
                             .flex()
                             .justify_center()
