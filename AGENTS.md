@@ -8,6 +8,11 @@ data folders (`~/.config/thinread`, `~/.local/share/thinread`,
 markers such as the `Omapdf…` annotation keys and the `omapdf` export key are
 also kept so existing annotations and exports keep loading.
 
+Thinread is published at https://github.com/Shallow-Seek/thinread (remote
+`origin`), a standalone repository that keeps Omapdf's history. The remote
+`upstream` is qwlp/omapdf: fetch it and merge `upstream/main` to take upstream
+changes; never push there.
+
 ## Installed application
 
 The user installs Thinread as a pacman package so pacman and paru can manage it

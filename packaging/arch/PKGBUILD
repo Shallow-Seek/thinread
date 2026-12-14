@@ -11,7 +11,7 @@ pkgver=0.0.16
 pkgrel=1
 pkgdesc='Minimal Wayland PDF, EPUB and DjVu reader with word-precise SyncTeX (a fork of Omapdf)'
 arch=('x86_64' 'aarch64')
-url='https://github.com/qwlp/omapdf'
+url='https://github.com/Shallow-Seek/thinread'
 license=('GPL-3.0-or-later' 'AGPL-3.0-only')
 depends=('glibc>=2.35' 'gcc-libs' 'libxcb' 'wayland' 'vulkan-icd-loader' 'fontconfig')
 optdepends=('xdg-desktop-portal: desktop file chooser integration'

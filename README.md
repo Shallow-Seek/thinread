@@ -365,7 +365,7 @@ These options can also be saved with `set_preference wheel_scroll_glide 1`,
 
 ## Continuous integration
 
-[GitHub Actions](https://github.com/qwlp/omapdf/actions/workflows/build.yml) runs
+[GitHub Actions](https://github.com/Shallow-Seek/thinread/actions/workflows/build.yml) runs
 formatting, Clippy, native tests, release builds and portable CLI checks on Linux
 x86-64 and ARM64. Every successful build uploads portable executables, AppImages and checksums as
 workflow artifacts. Version tags publish both architectures to GitHub Releases;
