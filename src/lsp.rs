@@ -130,6 +130,19 @@ impl Reader {
                 .join("thinread/library.json")
         })
     }
+    /// Shows `overlay` (generation, PDF) over the layout, or clears it.
+    fn overlay(&mut self, pdf: &Path, overlay: Option<(u64, &Path)>) {
+        let command = match overlay {
+            Some((generation, path)) => format!("live_overlay {generation} {}", path.display()),
+            None => "live_overlay 0 -".into(),
+        };
+        let request = Request {
+            file: Some(pdf.to_path_buf()),
+            page: None,
+            commands: vec![command],
+        };
+        let _ = crate::ipc::forward(&self.library(), &request);
+    }
     fn notify(&mut self, pdf: &Path, show: bool) {
         let request = Request {
             file: Some(pdf.to_path_buf()),
@@ -407,12 +420,24 @@ fn run_session(
         *slot.lock() = Some(session.clone());
     }
     let pdf = live::layout_pdf(&build, main);
+    let overlay_dir = build.join("overlay");
+    let mut overlays = crate::live_overlay::Overlays::default();
     let mut reported_failure = false;
-    // A paragraph rtex retypesets live gets no background pass of its own:
-    // the host is meant to draw it. Until the reader draws those, ask for a
-    // layout once typing pauses, so the PDF catches up.
+    // The reader draws each retypeset paragraph over the page at once (an
+    // overlay); a layout once typing pauses then moves what follows it.
     const QUIET: Duration = Duration::from_millis(150);
     let mut live_since: Option<Instant> = None;
+    let send_overlay = |overlays: &mut crate::live_overlay::Overlays| {
+        if overlays.is_empty() {
+            reader.lock().overlay(&pdf, None);
+            return;
+        }
+        match overlays.write(&overlay_dir) {
+            Ok((generation, path)) => reader.lock().overlay(&pdf, Some((generation, &path))),
+            // A paragraph the overlay cannot draw waits for the layout.
+            Err(_) => reader.lock().overlay(&pdf, None),
+        }
+    };
     while !stop.load(Ordering::Acquire) {
         if live_since.is_some_and(|since| since.elapsed() >= QUIET) {
             live_since = None;
@@ -420,33 +445,64 @@ fn run_session(
         }
         let timeout = if live_since.is_some() { 50 } else { 200 };
         for event in session.poll(Duration::from_millis(timeout)) {
-            if matches!(event, Event::ParagraphUpdate { .. }) {
-                live_since = Some(Instant::now());
-                continue;
-            }
-            if let Event::LayoutUpdate {
-                compile,
-                pages_total,
-                ..
-            } = event
-            {
-                if matches!(compile, CompileStatus::Failed) || pages_total == 0 {
-                    if !reported_failure {
-                        reported_failure = true;
-                        show_message(
-                            output,
-                            true,
-                            "Thinread live preview: LuaLaTeX could not build the document; \
-                             the preview keeps the last good layout",
-                        );
+            match event {
+                Event::ParagraphUpdate {
+                    par_id,
+                    versions,
+                    status,
+                    dl,
+                    fragments,
+                    ..
+                } => {
+                    live_since = Some(Instant::now());
+                    if overlays.paragraph(
+                        par_id.0,
+                        versions.source_revision,
+                        &status,
+                        dl,
+                        fragments,
+                    ) {
+                        send_overlay(&mut overlays);
                     }
-                    continue;
                 }
-                reported_failure = false;
-                if pdf.is_file() {
-                    let show = show.swap(false, Ordering::AcqRel);
-                    reader.lock().notify(&pdf, show);
+                Event::LayoutUpdate {
+                    versions,
+                    compile,
+                    pages_total,
+                    pages_changed,
+                    placements,
+                    ..
+                } => {
+                    if matches!(compile, CompileStatus::Failed) || pages_total == 0 {
+                        if !reported_failure {
+                            reported_failure = true;
+                            show_message(
+                                output,
+                                true,
+                                "Thinread live preview: LuaLaTeX could not build the document; \
+                                 the preview keeps the last good layout",
+                            );
+                        }
+                        continue;
+                    }
+                    reported_failure = false;
+                    overlays.layout(
+                        versions.source_revision,
+                        &pages_changed,
+                        pages_total,
+                        &placements,
+                    );
+                    if pdf.is_file() {
+                        let show = show.swap(false, Ordering::AcqRel);
+                        reader.lock().notify(&pdf, show);
+                        // Edits typed while the pass ran stay drawn.
+                        if !overlays.is_empty() {
+                            send_overlay(&mut overlays);
+                        }
+                    }
+                    overlays.prepare_fonts(&pages_changed);
                 }
+                _ => {}
             }
         }
     }

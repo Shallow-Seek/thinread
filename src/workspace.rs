@@ -306,6 +306,26 @@ impl Workspace {
         // showing it and leaves the keyboard with the editor; a closed tab
         // stays closed until the preview is shown again.
         if let Some(file) = request.file.clone()
+            && let Some(index) = request
+                .commands
+                .iter()
+                .position(|command| command.starts_with("live_overlay "))
+        {
+            let command = request.commands.remove(index);
+            if let Some((_, sender)) = self
+                .tabs
+                .iter()
+                .find(|(reader, _)| reader.read(cx).tab_path() == Some(&file))
+            {
+                let _ = sender.send(Request {
+                    file: None,
+                    page: None,
+                    commands: vec![command],
+                });
+            }
+            return;
+        }
+        if let Some(file) = request.file.clone()
             && let Some(live) = request
                 .commands
                 .iter()

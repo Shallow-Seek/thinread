@@ -11,6 +11,14 @@ use std::path::{Path, PathBuf};
 
 include!(concat!(env!("OUT_DIR"), "/rtex_tex.rs"));
 
+/// Paragraphs retypeset since the layout a reader shows: page `n` of the PDF
+/// at `path` is drawn over page `n` of the layout.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LiveOverlay {
+    pub generation: u64,
+    pub path: PathBuf,
+}
+
 /// Where live builds go: `~/.cache/thinread/live`.
 pub fn cache_root() -> Option<PathBuf> {
     dirs::cache_dir().map(|cache| cache.join("thinread/live"))

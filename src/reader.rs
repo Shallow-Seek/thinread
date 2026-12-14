@@ -1420,7 +1420,14 @@ impl Reader {
                     self.pending_offset = Some(location.offset);
                 }
                 self.collapsed_headings = omapdf::outline::collapsed_branches(&doc.outline);
-                if let Some(previous) = self.document.replace(doc) {
+                if let Some(previous) = self.document.replace(doc)
+                    && self
+                        .document
+                        .as_ref()
+                        .is_none_or(|doc| doc.id != previous.id)
+                {
+                    // A live LaTeX layout keeps its id: its earlier images stay
+                    // as placeholders until the new revision is drawn.
                     self.rasterizer.release_document(&previous.id);
                 }
                 self.prepare_text_index(cx);
@@ -4358,6 +4365,25 @@ impl Reader {
                         }
                         Err(error) => self.set_status(format!("Cannot open helper: {error:#}")),
                     }
+                }
+            }
+            // Live LaTeX preview: "<generation> <overlay PDF>", or "0 -" to clear.
+            "live_overlay" => {
+                if let Some(doc) = &self.document {
+                    let overlay = argument.split_once(' ').and_then(|(generation, path)| {
+                        Some(omapdf::live::LiveOverlay {
+                            generation: generation.parse().ok().filter(|g| *g > 0)?,
+                            path: path.into(),
+                        })
+                    });
+                    *doc.live_overlay.write() = overlay;
+                    // Redraw every page, showing the current images until the
+                    // new ones arrive; renders under way have the old overlay.
+                    for (width, _) in self.raster_images.values_mut() {
+                        *width = 0;
+                    }
+                    self.raster_tasks.clear();
+                    cx.notify();
                 }
             }
             "reload" => {

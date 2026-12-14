@@ -298,6 +298,9 @@ pub struct Document {
     pub author: String,
     /// The DjVu decoder, for DjVu files; every other format goes through MuPDF.
     pub djvu: Option<crate::djvu::Djvu>,
+    /// Live LaTeX preview: paragraphs edited since this layout, drawn over
+    /// its pages (see `live_overlay`).
+    pub live_overlay: Arc<parking_lot::RwLock<Option<crate::live::LiveOverlay>>>,
     indexing: Arc<parking_lot::Mutex<()>>,
     password: Option<Arc<Password>>,
 }
@@ -664,6 +667,7 @@ impl Document {
             author,
             djvu: None,
             indexing: Default::default(),
+            live_overlay: Default::default(),
         })
     }
     fn open_djvu(path: PathBuf, revision: crate::reload::Revision, id: String) -> Result<Self> {
@@ -714,6 +718,7 @@ impl Document {
             author,
             djvu: Some(djvu),
             indexing: Default::default(),
+            live_overlay: Default::default(),
         })
     }
     fn extract_djvu(djvu: &crate::djvu::Djvu, index: usize, output: &Page) -> Result<()> {

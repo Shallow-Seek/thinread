@@ -23,6 +23,16 @@ struct Key {
     quality: u16,
     sharpness: u8,
     theme: Option<DocumentTheme>,
+    /// Generation of the live LaTeX overlay drawn over the page (0: none).
+    overlay: u64,
+    /// The file revision: live LaTeX layouts keep their id from one pass to
+    /// the next. Images of other revisions still serve as placeholders.
+    revision: crate::reload::Revision,
+}
+
+/// Which open native document can render `document`: its id and revision.
+fn native_key(document: &Document) -> String {
+    format!("{}@{:?}", document.id, document.revision)
 }
 /// See [`Rasterizer::look`].
 #[derive(Clone, PartialEq, Eq)]
@@ -158,10 +168,12 @@ impl Rasterizer {
                                 return;
                             }
                             if !state.released.is_empty() {
-                                if active
-                                    .as_ref()
-                                    .is_some_and(|(id, _)| state.released.contains(id))
-                                {
+                                if active.as_ref().is_some_and(|(key, _)| {
+                                    state
+                                        .released
+                                        .iter()
+                                        .any(|id| key.starts_with(&format!("{id}@")))
+                                }) {
                                     active = None;
                                     resizer.reset_internal_buffers();
                                 }
@@ -202,11 +214,9 @@ impl Rasterizer {
                         Job::Page(work) => work,
                         Job::Spans(job) => {
                             let result = (|| {
-                                if active.as_ref().is_none_or(|(id, _)| id != &job.document.id) {
-                                    active = Some((
-                                        job.document.id.clone(),
-                                        NativeDocument::open(&job.document)?,
-                                    ));
+                                let key = native_key(&job.document);
+                                if active.as_ref().is_none_or(|(active, _)| *active != key) {
+                                    active = Some((key, NativeDocument::open(&job.document)?));
                                 }
                                 let native = &mut active.as_mut().unwrap().1;
                                 // Plain colours: dark mode is applied after drawing, and
@@ -216,7 +226,7 @@ impl Rasterizer {
                                     .iter()
                                     .map(|&page| {
                                         native
-                                            .render(page, crate::margins::SAMPLE_WIDTH, None)
+                                            .render(page, crate::margins::SAMPLE_WIDTH, None, None)
                                             .ok()
                                             .and_then(|image| crate::margins::ink_span(&image))
                                     })
@@ -235,14 +245,9 @@ impl Rasterizer {
                         if let Some(image) = target.lock().get(&work.key) {
                             return Ok(image);
                         }
-                        if active
-                            .as_ref()
-                            .is_none_or(|(id, _)| id != &work.key.document)
-                        {
-                            active = Some((
-                                work.key.document.clone(),
-                                NativeDocument::open(&work.document)?,
-                            ));
+                        let key = native_key(&work.document);
+                        if active.as_ref().is_none_or(|(active, _)| *active != key) {
+                            active = Some((key, NativeDocument::open(&work.document)?));
                         }
                         let page = work
                             .document
@@ -267,10 +272,12 @@ impl Rasterizer {
                                 as u32)
                                 .min(max_width)
                                 .max(64);
+                        let overlay = work.document.live_overlay.read().clone();
                         let source = active.as_mut().unwrap().1.render(
                             work.key.page,
                             sample_width,
                             work.key.theme,
+                            overlay.as_ref(),
                         )?;
                         // The worker already has the unlocked, laid-out document open.
                         if !work.thumbnail
@@ -418,6 +425,12 @@ impl Rasterizer {
             quality: self.quality.load(Ordering::Relaxed),
             sharpness: self.sharpness.load(Ordering::Relaxed),
             theme: self.theme(),
+            revision: document.revision,
+            overlay: document
+                .live_overlay
+                .read()
+                .as_ref()
+                .map_or(0, |overlay| overlay.generation),
             contrast: if dark {
                 self.contrast.load(Ordering::Relaxed)
             } else {
@@ -625,6 +638,7 @@ impl NativeDocument {
             options: document.epub_options,
             document: document.reopen_native(&access)?,
             lists: VecDeque::new(),
+            overlay: None,
         }))
     }
     fn render(
@@ -632,9 +646,10 @@ impl NativeDocument {
         index: usize,
         width: u32,
         theme: Option<DocumentTheme>,
+        overlay: Option<&crate::live::LiveOverlay>,
     ) -> Result<image::RgbaImage> {
         match self {
-            Self::Mupdf(native) => native.render(index, width, theme),
+            Self::Mupdf(native) => native.render(index, width, theme, overlay),
             Self::Djvu(djvu) => djvu.render(index, width, theme),
         }
     }
@@ -657,15 +672,42 @@ struct MupdfDocument {
     options: crate::document::EpubOptions,
     document: mupdf::Document,
     lists: VecDeque<(usize, mupdf::DisplayList)>,
+    /// The live LaTeX overlay last drawn, by generation.
+    overlay: Option<(u64, mupdf::Document)>,
 }
 impl MupdfDocument {
+    /// The page of the live overlay to draw over page `index`, if any.
+    fn overlay_page(
+        &mut self,
+        overlay: Option<&crate::live::LiveOverlay>,
+        index: usize,
+    ) -> Option<mupdf::Page> {
+        let overlay = overlay?;
+        if self
+            .overlay
+            .as_ref()
+            .is_none_or(|(generation, _)| *generation != overlay.generation)
+        {
+            self.overlay = mupdf::Document::open(overlay.path.to_str()?)
+                .ok()
+                .map(|document| (overlay.generation, document));
+        }
+        let (_, document) = self.overlay.as_ref()?;
+        if index as i32 >= document.page_count().ok()? {
+            return None;
+        }
+        document.load_page(index as i32).ok()
+    }
+
     fn render(
         &mut self,
         index: usize,
         width: u32,
         theme: Option<DocumentTheme>,
+        overlay: Option<&crate::live::LiveOverlay>,
     ) -> Result<image::RgbaImage> {
         let _access = crate::document::native_access(self.options)?;
+        let overlay_page = self.overlay_page(overlay, index);
         if let Some(position) = self.lists.iter().position(|(page, _)| *page == index) {
             let item = self.lists.remove(position).unwrap();
             self.lists.push_front(item);
@@ -674,7 +716,18 @@ impl MupdfDocument {
             self.lists.push_front((index, page.to_display_list(true)?));
             self.lists.truncate(12);
         }
-        let list = &self.lists[0].1;
+        let mut combined = None;
+        if let Some(overlay_page) = overlay_page {
+            let base = &self.lists[0].1;
+            let mut list = mupdf::DisplayList::new(base.bounds())?;
+            {
+                let device = mupdf::Device::from_display_list(&mut list)?;
+                base.run(&device, &mupdf::Matrix::IDENTITY, mupdf::Rect::INF)?;
+                overlay_page.run(&device, &mupdf::Matrix::IDENTITY)?;
+            }
+            combined = Some(list);
+        }
+        let list = combined.as_ref().unwrap_or(&self.lists[0].1);
         let bounds = list.bounds();
         let scale = width as f32 / (bounds.x1 - bounds.x0);
         let matrix =

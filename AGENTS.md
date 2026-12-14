@@ -83,8 +83,14 @@ files are embedded by `build.rs`. Neovim registers the server in
 `~/.config/nvim/lua/plugins/lspconfig.lua`; Zed through the dev extension in
 `editors/zed` (it needs the `rust-wasm` package to build).
 
-Phase A (now): the reader reloads rtex's layout PDF when typing pauses.
-Phase B (next): draw rtex's ~1 ms paragraph display lists over the page.
+Each retypeset paragraph is drawn at once: `src/live_overlay.rs` writes
+its display list as an overlay PDF (one page per layout page: white boxes
+over the old rows, then the new glyphs; TeX fonts found through
+`pdftex.map` and kpsewhich and embedded), the LSP sends `live_overlay
+<generation> <path>`, and the rasterizer draws that page over the layout
+page. About 0.1 s from keystroke to screen. Once typing pauses, a layout
+pass replaces the overlay and moves what follows the paragraph. Next:
+forward and inverse search inside the live tab.
 
 ## Desktop integration
 
