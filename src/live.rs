@@ -13,7 +13,7 @@ include!(concat!(env!("OUT_DIR"), "/rtex_tex.rs"));
 
 /// Paragraphs retypeset since the layout a reader shows: page `n` of the PDF
 /// at `path` is drawn over page `n` of the layout.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiveOverlay {
     pub generation: u64,
     pub path: PathBuf,

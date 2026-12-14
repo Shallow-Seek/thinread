@@ -4,7 +4,7 @@ use omapdf::{
     context_menu::{Action as MenuAction, Item as MenuItem, MenuState},
     document_theme::DocumentTheme,
     layout::{LayoutMode, PageLayout},
-    raster::Rasterizer,
+    raster::{self, Rasterizer},
     scroll::ScrollMotion,
     settings::{COLORS, Kind, SETTINGS},
     text::TextBuffer,
@@ -176,6 +176,7 @@ pub struct Reader {
     menu_opacity: f32,
     raster_images: BTreeMap<usize, (u32, Arc<RenderImage>)>,
     raster_tasks: BTreeMap<usize, (u32, Task<()>)>,
+    prefetched: Option<(usize, u32, Range<usize>)>,
     text_tasks: BTreeMap<usize, Task<()>>,
     index_task: Option<Task<()>>,
     index_cancel: Arc<std::sync::atomic::AtomicBool>,
@@ -539,7 +540,7 @@ fn estimate_initial_raster_width(
     } else {
         target_width
     };
-    (page_width * hint.scale).round().clamp(64., 8192.) as u32
+    raster::display_width(&doc.pages[page_index], page_width * hint.scale)
 }
 
 /// Start opening and pre-rasterizing the initial document while GPUI initializes its GPU.
@@ -691,6 +692,7 @@ impl Reader {
             menu_opacity: 0.,
             raster_images: BTreeMap::new(),
             raster_tasks: BTreeMap::new(),
+            prefetched: None,
             text_tasks: BTreeMap::new(),
             index_task: None,
             index_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -1549,6 +1551,7 @@ impl Reader {
         self.image = None;
         self.raster_tasks.clear();
         self.raster_images.clear();
+        self.prefetched = None;
         self.thumbnail_tasks.clear();
         self.thumbnails.clear();
         self.page_jump = None;
@@ -1674,9 +1677,10 @@ impl Reader {
                     {
                         return;
                     }
-                    this.text_tasks.remove(&page);
                     if let Err(error) = result {
                         this.set_status(format!("Page text unavailable: {error}"));
+                    } else {
+                        this.text_tasks.remove(&page);
                     }
                     cx.notify();
                 });
@@ -1693,6 +1697,9 @@ impl Reader {
             .get(&page)
             .is_some_and(|(w, _)| *w == width)
         {
+            // A zoom reversal can return to the displayed size before the
+            // outstanding resize completes. Don't let it overwrite this image.
+            self.raster_tasks.remove(&page);
             return;
         }
         if let Some(image) = self.rasterizer.cached(&doc, page, width, self.dark) {
@@ -1700,17 +1707,12 @@ impl Reader {
             self.raster_images.insert(page, (width, image));
             return;
         }
-        let mut had_image = self.raster_images.contains_key(&page);
-        let mut seeded_fallback = false;
-        if !had_image
-            && let Some((cached_width, image)) =
-                self.rasterizer.cached_nearest(&doc, page, width, self.dark)
+        if !self.raster_images.contains_key(&page)
+            && let Some((_, image)) = self.rasterizer.cached_nearest(&doc, page, width, self.dark)
         {
-            // Show pre-rasterized or previous-width page immediately on Frame 1
-            // while upgrading to the exact device-pixel width without delay.
-            self.raster_images.insert(page, (cached_width, image));
-            had_image = true;
-            seeded_fallback = true;
+            // A placeholder can have the right width but an old live layout
+            // or overlay. Only an exact cache hit may satisfy a later request.
+            self.raster_images.insert(page, (0, image));
         }
         if self
             .raster_tasks
@@ -1726,7 +1728,7 @@ impl Reader {
         let executor = cx.background_executor().clone();
         // Debounce only when resizing/zooming an already-visible page, never
         // for a newly scrolled-in page or an initial pre-rasterized upgrade.
-        let debounce = had_image && !seeded_fallback;
+        let debounce = self.raster_images.get(&page).is_some_and(|(w, _)| *w != 0);
         let task = cx.spawn(async move |this, cx| {
             // Keep the existing image during resize/zoom bursts; only the latest
             // settled size should enter the native renderer's work queue.
@@ -1748,11 +1750,14 @@ impl Reader {
                 {
                     return;
                 }
-                this.raster_tasks.remove(&page);
                 match result {
                     Ok(image) => {
+                        this.raster_tasks.remove(&page);
                         this.raster_images.insert(page, (width, image));
                     }
+                    // Keep the completed request until the page leaves the
+                    // viewport, changes size or reloads. Retrying on every
+                    // error notification creates an endless repaint loop.
                     Err(error) => this.set_status(format!("Rendering failed: {error:#}")),
                 }
                 cx.notify();
@@ -3272,13 +3277,11 @@ impl Reader {
             let target = if location.document == current.id {
                 current
             } else {
-                Arc::new(Document::open_with_options(
-                    &target_path,
-                    current.epub_options,
-                )?)
+                Arc::new(Document::open_preview(&target_path, current.epub_options)?)
             };
             location.page = location.page.min(target.pages.len() - 1);
-            let image = rasterizer.render(target, location.page, 1200, dark)?;
+            let width = raster::display_width(&target.pages[location.page], 1200.);
+            let image = rasterizer.render(target, location.page, width, dark)?;
             anyhow::Ok((location, image))
         });
         cx.spawn(async move |this, cx| {
@@ -4383,6 +4386,7 @@ impl Reader {
                         *width = 0;
                     }
                     self.raster_tasks.clear();
+                    self.prefetched = None;
                     cx.notify();
                 }
             }
@@ -7474,9 +7478,10 @@ impl Reader {
             if self.thumbnails.contains_key(&page) || self.thumbnail_tasks.contains_key(&page) {
                 continue;
             }
-            if let Some(image) = self
-                .rasterizer
-                .cached_thumbnail(doc, page, width, self.dark)
+            let raster_width = raster::display_width(&doc.pages[page], width as f32);
+            if let Some(image) =
+                self.rasterizer
+                    .cached_thumbnail(doc, page, raster_width, self.dark)
             {
                 self.thumbnails.insert(page, (width, image));
                 continue;
@@ -7488,7 +7493,9 @@ impl Reader {
                 let owner = Arc::new(());
                 let weak = Arc::downgrade(&owner);
                 let result = executor
-                    .spawn(async move { rasterizer.thumbnail_while(doc, page, width, dark, weak) })
+                    .spawn(async move {
+                        rasterizer.thumbnail_while(doc, page, raster_width, dark, weak)
+                    })
                     .await;
                 drop(owner);
                 let _ = this.update(cx, |this, cx| {
@@ -7499,8 +7506,8 @@ impl Reader {
                     {
                         return;
                     }
-                    this.thumbnail_tasks.remove(&page);
                     if let Ok(image) = result {
+                        this.thumbnail_tasks.remove(&page);
                         this.thumbnails.insert(page, (width, image));
                         cx.notify();
                     }
@@ -7996,6 +8003,7 @@ impl Render for Reader {
                 self.generation += 1;
                 self.raster_images.clear();
                 self.raster_tasks.clear();
+                self.prefetched = None;
                 self.rasters_dirty = false;
             }
             let visible = layout.visible(view_x, view_y, viewport_width, viewport_height);
@@ -8006,10 +8014,14 @@ impl Render for Reader {
                 &self.library.read().documents[&doc.id].highlights,
                 visible,
             );
+            let visible_range =
+                visible.first().map_or(0, |p| p.page)..visible.last().map_or(0, |p| p.page + 1);
             self.raster_images
-                .retain(|page, _| visible.iter().any(|p| p.page == *page));
+                .retain(|page, _| visible_range.contains(page));
             self.raster_tasks
-                .retain(|page, _| visible.iter().any(|p| p.page == *page));
+                .retain(|page, _| visible_range.contains(page));
+            self.text_tasks
+                .retain(|page, _| visible_range.contains(page));
             let mut current_raster_width = None;
             let current = self.page;
             for page in visible
@@ -8017,26 +8029,32 @@ impl Render for Reader {
                 .filter(|p| p.page == current)
                 .chain(visible.iter().filter(|p| p.page != current))
             {
-                if self.raster_images.contains_key(&page.page) {
-                    self.request_page_text(page.page, cx);
-                }
-                let raster_width = (page.width * target_width / width * scale_factor)
-                    .round()
-                    .clamp(64., 8192.) as u32;
+                let raster_width = raster::display_width(
+                    &doc.pages[page.page],
+                    page.width * target_width / width * scale_factor,
+                );
                 if page.page == self.page {
                     current_raster_width = Some(raster_width);
                 }
                 self.rasterize_page(page.page, raster_width, cx);
+                // Prefetched pages can become visible on a cache hit without
+                // another frame to start loading their text and links.
+                if self.raster_images.contains_key(&page.page) {
+                    self.request_page_text(page.page, cx);
+                }
             }
-            // Prefetch neighboring pages once the current page is ready so page
-            // turns and continuous scrolling resolve directly from cache.
+            // Prefetch once per viewport, after all visible pages are ready.
+            // Requeueing on every animation frame thrashes the cache at high zoom.
             if !zoom_active
                 && let Some(active_width) = current_raster_width
-                && self
-                    .raster_images
-                    .get(&self.page)
-                    .is_some_and(|(w, _)| *w == active_width)
+                && self.raster_tasks.is_empty()
+                && self.prefetched.as_ref() != Some(&(current, active_width, visible_range.clone()))
             {
+                self.prefetched = Some((current, active_width, visible_range.clone()));
+                let mut remaining = Rasterizer::CACHE_BYTES;
+                for (_, image) in self.raster_images.values() {
+                    remaining = remaining.saturating_sub(image.as_bytes(0).map_or(0, <[u8]>::len));
+                }
                 let step = mode.step();
                 let mut candidates = [
                     self.page.checked_add(step),
@@ -8047,17 +8065,18 @@ impl Render for Reader {
                     candidates[1] = self.page.checked_add(step + 1);
                 }
                 for neighbor in candidates.into_iter().flatten() {
-                    if neighbor < doc.pages.len() && !visible.iter().any(|p| p.page == neighbor) {
-                        let neighbor_width = if mode == LayoutMode::Horizontal {
-                            let first = &doc.pages[0];
-                            let p = &doc.pages[neighbor];
-                            let strip_h = target_width * first.height / first.width;
-                            (strip_h * p.width / p.height * scale_factor)
-                                .round()
-                                .clamp(64., 8192.) as u32
+                    if neighbor < doc.pages.len() && !visible_range.contains(&neighbor) {
+                        let logical_width = if mode == LayoutMode::Horizontal {
+                            layout.pages[neighbor].width
                         } else {
-                            active_width
+                            target_width
                         };
+                        let page = &doc.pages[neighbor];
+                        let neighbor_width =
+                            raster::display_width(page, logical_width * scale_factor);
+                        if !raster::reserve_prefetch(&mut remaining, page, neighbor_width) {
+                            continue;
+                        }
                         self.rasterizer
                             .prefetch(doc.clone(), neighbor, neighbor_width, self.dark);
                     }

@@ -236,8 +236,12 @@ impl Region {
     ) -> Result<Vec<u8>> {
         let revision = document.revision;
         let image = self.compose(|slice| {
-            let rendered =
-                renderer.render(document.clone(), slice.page, slice.raster_width, dark)?;
+            let page = document
+                .pages
+                .get(slice.page)
+                .context("Page out of range")?;
+            let width = crate::raster::display_width(page, slice.raster_width as f32);
+            let rendered = renderer.render(document.clone(), slice.page, width, dark)?;
             let mut bytes = rendered.as_bytes(0).context("Empty page raster")?.to_vec();
             for pixel in bytes.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);

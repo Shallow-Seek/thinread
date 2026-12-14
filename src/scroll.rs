@@ -3,6 +3,8 @@
 pub struct ScrollMotion {
     pub target: Option<f32>,
     velocity: f32,
+    /// Subpixel displacement lost when writing the spring position to GPUI.
+    rounding: f32,
     response: f32,
     wheel: bool,
     pub classic_wheel_glide: bool,
@@ -16,6 +18,7 @@ impl Default for ScrollMotion {
         Self {
             target: None,
             velocity: 0.,
+            rounding: 0.,
             response: 0.16,
             wheel: false,
             classic_wheel_glide: false,
@@ -30,6 +33,7 @@ impl ScrollMotion {
     pub fn cancel(&mut self) {
         self.target = None;
         self.velocity = 0.;
+        self.rounding = 0.;
     }
     pub fn set_response(&mut self, seconds: f32) {
         self.response = seconds.clamp(0.06, 0.4);
@@ -39,8 +43,9 @@ impl ScrollMotion {
     pub fn queue_wheel(&mut self, current: f32, distance: f32, limit: f32) -> bool {
         let continuing = self.wheel && self.target.is_some();
         let queued = self.queue(current, distance, limit);
-        self.wheel = true;
         if queued {
+            self.wheel = true;
+            self.rounding = 0.;
             let travel = self.target.unwrap() - current;
             self.wheel_start = current;
             self.wheel_elapsed = 0.;
@@ -64,12 +69,12 @@ impl ScrollMotion {
         queued
     }
     pub fn queue(&mut self, current: f32, distance: f32, limit: f32) -> bool {
-        self.wheel = false;
         let previous = self.target.unwrap_or(current);
         let reversing =
             (previous - current).abs() > 0.5 && (previous - current).signum() != distance.signum();
         let base = if reversing {
             self.velocity = 0.;
+            self.rounding = 0.;
             current
         } else {
             previous
@@ -85,6 +90,7 @@ impl ScrollMotion {
             self.cancel();
             return false;
         }
+        self.wheel = false;
         self.target = Some(target);
         true
     }
@@ -93,6 +99,7 @@ impl ScrollMotion {
         let bounded = current.clamp(-limit, 0.);
         if bounded != current {
             self.velocity = 0.;
+            self.rounding = 0.;
         }
         let Some(target) = self.target else {
             return bounded;
@@ -123,13 +130,17 @@ impl ScrollMotion {
             return next;
         }
         let omega = 4.75 / self.response;
-        let error = bounded - target;
+        // Deep in a continuous strip the absolute offset can be millions of
+        // pixels. Keep integrating relative to the target even when a frame's
+        // movement is smaller than one representable step at that offset.
+        let error = (bounded - target) + self.rounding;
         let coefficient = self.velocity + omega * error;
         let decay = (-omega * dt).exp();
-        let next = target + (error + coefficient * dt) * decay;
+        let remaining = ((error + coefficient * dt) * decay).clamp(-limit - target, -target);
         self.velocity = (self.velocity - omega * coefficient * dt) * decay;
-        let next = next.clamp(-limit, 0.);
-        if (target - next).abs() < 0.2 && self.velocity.abs() < 5. {
+        let next = (target + remaining).clamp(-limit, 0.);
+        self.rounding = remaining - (next - target);
+        if remaining.abs() < 0.2 && self.velocity.abs() < 5. {
             self.cancel();
             target
         } else {
@@ -140,6 +151,34 @@ impl ScrollMotion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn keyboard_motion_settles_deep_in_a_continuous_strip() {
+        for hz in [60, 120, 144, 240] {
+            let mut motion = ScrollMotion::default();
+            let mut y = -1_500_000.;
+            for distance in [-60., 60.] {
+                let target = y + distance;
+                assert!(motion.queue(y, distance, 2_000_000.));
+                for _ in 0..hz {
+                    let next = motion.step(y, 1. / hz as f32, 2_000_000.);
+                    assert!((target - next).abs() <= (target - y).abs());
+                    y = next;
+                }
+                assert_eq!(y, target, "{hz} Hz");
+                assert!(motion.target.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn wheel_at_queued_boundary_does_not_restart_a_keyboard_scroll() {
+        let mut motion = ScrollMotion::default();
+        motion.queue(-500., -100., 600.);
+        let y = motion.step(-500., 0.02, 600.);
+        assert!(!motion.queue_wheel(y, -120., 600.));
+        let next = motion.step(y, 0.01, 600.);
+        assert!(next < y && next > -600.);
+    }
     #[test]
     fn held_keys_settle_at_both_boundaries_without_reversing() {
         let mut motion = ScrollMotion::default();

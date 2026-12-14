@@ -1,16 +1,31 @@
 #!/usr/bin/env python3
 """Exercise all reader layouts with isolated state and IPC; optional own-window captures."""
-import argparse,json,pathlib,subprocess,tempfile,time
+import argparse,json,os,pathlib,subprocess,tempfile,time
 parser=argparse.ArgumentParser()
 parser.add_argument('pdf',type=pathlib.Path)
 parser.add_argument('--binary',default='target/debug/thinread')
 parser.add_argument('--screenshots',type=pathlib.Path)
 args=parser.parse_args()
+on_niri=bool(os.environ.get('NIRI_SOCKET'))
+if on_niri and args.screenshots:
+    parser.error('The optional screen captures require Hyprland')
 def hypr(*arguments):return subprocess.check_output(['hyprctl',*arguments],text=True)
-def focus(address):hypr('eval','hl.dispatch(hl.dsp.focus({window='+json.dumps('address:'+address)+'}))')
-prior=json.loads(hypr('activewindow','-j')).get('address')
+def focused():
+    if on_niri:
+        return json.loads(subprocess.check_output(['niri','msg','-j','focused-window'])) or {}
+    return json.loads(hypr('activewindow','-j'))
+def focus(address):
+    if on_niri:
+        if focused().get('pid')==process.pid:
+            subprocess.run(['niri','msg','action','focus-window','--id',str(address)],check=True)
+    else:
+        hypr('eval','hl.dispatch(hl.dsp.focus({window='+json.dumps('address:'+address)+'}))')
+prior=focused().get('id' if on_niri else 'address')
+# The bundled Reading Lab PDFs use a unique station marker on each page.
+query='station0002' if args.pdf.name in ('reading-lab.pdf','large-reading-lab.pdf') else 'commands'
 with tempfile.TemporaryDirectory(prefix='omapdf-layout-') as temporary:
     root=pathlib.Path(temporary);config=root/'config';config.mkdir();library=root/'library.json'
+    os.environ['XDG_CACHE_HOME']=str(root/'cache')
     preferences=config/'prefs_user.config';log=open(root/'gui.log','w+')
     process=subprocess.Popen([args.binary,'--library',str(library),'--config',str(config),str(args.pdf.resolve())],stdout=log,stderr=subprocess.STDOUT)
     def remote(command):subprocess.run([args.binary,'--library',str(library),'--execute-command',command],check=True,timeout=5)
@@ -66,10 +81,10 @@ with tempfile.TemporaryDirectory(prefix='omapdf-layout-') as temporary:
             capture(mode)
             remote('goto 3;add_bookmark layout-check')
             wait_for(lambda:document()['page']==2)
-            remote('goto 1;search commands;add_highlight b;close')
+            remote(f'goto 1;search {query};add_highlight b;close')
             expected=['single','spread','horizontal','vertical'].index(mode)+1
             wait_for(lambda:len(document()['highlights'])==expected)
-            assert document()['highlights'][-1]['text'].lower().find('commands')>=0
+            assert query in document()['highlights'][-1]['text'].lower()
             assert document()['highlights'][-1]['page']==1,'search/highlight mapped to the wrong PDF page'
             remote('next_page')
             expected_page=3 if mode=='spread' else 2
@@ -84,6 +99,7 @@ with tempfile.TemporaryDirectory(prefix='omapdf-layout-') as temporary:
         remote('quit');process.wait(timeout=5);assert process.returncode==0
         print('PASS: single, spread, horizontal/vertical strips, page navigation, search/highlight page mapping, saved layout and position')
     finally:
+        if prior and on_niri:focus(prior)
         if process.poll() is None:process.terminate();process.wait(timeout=5)
         if process.returncode!=0:
             log.seek(0);print('reader exit',process.returncode,log.read())

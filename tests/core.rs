@@ -325,6 +325,39 @@ fn real_pdf_open_search_render_and_bad_input() {
 fn write_pdf(path: &std::path::Path) {
     write_pdf_pages(path, false);
 }
+
+#[test]
+fn live_raster_cache_distinguishes_overlays_and_restores_the_unedited_page() {
+    use omapdf::{live::LiveOverlay, raster::Rasterizer};
+    use std::sync::Arc;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("layout.pdf");
+    write_pdf(&path);
+    let doc = Arc::new(Document::open(&path).unwrap());
+    let rasterizer = Rasterizer::new();
+    let original = rasterizer.render(doc.clone(), 0, 300, false).unwrap();
+    // A new session can reuse a generation number with a different PDF.
+    for (name, shade) in [("black", 0), ("white", 1)] {
+        let path = directory.path().join(format!("{name}.pdf"));
+        write_pdf_stream(&path, false, &format!("{shade} g 0 0 300 200 re f\n"));
+        *doc.live_overlay.write() = Some(LiveOverlay {
+            generation: 1,
+            path,
+        });
+        assert!(rasterizer.cached(&doc, 0, 300, false).is_none());
+        assert!(rasterizer.cached_nearest(&doc, 0, 300, false).is_some());
+        let image = rasterizer.render(doc.clone(), 0, 300, false).unwrap();
+        assert_eq!(image.as_bytes(0).unwrap()[0], shade * 255);
+        assert_ne!(image.as_bytes(0), original.as_bytes(0));
+    }
+    *doc.live_overlay.write() = None;
+    assert!(Arc::ptr_eq(
+        &original,
+        &rasterizer.render(doc, 0, 300, false).unwrap()
+    ));
+}
+
 fn write_pdf_pages(path: &std::path::Path, two_pages: bool) {
     write_pdf_stream(
         path,

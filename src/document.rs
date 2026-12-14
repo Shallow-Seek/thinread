@@ -523,7 +523,6 @@ impl Document {
             .with_context(|| format!("Cannot read {}", path.display()))?;
         let reflowable = native.is_reflowable()?;
         let id = if reflowable { reflow_id } else { content_id };
-        let id = crate::live::stable_document_id(&path).unwrap_or(id);
         let title = native
             .metadata(mupdf::MetadataName::Title)
             .ok()
@@ -542,8 +541,8 @@ impl Document {
             total > 0 && total <= 100_000,
             "Document has no pages or exceeds the page limit"
         );
-        // Chapter-specific margins can change EPUB bounds. Reuse only exact
-        // measurements for this content and typography, never an assumed size.
+        // Use the content and typography hash here, even for live layouts:
+        // the project's stable library id can span different page sizes.
         let cached = if eager {
             None
         } else {
@@ -647,6 +646,7 @@ impl Document {
             geometry.push_front((id.clone(), sizes.into()));
             geometry.truncate(8);
         }
+        let id = crate::live::stable_document_id(&path).unwrap_or(id);
         if let Some(password) = &password {
             let mut sessions = PASSWORDS
                 .lock()

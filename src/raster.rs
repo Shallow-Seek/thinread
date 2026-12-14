@@ -1,6 +1,10 @@
 //! Persistent, statically linked MuPDF worker. Native objects stay on their creating thread;
 //! only immutable BGRA images cross into GPUI. No subprocess, PNG, or disk round trip.
-use crate::{document::Document, document_theme::DocumentTheme};
+use crate::{
+    document::{Document, Page},
+    document_theme::DocumentTheme,
+    live::LiveOverlay,
+};
 use anyhow::{Context, Result};
 use gpui::RenderImage;
 use parking_lot::{Condvar, Mutex as FastMutex};
@@ -13,6 +17,36 @@ use std::{
     },
 };
 
+// Leave room below the 64 MP limit for rounding when MuPDF scales the bounds.
+fn max_sample_width(page: &Page) -> u32 {
+    (63_000_000. * page.width as f64 / page.height as f64)
+        .sqrt()
+        .min(8192.) as u32
+}
+
+/// Fit the backing image within the raster and texture limits without
+/// changing the logical zoom or the placement of words and annotations.
+pub fn display_width(page: &Page, requested: f32) -> u32 {
+    let height_limit = (16_384. * page.width as f64 / page.height as f64) as u32;
+    (requested.round() as u32)
+        .max(64)
+        .min(max_sample_width(page))
+        .min(height_limit)
+        .max(1)
+}
+
+/// Reserve space for one adjacent page after accounting for the pages on
+/// screen. At high zoom a single page can use the entire cache.
+pub fn reserve_prefetch(remaining: &mut usize, page: &Page, width: u32) -> bool {
+    let height = (width as f64 * page.height as f64 / page.width as f64).ceil() as usize;
+    let bytes = height.saturating_mul(width as usize * 4);
+    if bytes > *remaining {
+        return false;
+    }
+    *remaining -= bytes;
+    true
+}
+
 #[derive(Clone, PartialEq, Eq)]
 struct Key {
     document: String,
@@ -23,8 +57,8 @@ struct Key {
     quality: u16,
     sharpness: u8,
     theme: Option<DocumentTheme>,
-    /// Generation of the live LaTeX overlay drawn over the page (0: none).
-    overlay: u64,
+    /// Snapshot the overlay with the request. It may change while queued.
+    overlay: Option<LiveOverlay>,
     /// The file revision: live LaTeX layouts keep their id from one pass to
     /// the next. Images of other revisions still serve as placeholders.
     revision: crate::reload::Revision,
@@ -145,10 +179,12 @@ impl Default for Rasterizer {
     }
 }
 impl Rasterizer {
+    pub const CACHE_BYTES: usize = 128 * 1024 * 1024;
+
     pub fn new() -> Self {
         let queue = Arc::new((FastMutex::new(Queue::default()), Condvar::new()));
         let worker_queue = queue.clone();
-        let cache = Arc::new(FastMutex::new(Cache::with_budget(128 * 1024 * 1024)));
+        let cache = Arc::new(FastMutex::new(Cache::with_budget(Self::CACHE_BYTES)));
         let worker_cache = cache.clone();
         let thumbnail_cache = Arc::new(FastMutex::new(Cache::with_budget(32 * 1024 * 1024)));
         let worker_thumbnails = thumbnail_cache.clone();
@@ -258,26 +294,22 @@ impl Rasterizer {
                             / page.width as f64)
                             .ceil() as u32;
                         anyhow::ensure!(
-                            (64..=8192).contains(&work.key.width)
-                                && final_height > 0
+                            (1..=8192).contains(&work.key.width)
+                                && (1..=16_384).contains(&final_height)
                                 && final_height as u64 * work.key.width as u64 <= 64_000_000,
                             "Page raster exceeds memory limit"
                         );
-                        let max_width = (63_000_000f64 * page.width as f64 / page.height as f64)
-                            .sqrt()
-                            .floor()
-                            .min(8192.) as u32;
+                        let max_width = max_sample_width(page);
                         let sample_width =
                             ((work.key.width as f32 * work.key.quality as f32 / 100.).ceil()
                                 as u32)
                                 .min(max_width)
-                                .max(64);
-                        let overlay = work.document.live_overlay.read().clone();
+                                .max(1);
                         let source = active.as_mut().unwrap().1.render(
                             work.key.page,
                             sample_width,
                             work.key.theme,
-                            overlay.as_ref(),
+                            work.key.overlay.as_ref(),
                         )?;
                         // The worker already has the unlocked, laid-out document open.
                         if !work.thumbnail
@@ -320,13 +352,7 @@ impl Rasterizer {
                         };
                         sharpen(&mut pixels, work.key.sharpness);
                         if work.key.theme.is_none() && work.key.dark {
-                            let bytes: &mut [u8] = pixels.as_mut();
-                            for pixel in bytes.as_chunks_mut::<4>().0 {
-                                for channel in &mut pixel[..3] {
-                                    *channel = ((255 - *channel) as u16 * work.key.contrast as u16
-                                        / 255) as u8;
-                                }
-                            }
+                            darken(pixels.as_mut(), work.key.contrast);
                         }
                         let image = Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]));
                         target.lock().insert(work.key, image.clone());
@@ -426,11 +452,7 @@ impl Rasterizer {
             sharpness: self.sharpness.load(Ordering::Relaxed),
             theme: self.theme(),
             revision: document.revision,
-            overlay: document
-                .live_overlay
-                .read()
-                .as_ref()
-                .map_or(0, |overlay| overlay.generation),
+            overlay: document.live_overlay.read().clone(),
             contrast: if dark {
                 self.contrast.load(Ordering::Relaxed)
             } else {
@@ -646,7 +668,7 @@ impl NativeDocument {
         index: usize,
         width: u32,
         theme: Option<DocumentTheme>,
-        overlay: Option<&crate::live::LiveOverlay>,
+        overlay: Option<&LiveOverlay>,
     ) -> Result<image::RgbaImage> {
         match self {
             Self::Mupdf(native) => native.render(index, width, theme, overlay),
@@ -673,24 +695,20 @@ struct MupdfDocument {
     document: mupdf::Document,
     lists: VecDeque<(usize, mupdf::DisplayList)>,
     /// The live LaTeX overlay last drawn, by generation.
-    overlay: Option<(u64, mupdf::Document)>,
+    overlay: Option<(LiveOverlay, mupdf::Document)>,
 }
 impl MupdfDocument {
     /// The page of the live overlay to draw over page `index`, if any.
-    fn overlay_page(
-        &mut self,
-        overlay: Option<&crate::live::LiveOverlay>,
-        index: usize,
-    ) -> Option<mupdf::Page> {
+    fn overlay_page(&mut self, overlay: Option<&LiveOverlay>, index: usize) -> Option<mupdf::Page> {
         let overlay = overlay?;
         if self
             .overlay
             .as_ref()
-            .is_none_or(|(generation, _)| *generation != overlay.generation)
+            .is_none_or(|(loaded, _)| loaded != overlay)
         {
             self.overlay = mupdf::Document::open(overlay.path.to_str()?)
                 .ok()
-                .map(|document| (overlay.generation, document));
+                .map(|document| (overlay.clone(), document));
         }
         let (_, document) = self.overlay.as_ref()?;
         if index as i32 >= document.page_count().ok()? {
@@ -704,7 +722,7 @@ impl MupdfDocument {
         index: usize,
         width: u32,
         theme: Option<DocumentTheme>,
-        overlay: Option<&crate::live::LiveOverlay>,
+        overlay: Option<&LiveOverlay>,
     ) -> Result<image::RgbaImage> {
         let _access = crate::document::native_access(self.options)?;
         let overlay_page = self.overlay_page(overlay, index);
@@ -768,6 +786,33 @@ impl MupdfDocument {
     }
 }
 
+/// Invert BGRA pages at the configured contrast. Most of a text page is
+/// opaque white. For the rest, process contiguous bytes so the compiler can
+/// vectorize the arithmetic, then restore the original alpha channels.
+fn darken(bytes: &mut [u8], contrast: u8) {
+    let invert = |channel: u8| ((255 - channel) as u16 * contrast as u16 / 255) as u8;
+    let (blocks, tail) = bytes.as_chunks_mut::<128>();
+    for block in blocks {
+        if *block == [255; 128] {
+            block.as_chunks_mut::<4>().0.fill([0, 0, 0, 255]);
+            continue;
+        }
+        let mut output = *block;
+        for channel in &mut output {
+            *channel = invert(*channel);
+        }
+        for i in (3..output.len()).step_by(4) {
+            output[i] = block[i];
+        }
+        *block = output;
+    }
+    for pixel in tail.as_chunks_mut::<4>().0 {
+        for channel in &mut pixel[..3] {
+            *channel = invert(*channel);
+        }
+    }
+}
+
 /// Mild four-neighbour unsharp mask. Preserve flat areas and opaque alpha.
 fn sharpen(image: &mut image::RgbaImage, amount: u8) {
     if amount == 0 || image.width() < 3 || image.height() < 3 {
@@ -800,7 +845,52 @@ fn sharpen(image: &mut image::RgbaImage, amount: u8) {
 
 #[cfg(test)]
 mod tests {
-    use super::sharpen;
+    use super::*;
+
+    #[test]
+    fn high_zoom_respects_raster_and_prefetch_limits() {
+        let mut page = Page {
+            width: 600.,
+            height: 800.,
+            words: Default::default(),
+            links: Default::default(),
+        };
+        assert_eq!(display_width(&page, 1200.), 1200);
+        let width = display_width(&page, 8000.);
+        assert!(width > 6800);
+        assert!(width as f64 * (width as f64 * 4. / 3.).ceil() <= 64_000_000.);
+
+        let mut remaining = Rasterizer::CACHE_BYTES;
+        assert!(reserve_prefetch(&mut remaining, &page, 4000));
+        assert!(!reserve_prefetch(&mut remaining, &page, 4000));
+        assert!(reserve_prefetch(&mut remaining, &page, 1200));
+        page.height = 6000.;
+        assert_eq!(display_width(&page, 4000.), 1638);
+        page.height = 180_000.;
+        assert_eq!(display_width(&page, 4000.), 54);
+    }
+
+    #[test]
+    fn dark_mode_matches_per_channel_conversion_including_alpha_and_tail() {
+        let mut bytes = vec![255; 128];
+        for value in 0..=u8::MAX {
+            bytes.extend_from_slice(&[value, 255 - value, value / 2, value]);
+        }
+        bytes.extend_from_slice(&[100, 24, 53, 170]);
+        for contrast in [26, 128, 204, 255] {
+            let mut actual = bytes.clone();
+            darken(&mut actual, contrast);
+            for (i, (&before, &after)) in bytes.iter().zip(&actual).enumerate() {
+                let expected = if i % 4 == 3 {
+                    before
+                } else {
+                    ((255 - before) as u16 * contrast as u16 / 255) as u8
+                };
+                assert_eq!(after, expected);
+            }
+        }
+    }
+
     #[test]
     fn sharpening_preserves_flat_fields_and_strengthens_a_soft_edge() {
         let mut image = image::RgbaImage::from_pixel(5, 5, image::Rgba([180, 180, 180, 255]));
