@@ -319,8 +319,12 @@ fn legacy_highlights(native: &Document, doc: &Geometry, record: &Value) -> Resul
         "Unsupported highlight type"
     );
     let mut highlights = Vec::new();
-    for page in first_page..=last_page {
-        let words = &native.pages[page].words;
+    for (page, native_page) in native.pages[first_page..=last_page]
+        .iter()
+        .enumerate()
+        .map(|(offset, native_page)| (first_page + offset, native_page))
+    {
+        let words = &native_page.words;
         if words.is_empty() {
             continue;
         }

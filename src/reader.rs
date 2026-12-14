@@ -448,6 +448,32 @@ fn flash_opacity(elapsed: f32) -> f32 {
     (1. - (elapsed - FLASH_HOLD) / FLASH_FADE).clamp(0., 1.)
 }
 
+/// Opens a file with the desktop's default application.
+///
+/// `gio open` comes first because it honours `Terminal=true` desktop entries
+/// (such as Neovim's) by opening a terminal window. On desktops it does not
+/// recognise, such as niri, `xdg-open` runs the program directly on the
+/// reader's own standard streams, so a terminal editor takes over the shell
+/// the reader was started from, or shows nothing when it was started from a
+/// launcher.
+fn open_with_default_application(path: &std::path::Path) {
+    let path = path.to_owned();
+    std::thread::spawn(move || {
+        let launch = |program: &str, args: &[&std::ffi::OsStr]| {
+            std::process::Command::new(program)
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+        if !launch("gio", &["open".as_ref(), path.as_os_str()]) {
+            launch("xdg-open", &[path.as_os_str()]);
+        }
+    });
+}
+
 /// Space the workspace's tabs take from a reader: a bar on top, a column on
 /// the left, or nothing when tabs are marks drawn over the left edge.
 fn tab_insets(config: &Config) -> (f32, f32) {
@@ -5183,7 +5209,7 @@ impl Reader {
             Ok(())
         })();
         match result {
-            Ok(()) => cx.open_with_system(&path),
+            Ok(()) => open_with_default_application(&path),
             Err(error) => self.set_status(format!("{error:#}")),
         }
         cx.notify();
