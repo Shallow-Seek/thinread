@@ -710,6 +710,16 @@ fn best_word(page: &Page, rect: &Rect, hint: &engine::ForwardWord) -> Option<(us
 }
 
 /// Parse `LINE:COLUMN:FILE` (COLUMN is a 1-based byte column, Vim's `col()`).
+/// The PDF that the TeX source `file` compiles into: `<main>.pdf` beside the
+/// project's main file (its `%!TEX root`, the file itself when it has a
+/// `\documentclass`, or the file that includes it), for a forward search
+/// given without a PDF.
+pub fn pdf_for_source(file: &Path) -> PathBuf {
+    let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    crate::live::main_file(&file, &text).with_extension("pdf")
+}
+
 pub fn parse_forward(argument: &str) -> Result<SourcePosition> {
     let mut parts = argument.splitn(3, ':');
     let (Some(line), Some(column), Some(file)) = (parts.next(), parts.next(), parts.next()) else {
@@ -791,6 +801,22 @@ pub fn open_in_editor(template: &str, position: &SourcePosition) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_forward_search_without_a_pdf_shows_the_main_files_pdf() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().canonicalize().unwrap();
+        let main = dir.join("paper.tex");
+        let chapter = dir.join("intro.tex");
+        std::fs::write(
+            &main,
+            "\\documentclass{article}\\begin{document}\\input{intro}\\end{document}",
+        )
+        .unwrap();
+        std::fs::write(&chapter, "Hello.").unwrap();
+        assert_eq!(pdf_for_source(&main), dir.join("paper.pdf"));
+        assert_eq!(pdf_for_source(&chapter), dir.join("paper.pdf"));
+    }
 
     #[test]
     fn line_ranges_cover_whole_lines() {

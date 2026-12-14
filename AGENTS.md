@@ -67,7 +67,10 @@ authorization; mention when reopening it is needed to use the new build.
 VimTeX (`~/.config/nvim/lua/plugins/vimtex.lua`) launches `/usr/bin/thinread`
 for forward search. Zed does too, through texlab (`lsp.texlab` in
 `~/.config/zed/settings.json`), passing `--inverse-search` so Ctrl+click
-returns to Zed. Its word precision needs the patched texlab in
+returns to Zed. A Zed task "Thinread: show here" (`~/.config/zed/tasks.json`,
+bound to `\lv` in vim normal mode in `keymap.json`) runs
+`thinread --synctex-forward` without a PDF, so it neither saves nor builds;
+Thinread then finds the main file's PDF itself. Its word precision needs the patched texlab in
 `packaging/texlab`, installed as the pacman package `texlab-wordsync`: build it
 with `make texlab-package` and install it like Thinread. When texlab moves to a
 new release, update `pkgver`, the checksums and the patch together.

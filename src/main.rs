@@ -33,6 +33,8 @@ struct Arguments {
     daemon: bool,
     /// Show where a TeX source position appears in the PDF (SyncTeX forward search).
     /// COLUMN is a 1-based byte column, as Vim's col('.') reports it.
+    /// Without a PDF, the main file's PDF is shown (found as the live preview
+    /// finds it: %!TEX root, \documentclass, or the file that includes it).
     #[arg(long = "synctex-forward", value_name = "LINE:COLUMN:FILE")]
     synctex_forward: Option<String>,
     /// The editor command a Ctrl+click on this PDF runs (SyncTeX inverse search),
@@ -80,7 +82,7 @@ fn adopt_omapdf_files(base: &std::path::Path, names: &[&str]) {
 }
 
 fn main() -> anyhow::Result<()> {
-    let arguments = Arguments::parse();
+    let mut arguments = Arguments::parse();
     if arguments.lsp {
         // rtex reads its support folder from the environment. Set it now,
         // while this process has a single thread.
@@ -134,11 +136,13 @@ fn main() -> anyhow::Result<()> {
         commands.push(command);
     }
     if let Some(forward) = &arguments.synctex_forward {
-        anyhow::ensure!(
-            !arguments.files.is_empty(),
-            "--synctex-forward needs the PDF to show"
-        );
         let source = omapdf::synctex::parse_forward(forward)?;
+        // Without a PDF, show the one the source compiles into.
+        if arguments.files.is_empty() {
+            arguments
+                .files
+                .push(omapdf::synctex::pdf_for_source(&source.file));
+        }
         let file = source
             .file
             .canonicalize()

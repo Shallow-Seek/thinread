@@ -153,6 +153,25 @@ word.
   Setting `forwardSearch` stops the extension from turning on build-on-save,
   hence the `build` switches. Without the patch, `%c` arrives as `c` and the
   forward search falls back to the line.
+
+  Without a PDF, `--synctex-forward` shows the project's: Thinread finds the
+  main file (`%!TEX root`, `\documentclass`, or the file that `\input`s this
+  one). That makes a "show here" key in Zed that neither saves nor builds, and
+  goes to the live tab when the live preview runs. `$ZED_COLUMN` is already a
+  byte column. In `~/.config/zed/tasks.json`:
+
+  ```json
+  [{ "label": "Thinread: show here",
+     "command": "setsid -f thinread --synctex-forward \"$ZED_ROW:$ZED_COLUMN:$ZED_FILE\" >/dev/null 2>&1",
+     "allow_concurrent_runs": true, "reveal": "never", "hide": "always" }]
+  ```
+
+  and in `keymap.json`, with vim mode, VimTeX's `\lv`:
+
+  ```json
+  { "context": "Editor && vim_mode == normal && extension == tex",
+    "bindings": { "\\ l v": ["task::Spawn", { "task_name": "Thinread: show here" }] } }
+  ```
 - **Live LaTeX preview:** `thinread --lsp` is a language server that runs
   beside texlab and redraws the document in Thinread as you type, before you
   save. In Zed, install the ready-made extension in
