@@ -544,6 +544,9 @@ impl Library {
 
     pub fn touch(&mut self, id: &str, path: &Path) {
         self.documents.entry(id.into()).or_default().path = path.into();
+        if crate::live::hide_from_recent(path) {
+            return;
+        }
         self.recent.retain(|item| item != id);
         self.recent.insert(0, id.into());
         self.recent.truncate(256);

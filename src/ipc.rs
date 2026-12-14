@@ -186,6 +186,32 @@ pub enum Instance {
     Forwarded,
 }
 
+/// Sends `request` to the running reader of `library`, if there is one.
+/// Unlike [`Server::start`], never becomes the reader: `Ok(false)` when none runs.
+pub fn forward(library: &Path, request: &Request) -> Result<bool> {
+    let parent = library
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let Ok(parent) = parent.canonicalize() else {
+        return Ok(false);
+    };
+    let path = parent
+        .join(library.file_name().context("Library must be a file")?)
+        .with_extension("sock");
+    let Ok(mut stream) = UnixStream::connect(&path) else {
+        return Ok(false);
+    };
+    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+    serde_json::to_writer(&mut stream, request)?;
+    stream.shutdown(std::net::Shutdown::Write)?;
+    let mut response = [0u8; 2];
+    stream.read_exact(&mut response)?;
+    anyhow::ensure!(&response == b"OK", "Reader rejected request");
+    Ok(true)
+}
+
 impl Server {
     pub fn start(library: &Path, request: &Request) -> Result<Instance> {
         let parent = library

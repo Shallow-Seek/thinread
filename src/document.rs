@@ -520,6 +520,7 @@ impl Document {
             .with_context(|| format!("Cannot read {}", path.display()))?;
         let reflowable = native.is_reflowable()?;
         let id = if reflowable { reflow_id } else { content_id };
+        let id = crate::live::stable_document_id(&path).unwrap_or(id);
         let title = native
             .metadata(mupdf::MetadataName::Title)
             .ok()

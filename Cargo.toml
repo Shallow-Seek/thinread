@@ -34,6 +34,9 @@ chrono = { version = "=0.4.45", default-features = false, features = ["clock", "
 djvu-rs = { version = "=0.46.0", default-features = false, features = ["std"] }
 synctex-parser = "=0.1.3"
 shlex = "1.3"
+# Real-time LuaLaTeX (live preview), pinned as the third_party/realtime-tex submodule.
+rtex-core = { path = "third_party/realtime-tex/crates/rtex-core" }
+rtex-dl = { path = "third_party/realtime-tex/crates/rtex-dl" }
 
 [patch.crates-io]
 gpui = { path = "vendor/gpui" }

@@ -21,6 +21,14 @@ The static portable launcher decompresses its embedded runtime with `flate2`
 and `zlib-rs`. Both retain their MIT/Apache-2.0 notices, collected from the
 launcher's lockfile under `licenses/rust`. No host zlib is required.
 
+Live LaTeX preview (`thinread --lsp`) links realtime-tex 0.0.11 (`rtex-core`,
+`rtex-dl`), MIT, Copyright (c) 2026 Henry Yang and the realtime-tex contributors,
+pinned as the `third_party/realtime-tex` submodule
+(https://github.com/HenryXiaoYang/realtime-tex). Its TeX and Lua support files
+are embedded in the executable and written to the cache when a preview starts.
+Its license is installed as `REALTIME-TEX-MIT`. The preview runs the host's
+LuaLaTeX (TeX Live); nothing else needs it.
+
 Thinread is a fork of Omapdf, a GPL-3.0-or-later reader by qwlp. Upstream source
 and authorship: https://github.com/qwlp/omapdf . Thinread keeps Omapdf's license
 and notices; its internal library is still named `omapdf`.

@@ -40,6 +40,10 @@ struct Arguments {
     /// replaced. A forward search without it returns clicks to the default editor.
     #[arg(long = "inverse-search", value_name = "COMMAND")]
     inverse_search: Option<String>,
+    /// Run as a language server on stdin/stdout for live LaTeX preview: editors
+    /// start it beside texlab, and it shows unsaved changes in the reader.
+    #[arg(long)]
+    lsp: bool,
 }
 
 /// Thinread was Omapdf: on the first start, copy the named settings or
@@ -77,6 +81,16 @@ fn adopt_omapdf_files(base: &std::path::Path, names: &[&str]) {
 
 fn main() -> anyhow::Result<()> {
     let arguments = Arguments::parse();
+    if arguments.lsp {
+        // rtex reads its support folder from the environment. Set it now,
+        // while this process has a single thread.
+        if std::env::var_os("RTEX_TEXDIR").is_none() {
+            let directory = omapdf::live::support_files()?;
+            // SAFETY: no other thread exists yet.
+            unsafe { std::env::set_var("RTEX_TEXDIR", directory) };
+        }
+        return omapdf::lsp::run(arguments.library);
+    }
     if arguments.inspect {
         let epub = arguments
             .config
@@ -258,7 +272,7 @@ fn main() -> anyhow::Result<()> {
                 while let Some(request) = requests.recv_async().await {
                     let mut pending = vec![request];
                     pending.extend(requests.try_iter());
-                    for request in pending {
+                    for mut request in pending {
                         let needs_window = cx
                             .update(|cx| {
                                 !cx.windows()
@@ -266,6 +280,14 @@ fn main() -> anyhow::Result<()> {
                                     .any(|w| w.downcast::<workspace::Workspace>().is_some())
                             })
                             .unwrap_or(false);
+                        if needs_window {
+                            // A live layout reloads an open preview; without a
+                            // window only "show the preview" opens one.
+                            if request.commands.iter().any(|c| c == "live_reload") {
+                                continue;
+                            }
+                            request.commands.retain(|c| c != "live_open");
+                        }
                         let mut prepared = None;
                         if needs_window {
                             let path = ipc_library.clone();

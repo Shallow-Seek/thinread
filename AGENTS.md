@@ -67,6 +67,25 @@ returns to Zed. Its word precision needs the patched texlab in
 with `make texlab-package` and install it like Thinread. When texlab moves to a
 new release, update `pkgver`, the checksums and the patch together.
 
+## Live LaTeX preview
+
+`thinread --lsp` (`src/lsp.rs`, `src/live.rs`) is a language server that
+editors run beside texlab. It never compiles a project until the user runs
+its code action "Thinread: start live preview" (documents can run Lua);
+started projects are listed in `live-projects.json` beside the library and
+restart when one of their files opens. The LSP process hosts the realtime-tex
+session (a pinned submodule, `third_party/realtime-tex`: run
+`git submodule update --init` after cloning), builds into
+`~/.cache/thinread/live/`, and tells the reader to show or reload the layout
+PDF over the control socket (`live_open`, `live_reload`). The reader keeps one
+library entry per live project and leaves Recent alone. rtex's TeX support
+files are embedded by `build.rs`. Neovim registers the server in
+`~/.config/nvim/lua/plugins/lspconfig.lua`; Zed through the dev extension in
+`editors/zed` (it needs the `rust-wasm` package to build).
+
+Phase A (now): the reader reloads rtex's layout PDF when typing pauses.
+Phase B (next): draw rtex's ~1 ms paragraph display lists over the page.
+
 ## Desktop integration
 
 The desktop entry's `Exec` and `TryExec` use the absolute, unquoted path

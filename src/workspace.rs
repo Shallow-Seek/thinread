@@ -301,7 +301,39 @@ impl Workspace {
         cx.notify();
     }
 
-    pub fn receive(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn receive(&mut self, mut request: Request, window: &mut Window, cx: &mut Context<Self>) {
+        // Live LaTeX preview (thinread --lsp): a new layout reloads the tab
+        // showing it and leaves the keyboard with the editor; a closed tab
+        // stays closed until the preview is shown again.
+        if let Some(file) = request.file.clone()
+            && let Some(live) = request
+                .commands
+                .iter()
+                .position(|command| matches!(command.as_str(), "live_open" | "live_reload"))
+        {
+            let show = request.commands.remove(live) == "live_open";
+            let tab = self
+                .tabs
+                .iter()
+                .position(|(reader, _)| reader.read(cx).tab_path() == Some(&file));
+            match tab {
+                Some(index) => {
+                    let _ = self.tabs[index].1.send(Request {
+                        file: None,
+                        page: None,
+                        commands: vec!["reload".into()],
+                    });
+                    if show {
+                        self.activate(index, window, cx);
+                        window.activate_window();
+                    }
+                }
+                None if show => self.add(request, window, cx),
+                None => {}
+            }
+            cx.notify();
+            return;
+        }
         // SyncTeX forward search reuses the tab showing the PDF, and leaves the
         // keyboard focus with the editor.
         if let Some(file) = &request.file
