@@ -14,7 +14,7 @@ import time
 parser = argparse.ArgumentParser()
 parser.add_argument('pdf', type=pathlib.Path)
 parser.add_argument('--screenshot', type=pathlib.Path)
-parser.add_argument('--binary', type=pathlib.Path, default=pathlib.Path('target/debug/omapdf'))
+parser.add_argument('--binary', type=pathlib.Path, default=pathlib.Path('target/debug/thinread'))
 args = parser.parse_args()
 
 def hypr(*args):
@@ -184,7 +184,7 @@ with tempfile.TemporaryDirectory(prefix='omapdf-smoke-') as temporary:
         key('p')
         key('F12')
         time.sleep(0.8)
-        helpers = [w for w in json.loads(hypr('clients', '-j')) if w.get('class') == 'io.omapdf.helper']
+        helpers = [w for w in json.loads(hypr('clients', '-j')) if w.get('class') == 'io.thinread.helper']
         assert len(helpers) == 1 and not helpers[0]['xwayland'], 'native portal helper did not open'
         key('F12')
         time.sleep(0.2)

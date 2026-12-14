@@ -1,4 +1,4 @@
-/// Commands supported by Omapdf.
+/// Commands supported by Thinread.
 pub const COMMANDS: &[&str] = &[
     "add_annot_to_highlight",
     "add_annot_to_selected_highlight",
@@ -149,14 +149,14 @@ pub fn description(command: &str) -> &'static str {
         "add_highlight_with_current_type" => {
             "Add a highlight with the type specified using set_select_highlight_type."
         }
-        "clear_status_string" => "Clear the message in Omapdf's statusbar.",
+        "clear_status_string" => "Clear the message in Thinread's statusbar.",
         "close" => "Dismiss the current dialog, menu or preview.",
         "close_overview" => "Close the overview window.",
         "close_tab" => "Close the active document tab.",
         "close_visual_mark" => "Exit the visual mark (ruler) mode.",
         "close_window" => "Close the current window.",
         "collapse_toc" => "Collapse every branch in the table of contents.",
-        "command" => "Open a list of all Omapdf commands.",
+        "command" => "Open a list of all Thinread commands.",
         "context_menu" => "Open actions for the selected text or current page.",
         "copy" => "Copy the selected text into clipboard.",
         "copy_image" => "Copy the selected document area as a PNG image, or drag an area.",
@@ -271,8 +271,8 @@ pub fn description(command: &str) -> &'static str {
         "previous_match" => "Jump to the previous document search result.",
         "previous_page" => "Navigate to the next/previous page.",
         "previous_tab" => "Switch to the previous document tab.",
-        "q" => "Quit Omapdf (closes all windows).",
-        "quit" => "Quit Omapdf (closes all windows).",
+        "q" => "Quit Thinread (closes all windows).",
+        "quit" => "Quit Thinread (closes all windows).",
         "recent" => "Choose a recently opened document.",
         "regex_search" => "Search for a regular expression in the document.",
         "reload" => "Reload the current document.",
@@ -288,7 +288,7 @@ pub fn description(command: &str) -> &'static str {
         "set_mark" => "Mark the location with the symbol entered following the set_mark command.",
         "set_preference" => "Set and save a supported reader preference.",
         "set_select_highlight_type" => "Set the highlight type used in select highlight mode.",
-        "set_status_string" => "Set a message to be displayed in Omapdf's statusbar.",
+        "set_status_string" => "Set a message to be displayed in Thinread's statusbar.",
         "settings" => "Edit reader preferences.",
         "synctex_forward" => {
             "Show and highlight where a TeX source position appears (SyncTeX forward search). Argument: LINE:COLUMN:FILE, with COLUMN a 1-based byte column."

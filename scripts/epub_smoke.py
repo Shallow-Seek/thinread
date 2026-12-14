@@ -2,7 +2,7 @@
 """Exercise native EPUB reflow, annotations and reading state in an isolated Wayland reader."""
 import argparse,json,pathlib,subprocess,tempfile,time,os
 parser=argparse.ArgumentParser();parser.add_argument('pdf',type=pathlib.Path)
-parser.add_argument('--no-tools',action='store_true');parser.add_argument('--binary',default='target/release/omapdf');parser.add_argument('--screenshot',type=pathlib.Path)
+parser.add_argument('--no-tools',action='store_true');parser.add_argument('--binary',default='target/release/thinread');parser.add_argument('--screenshot',type=pathlib.Path)
 args=parser.parse_args()
 def hypr(*args):return subprocess.check_output(['hyprctl',*args],text=True)
 def dispatch(expression):hypr('eval','hl.dispatch('+expression+')')

@@ -83,7 +83,7 @@ def run(binary, root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--binary', default='target/release/omapdf')
+    parser.add_argument('--binary', default='target/release/thinread')
     args = parser.parse_args()
     prior = json.loads(hypr('activewindow', '-j')).get('address')
     cursor = json.loads(hypr('cursorpos', '-j'))

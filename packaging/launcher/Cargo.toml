@@ -1,5 +1,5 @@
 [package]
-name = "omapdf-portable-launcher"
+name = "thinread-portable-launcher"
 version = "0.0.16"
 edition = "2024"
 license = "GPL-3.0-or-later"

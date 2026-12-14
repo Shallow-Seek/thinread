@@ -3932,34 +3932,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "omapdf"
-version = "0.0.16"
-dependencies = [
- "anyhow",
- "ash",
- "chrono",
- "clap",
- "dirs 6.0.0",
- "djvu-rs",
- "fast_image_resize",
- "gpui",
- "image",
- "md-5",
- "mupdf",
- "parking_lot",
- "regex",
- "roxmltree 0.21.2",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "shlex 1.3.0",
- "synctex-parser",
- "tempfile",
- "unicode-segmentation",
-]
-
-[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5766,6 +5738,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "thinread"
+version = "0.0.16"
+dependencies = [
+ "anyhow",
+ "ash",
+ "chrono",
+ "clap",
+ "dirs 6.0.0",
+ "djvu-rs",
+ "fast_image_resize",
+ "gpui",
+ "image",
+ "md-5",
+ "mupdf",
+ "parking_lot",
+ "regex",
+ "roxmltree 0.21.2",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "shlex 1.3.0",
+ "synctex-parser",
+ "tempfile",
+ "unicode-segmentation",
 ]
 
 [[package]]

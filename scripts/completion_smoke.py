@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise command completion and execution with isolated state on Wayland."""
 import argparse,json,pathlib,subprocess,tempfile,time
-parser=argparse.ArgumentParser();parser.add_argument('--binary',default='target/debug/omapdf');args=parser.parse_args()
+parser=argparse.ArgumentParser();parser.add_argument('--binary',default='target/debug/thinread');args=parser.parse_args()
 binary=str(pathlib.Path(args.binary).resolve())
 def hypr(*args):return subprocess.check_output(['hyprctl',*args],text=True)
 def dispatch(expr):return hypr('eval','hl.dispatch('+expr+')')

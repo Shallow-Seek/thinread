@@ -1,9 +1,15 @@
 [package]
-name = "omapdf"
+name = "thinread"
 version = "0.0.16"
 edition = "2024"
 license = "GPL-3.0-or-later"
-description = "A native Wayland PDF and EPUB reader built with GPUI"
+description = "A minimal Wayland PDF, EPUB and DjVu reader with word-precise SyncTeX"
+
+# The library keeps the name of Omapdf, the project Thinread forked from, so
+# upstream changes keep merging cleanly into code that says `omapdf::`.
+[lib]
+name = "omapdf"
+path = "src/lib.rs"
 
 [dependencies]
 ash = "0.38"

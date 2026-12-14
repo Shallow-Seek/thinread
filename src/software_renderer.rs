@@ -65,7 +65,7 @@ pub fn fallback_command(library: &Path) -> Result<Option<Command>> {
     }
     // The portable launcher invokes ld-linux explicitly, so /proc/self/exe
     // can identify the ELF loader rather than the reader being restarted.
-    let mut command = Command::new(root.join("bin/omapdf"));
+    let mut command = Command::new(root.join("bin/thinread"));
     command
         .args(std::env::args_os().skip(1))
         .env(
@@ -77,6 +77,6 @@ pub fn fallback_command(library: &Path) -> Result<Option<Command>> {
         .env("NODEVICE_SELECT", "1")
         .env("VK_LOADER_LAYERS_DISABLE", "~implicit~")
         .env("OMAPDF_SOFTWARE_VULKAN", "1");
-    eprintln!("Omapdf: using bundled software Vulkan renderer (no host hardware Vulkan device)");
+    eprintln!("Thinread: using bundled software Vulkan renderer (no host hardware Vulkan device)");
     Ok(Some(command))
 }

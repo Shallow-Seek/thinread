@@ -167,7 +167,7 @@ fn single_instance_forwards_and_recovers_socket() {
     let cpu_runtime = directory.path().join("cpu-runtime");
     std::fs::create_dir_all(cpu_runtime.join("software-vulkan")).unwrap();
     std::fs::write(cpu_runtime.join("software-vulkan/icd.json"), "{}").unwrap();
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_omapdf"))
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_thinread"))
         .arg("--library")
         .arg(&path)
         .args(["--execute-command", "goto 4"])
@@ -1117,7 +1117,7 @@ fn native_json_backups_roundtrip_unavailable_documents_and_protect_source_files(
             .any(|entry| entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with("omapdf-export-backup-")
+                .starts_with("thinread-export-backup-")
                 && std::fs::read(entry.path()).unwrap() == previous)
     );
     let active_bytes = std::fs::read(&active).unwrap();

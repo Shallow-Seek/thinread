@@ -2,7 +2,7 @@
 """Verify document palettes, live theme refresh and rounded/square dialog corners on Wayland."""
 import argparse,io,json,os,pathlib,subprocess,tempfile,time
 from PIL import Image
-parser=argparse.ArgumentParser();parser.add_argument('--binary',default='target/debug/omapdf');args=parser.parse_args()
+parser=argparse.ArgumentParser();parser.add_argument('--binary',default='target/debug/thinread');args=parser.parse_args()
 def hypr(*args):return subprocess.check_output(['hyprctl',*args],text=True)
 def dispatch(expr):return hypr('eval','hl.dispatch('+expr+')')
 prior=json.loads(hypr('activewindow','-j')).get('address');cursor=json.loads(hypr('cursorpos','-j'))

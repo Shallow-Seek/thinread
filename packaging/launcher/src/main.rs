@@ -74,7 +74,7 @@ fn run() -> io::Result<()> {
         .ok_or_else(|| {
             io::Error::other("Set HOME or XDG_CACHE_HOME for portable runtime extraction")
         })?
-        .join("omapdf/runtime");
+        .join("thinread/runtime");
     fs::create_dir_all(&cache)?;
     fs::set_permissions(&cache, fs::Permissions::from_mode(0o700))?;
     let root = cache.join(VERSION);
@@ -118,7 +118,7 @@ fn run() -> io::Result<()> {
     command
         .arg("--library-path")
         .arg(&libraries)
-        .arg(root.join("bin/omapdf"))
+        .arg(root.join("bin/thinread"))
         .args(std::env::args_os().skip(1));
     command
         .env("LD_LIBRARY_PATH", &libraries)

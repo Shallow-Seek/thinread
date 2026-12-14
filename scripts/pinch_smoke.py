@@ -131,7 +131,7 @@ class Proxy:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--binary', default='target/release/omapdf')
+    parser.add_argument('--binary', default='target/release/thinread')
     args = parser.parse_args()
 
     def hypr(*arguments):
@@ -188,7 +188,7 @@ def main():
             try:
                 # The compositor sees the proxy's socket credentials.
                 def clients():
-                    return [w for w in json.loads(hypr('clients', '-j')) if w.get('pid') == os.getpid() and w.get('class') == 'io.omapdf']
+                    return [w for w in json.loads(hypr('clients', '-j')) if w.get('pid') == os.getpid() and w.get('class') == 'io.thinread']
                 wait(lambda: clients() and bool(state().get('documents')) and 'pinch' in proxy.ids and 'wl_touch' in proxy.ids)
                 window = clients()[0]
                 address = json.dumps('address:' + window['address'])

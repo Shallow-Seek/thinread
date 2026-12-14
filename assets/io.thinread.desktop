@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Thinread
+GenericName=Document Reader
+Comment=Read PDF, EPUB and DjVu documents
+Keywords=pdf;epub;djvu;ebook;reader;viewer;synctex;latex;
+Exec=thinread %F
+TryExec=thinread
+Icon=io.thinread
+Terminal=false
+Categories=Office;Viewer;
+MimeType=application/pdf;application/epub+zip;image/vnd.djvu;image/x-djvu;
+StartupNotify=true
+StartupWMClass=io.thinread

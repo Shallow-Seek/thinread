@@ -11,7 +11,7 @@ import tempfile
 import time
 
 parser=argparse.ArgumentParser()
-parser.add_argument('--binary',default='target/release/omapdf')
+parser.add_argument('--binary',default='target/release/thinread')
 parser.add_argument('--no-tools',action='store_true')
 args=parser.parse_args()
 
@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory(prefix='omapdf-library-') as temporary:
         assert len(imported['portals'])==2 and all(portal.get('source_offset') for portal in imported['portals'])
         assert bookmark('position-check')['location']['page']==1
         assert any(any(b['name']=='pre-migration' for b in json.loads(path.read_text()).get('bookmarks',[]))
-            for path in state_dir.glob('omapdf-library-backup-*.json'))
+            for path in state_dir.glob('thinread-library-backup-*.json'))
         remote('goto 1;search research;close;add_annot_to_highlight user-edited-note')
         wait(lambda:all(h['note']=='user-edited-note' for h in state()['documents'][source_id]['highlights']))
         count=len(state()['bookmarks'])

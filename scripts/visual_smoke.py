@@ -10,7 +10,7 @@ import time
 from PIL import Image, ImageChops
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--binary', default='target/release/omapdf')
+parser.add_argument('--binary', default='target/release/thinread')
 parser.add_argument('--screenshots', type=pathlib.Path)
 args = parser.parse_args()
 

@@ -1,20 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title description">
-  <title id="title">Omapdf</title>
-  <desc id="description">A folded peach document with the original geometric reading mark and a PDF label.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>Thinread</title>
+  <desc>A slim page of text under a bright reading bar, together forming a T.</desc>
   <defs>
-    <linearGradient id="paper" x1="0" y1="48" x2="0" y2="464" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#fddec6"/>
-      <stop offset="1" stop-color="#faa968"/>
+    <linearGradient id="tile" x1="0" y1="16" x2="0" y2="496" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2b3147"/>
+      <stop offset="1" stop-color="#12141d"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="#10131b"/>
-  <path d="M128 48H316L408 140V440Q408 464 384 464H128Q104 464 104 440V72Q104 48 128 48Z" fill="url(#paper)"/>
-  <path d="M316 48V116Q316 140 340 140H408Z" fill="#9c6d49"/>
-  <path d="m1200 1200h-480v-80h400v-1040h-479.996v160h-400v720h720v-720h-80v-80h159.996v880h-400v160h-640v-1200h1200zm-1120-80h480v-80h-400l.004-400h-80.004zm0-560h80.004v-400h400v-80h-480.004z" transform="translate(152 180) scale(.1733333333)" fill="#4c3b2f" fill-rule="evenodd" clip-rule="evenodd"/>
-  <rect x="80" y="384" width="176" height="64" rx="16" fill="#4c3b2f"/>
-  <g fill="none" stroke="#fddec6" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M120 430V402H131C146 402 146 418 131 418H120"/>
-    <path d="M156 402H163C182 402 182 430 163 430H156Z"/>
-    <path d="M194 430V402H216M194 416H211"/>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#tile)"/>
+  <path d="M196 116H316Q332 116 332 132V388L284 436H196Q180 436 180 420V132Q180 116 196 116Z" fill="#eef0f6"/>
+  <path d="M332 388L284 436V404Q284 388 300 388Z" fill="#bfc5d4"/>
+  <g stroke="#a3abc0" stroke-width="16" stroke-linecap="round">
+    <path d="M210 196H302"/>
+    <path d="M210 240H286"/>
+    <path d="M210 284H302"/>
+    <path d="M210 328H270"/>
+    <path d="M210 372H254"/>
   </g>
+  <rect x="76" y="80" width="360" height="60" rx="30" fill="#7fc8ff"/>
+  <path d="M210 110H302" stroke="#1b2233" stroke-width="16" stroke-linecap="round"/>
 </svg>

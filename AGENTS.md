@@ -1,10 +1,22 @@
 # Instructions for future agents
 
-## Keep the installed application current
+Thinread is a fork of Omapdf (https://github.com/qwlp/omapdf). The user-facing
+name, binary (`thinread`), Wayland app ID and desktop entry (`io.thinread`) and
+data folders (`~/.config/thinread`, `~/.local/share/thinread`,
+`~/.cache/thinread`) say Thinread. The Rust library is still named `omapdf`
+(`omapdf::…`) so upstream changes merge cleanly; do not rename it. File-format
+markers such as the `Omapdf…` annotation keys and the `omapdf` export key are
+also kept so existing annotations and exports keep loading.
 
-The user explicitly wants agents to update their installed Omapdf after
-finishing application changes. Updating only the repository or `target/release`
-does not complete an implementation task.
+## Installed application
+
+The user installs Thinread system-wide under `/usr/local`, not in `~/.local`:
+
+```text
+/usr/local/bin/thinread
+/usr/local/share/applications/io.thinread.desktop
+/usr/local/share/icons/hicolor/{scalable,512x512}/apps/io.thinread.{svg,png}
+```
 
 After changing application code, runtime assets, dependencies, or packaging:
 
@@ -16,35 +28,31 @@ After changing application code, runtime assets, dependencies, or packaging:
    ```
    Run relevant Wayland smoke scripts in `scripts/` for interaction changes.
    Use isolated settings/library files and restore desktop focus and cursor.
+   The desktop is niri, not Hyprland: the bundled smoke scripts call
+   `hyprctl` and need adapting before they run here.
 
-2. Build the release reader, then regenerate the portable executable:
+2. Build the release reader, then the portable executable, as the user:
    ```sh
-   cargo build --release --locked
-   python3 scripts/build_portable.py
+   make portable
    ```
-   The portable builder embeds the existing release binary. Running it before
-   the release build finishes can package stale code.
+   The portable builder embeds the existing release binary, so it must run
+   after the release build finishes.
 
-3. Install **`dist/omapdf`**, the self-contained portable executable, at:
-   ```text
-   $HOME/.local/bin/omapdf
-   ```
-   Back up the existing installed binary before replacing it. Stage the new
-   executable beside the destination, set mode `0755`, then atomically rename
-   it into place. Do not overwrite a running executable in place. Do not
-   install `target/debug/omapdf` or substitute the unpackaged release
-   binary. The `make install` target builds and installs the portable artifact with backups
-   and atomic replacement.
+3. Installing needs root: `sudo make install`. Agents cannot type the user's
+   password; start the command in the user's terminal for them to
+   authenticate, or ask them to run it. `make install` never compiles, so the
+   build tree stays owned by the user. Never install `target/debug/thinread`
+   or the unpackaged release binary.
 
-4. Verify that the installed binary matches the artifact and runs:
+4. Verify:
    ```sh
-   cmp dist/omapdf $HOME/.local/bin/omapdf
-   $HOME/.local/bin/omapdf --version
+   cmp dist/thinread /usr/local/bin/thinread
+   /usr/local/bin/thinread --version
+   desktop-file-validate /usr/local/share/applications/io.thinread.desktop
    ```
 
-5. Report the implementation, verification, and installed-copy update in the
-   final response. If installation is blocked, identify the blocker and say
-   explicitly that the installed copy has not been updated.
+5. Report the implementation, verification, and whether the installed copy was
+   updated. If installation is blocked, say so explicitly.
 
 Documentation-only changes do not require rebuilding or reinstalling unless
 the user requests it. Do not kill or restart the user's running reader without
@@ -52,47 +60,22 @@ authorization; mention when reopening it is needed to use the new build.
 
 ## Desktop integration
 
-The installed desktop entry is:
-```text
-$HOME/.local/share/applications/io.omapdf.desktop
-```
+The desktop entry's `Exec` and `TryExec` use the absolute, unquoted path
+`/usr/local/bin/thinread`: this machine's `xdg-mime` skips quoted executable
+names. `scripts/install.py` writes the path and refreshes the desktop database.
 
-Its command must point to the installed executable. Resolve `$HOME` to the
-absolute home directory before writing the desktop file (desktop entries do not
-expand environment variables):
-```ini
-Exec=$HOME/.local/bin/omapdf %f
-TryExec=$HOME/.local/bin/omapdf
-```
+As of 2026-12-13 the default PDF handler is Zathura
+(`org.pwmt.zathura.desktop`). Do not change MIME defaults or other
+applications' associations unless the user asks.
 
-Keep this space-free executable path unquoted: this machine's `xdg-mime`
-implementation incorrectly skips quoted executable names, even though the
-desktop entry validates and GIO accepts them.
-
-The user selected `io.omapdf.desktop` as their default PDF handler.
-Preserve the desktop entry ID and do not alter unrelated MIME associations.
-When changing desktop integration, validate it with:
-```sh
-desktop-file-validate $HOME/.local/share/applications/io.omapdf.desktop
-update-desktop-database $HOME/.local/share/applications
-xdg-mime query default application/pdf
-gio mime application/pdf
-```
-Respect any newer user instructions about their preferred application.
-
-## Permissions and portability
-
-The user's request already authorizes updating this user-local installation
-after implementation work; do not ask for the same permission again. If the
-tool sandbox requires escalation for writes under `~/.local/` or runtime cache
-creation, request tool-level escalation with a specific explanation. Honor
-actual approval requirements and report any unresolved rejection.
+## Portability
 
 Use the Omarchy skill when changing desktop/system configuration. Back up
 existing configuration before editing it. Do not modify `/usr/share/omarchy/`.
 
-Keep PDF/EPUB processing native through the bundled MuPDF engine. Do not add
+Keep PDF/EPUB/DjVu processing native through the bundled engines. Do not add
 runtime requirements for Poppler commands, Calibre, or repository-local files.
 The portable artifact has a static launcher and an embedded runtime; the host
 still provides its Wayland compositor and GPU drivers. Preserve required
-third-party license notices when changing the package.
+third-party license notices, including the credit to Omapdf, when changing the
+package.

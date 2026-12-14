@@ -1,7 +1,7 @@
 PREFIX ?= /usr/local
 DESTDIR ?=
 
-.PHONY: build check test install portable
+.PHONY: build check test install uninstall portable
 build:
 	cargo build --release --locked
 
@@ -15,5 +15,10 @@ check:
 test:
 	cargo test --locked
 
-install: portable
+# Run `make portable` as yourself first: installing never compiles, so
+# `sudo make install` leaves no root-owned files in the build tree.
+install:
 	python3 scripts/install.py --prefix "$(PREFIX)" --destdir "$(DESTDIR)"
+
+uninstall:
+	python3 scripts/install.py --prefix "$(PREFIX)" --destdir "$(DESTDIR)" --uninstall

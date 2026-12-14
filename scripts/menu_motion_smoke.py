@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check intermediate menu scroll frames, wheel reversal, and transient notification layout."""
 import argparse,json,pathlib,select,subprocess,tempfile,time
-parser=argparse.ArgumentParser();parser.add_argument('--binary',default='target/debug/omapdf');args=parser.parse_args()
+parser=argparse.ArgumentParser();parser.add_argument('--binary',default='target/debug/thinread');args=parser.parse_args()
 def hypr(*args):return subprocess.check_output(['hyprctl',*args],text=True)
 def dispatch(expr):return hypr('eval','hl.dispatch('+expr+')')
 prior=json.loads(hypr('activewindow','-j')).get('address');cursor=json.loads(hypr('cursorpos','-j'))

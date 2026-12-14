@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check real portable library resolution; --gpu also enumerates host Vulkan GPUs.
 
-Requires a built dist/omapdf, a C compiler for --gpu.
+Requires a built dist/thinread, a C compiler for --gpu.
 All extraction and probe files are isolated in a temporary directory.
 """
 import argparse
@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--binary', type=pathlib.Path, default=ROOT / 'dist/omapdf')
+parser.add_argument('--binary', type=pathlib.Path, default=ROOT / 'dist/thinread')
 parser.add_argument('--gpu', action='store_true')
 parser.add_argument('--software-renderer', action='store_true', help='Expect the separate AppImage CPU runtime')
 parser.add_argument('--max-glibc', help='Maximum permitted GLIBC symbol version (release baseline: 2.35)')
@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix='omapdf-runtime-test-') as temporary:
     env = dict(os.environ, XDG_CACHE_HOME=str(temporary), LD_DEBUG='libs,versions')
     result = subprocess.run([str(args.binary.resolve()), '--version'], env=env,
                             text=True, capture_output=True, check=True, timeout=60)
-    runtime, = (temporary / 'omapdf/runtime').glob('*/COMPLETE')
+    runtime, = (temporary / 'thinread/runtime').glob('*/COMPLETE')
     runtime = runtime.parent
     fonts = ET.parse(runtime / 'fonts.conf')
     assert fonts.find('.//include') is None, 'Bundled Fontconfig must not parse host rules'

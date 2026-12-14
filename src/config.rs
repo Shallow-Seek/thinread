@@ -99,7 +99,7 @@ impl Default for Config {
             .expect("Valid bundled keys");
         config
             .parse_preferences(include_str!("../assets/prefs.config"))
-            .expect("Valid Omapdf defaults");
+            .expect("Valid Thinread defaults");
 
         config
     }
@@ -254,7 +254,7 @@ impl Config {
         std::fs::create_dir_all(directory)?;
         let path = directory.join("prefs_user.config");
         let original =
-            optional_read(&path)?.unwrap_or_else(|| "# Omapdf user preferences\n".into());
+            optional_read(&path)?.unwrap_or_else(|| "# Thinread user preferences\n".into());
         let replacements: BTreeMap<_, _> = changes
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))

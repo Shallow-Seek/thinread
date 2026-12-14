@@ -588,7 +588,7 @@ pub fn embed(
             annotation.set_color(AnnotationColor::Rgb { red, green, blue })?;
             annotation.set_opacity(0.35)?;
             annotation.set_contents(highlight.note.as_deref().unwrap_or(""))?;
-            annotation.set_author("Omapdf")?;
+            annotation.set_author("Thinread")?;
             write_meta(
                 &annotation,
                 &native,
@@ -646,7 +646,7 @@ pub fn embed(
             let mut annotation = page.create_annotation(PdfAnnotationType::Text)?;
             annotation.set_rect(mupdf::Rect::new(x, y, x + 18., y + 18.))?;
             annotation.set_contents(&bookmark.name)?;
-            annotation.set_author("Omapdf")?;
+            annotation.set_author("Thinread")?;
             write_meta(
                 &annotation,
                 &native,

@@ -170,10 +170,10 @@ fn open_workspace(
                 cx,
             ))),
             titlebar: Some(TitlebarOptions {
-                title: Some("Omapdf".into()),
+                title: Some("Thinread".into()),
                 ..Default::default()
             }),
-            app_id: Some("io.omapdf".into()),
+            app_id: Some("io.thinread".into()),
             ..Default::default()
         },
         |window, cx| {

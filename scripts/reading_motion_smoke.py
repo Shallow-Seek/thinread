@@ -2,7 +2,7 @@
 """Verify continuous line highlights and actual intermediate page-jump/zoom frames."""
 import argparse,hashlib,io,json,pathlib,subprocess,tempfile,time
 from PIL import Image
-parser=argparse.ArgumentParser();parser.add_argument('--binary',default='target/debug/omapdf');args=parser.parse_args()
+parser=argparse.ArgumentParser();parser.add_argument('--binary',default='target/debug/thinread');args=parser.parse_args()
 def hypr(*args):return subprocess.check_output(['hyprctl',*args],text=True)
 def dispatch(expr):return hypr('eval','hl.dispatch('+expr+')')
 prior=json.loads(hypr('activewindow','-j')).get('address');cursor=json.loads(hypr('cursorpos','-j'))
@@ -82,9 +82,9 @@ with tempfile.TemporaryDirectory(prefix='omapdf-motion-') as temporary:
         white_rows=[y for y in range(90,preview.height-40) if min(preview.getpixel((preview.width-40,y)))>245]
         assert white_rows and white_rows[0]<200 and len(white_rows)>450, f'preview is clipped or pushed below its header: {white_rows[:1]} {len(white_rows)=}'
         remote('toggle_window_configuration')
-        wait(lambda:any(w.get('class')=='io.omapdf.helper' for w in clients()))
+        wait(lambda:any(w.get('class')=='io.thinread.helper' for w in clients()))
         time.sleep(.6)
-        helper=next(w for w in clients() if w.get('class')=='io.omapdf.helper')
+        helper=next(w for w in clients() if w.get('class')=='io.thinread.helper')
         x,y=helper['at'];width,height=helper['size']
         picture=Image.open(io.BytesIO(subprocess.check_output(['grim','-g',f'{x},{y} {width}x{height}','-']))).convert('RGB')
         picture.save('/tmp/omapdf-helper-layout.png')

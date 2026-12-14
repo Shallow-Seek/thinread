@@ -1131,7 +1131,7 @@ pub fn write(
             "Refusing to overwrite an unrelated JSON file"
         );
         let mut backup = tempfile::Builder::new()
-            .prefix("omapdf-export-backup-")
+            .prefix("thinread-export-backup-")
             .suffix(".json")
             .tempfile_in(parent)?;
         use std::io::Write;

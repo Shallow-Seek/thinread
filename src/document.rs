@@ -427,7 +427,7 @@ impl Document {
             .with_context(|| format!("Cannot open {}", path.display()))?;
         let mut file = std::fs::File::open(&path)?;
         let revision = crate::reload::Revision::from_metadata(&file.metadata()?);
-        let cache = dirs::cache_dir().map(|path| path.join("omapdf/fingerprints-v1"));
+        let cache = dirs::cache_dir().map(|path| path.join("thinread/fingerprints-v1"));
         let (content_id, reflow_id) = crate::fingerprint::document_ids(
             &mut file,
             &path,

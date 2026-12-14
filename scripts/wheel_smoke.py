@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deliver real Wayland wheel events; ensure one animated distance per notch, not a native jump plus animation."""
 import argparse,json,pathlib,select,subprocess,tempfile,time
-parser=argparse.ArgumentParser();parser.add_argument('--binary',default='target/debug/omapdf');parser.add_argument('--classic',action='store_true');parser.add_argument('--preview',action='store_true');args=parser.parse_args()
+parser=argparse.ArgumentParser();parser.add_argument('--binary',default='target/debug/thinread');parser.add_argument('--classic',action='store_true');parser.add_argument('--preview',action='store_true');args=parser.parse_args()
 def hypr(*args):return subprocess.check_output(['hyprctl',*args],text=True)
 def dispatch(expr):return hypr('eval','hl.dispatch('+expr+')')
 prior=json.loads(hypr('activewindow','-j')).get('address');cursor=json.loads(hypr('cursorpos','-j'))

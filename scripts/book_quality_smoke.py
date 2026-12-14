@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Inspect native page rendering and cleaned outlines of the original CC0 PDF fixture on Wayland."""
 import argparse,json,pathlib,subprocess,tempfile,time
-parser=argparse.ArgumentParser();parser.add_argument('--binary',default='dist/omapdf');args=parser.parse_args()
+parser=argparse.ArgumentParser();parser.add_argument('--binary',default='dist/thinread');args=parser.parse_args()
 book=pathlib.Path('examples/reading-lab.pdf').resolve()
 def hypr(*args):return subprocess.check_output(['hyprctl',*args],text=True)
 def dispatch(expr):return hypr('eval','hl.dispatch('+expr+')')

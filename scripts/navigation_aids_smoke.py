@@ -10,7 +10,7 @@ import time
 from PIL import Image
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--binary', default='target/release/omapdf')
+parser.add_argument('--binary', default='target/release/thinread')
 args = parser.parse_args()
 def hypr(*arguments):
     return subprocess.check_output(['hyprctl', *arguments], text=True)

@@ -521,7 +521,7 @@ impl Library {
             .unwrap_or(Path::new("."));
         std::fs::create_dir_all(parent)?;
         let backup = tempfile::Builder::new()
-            .prefix("omapdf-library-backup-")
+            .prefix("thinread-library-backup-")
             .suffix(".json")
             .tempfile_in(parent)?;
         {

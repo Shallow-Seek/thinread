@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "omapdf-portable-launcher"
+name = "thinread-portable-launcher"
 version = "0.0.16"
 dependencies = [
  "flate2",

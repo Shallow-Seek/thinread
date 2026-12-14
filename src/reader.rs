@@ -280,7 +280,7 @@ struct ViewportHint {
 }
 
 fn viewport_hint_path() -> Option<PathBuf> {
-    dirs::cache_dir().map(|dir| dir.join("omapdf/viewport-v1.json"))
+    dirs::cache_dir().map(|dir| dir.join("thinread/viewport-v1.json"))
 }
 
 fn load_viewport_hint() -> ViewportHint {
@@ -3235,7 +3235,7 @@ impl Reader {
                 .as_ref()
                 .and_then(|doc| doc.path.parent())
                 .unwrap_or(std::path::Path::new("."));
-            let path = cx.prompt_for_new_path(directory, Some("omapdf-library.json"));
+            let path = cx.prompt_for_new_path(directory, Some("thinread-library.json"));
             cx.spawn(async move |this, cx| {
                 let result = path.await;
                 let _ = this.update(cx, |this, cx| {
@@ -4051,12 +4051,12 @@ impl Reader {
                     match cx.open_window(
                         WindowOptions {
                             window_bounds: Some(WindowBounds::Windowed(bounds)),
-                            app_id: Some("io.omapdf.helper".into()),
+                            app_id: Some("io.thinread.helper".into()),
                             ..Default::default()
                         },
                         |_, cx| {
                             cx.new(|_| crate::helper::Helper {
-                                title: "Omapdf · Portal".into(),
+                                title: "Thinread · Portal".into(),
                                 image: None,
                                 appearance: appearance.clone(),
                             })
@@ -4920,7 +4920,7 @@ impl Reader {
                 let content = match name {
                     "prefs_reference.config" => include_str!("../assets/prefs.config"),
                     "keys_reference.config" => include_str!("../assets/keys.config"),
-                    _ => "# Omapdf user configuration\n",
+                    _ => "# Thinread user configuration\n",
                 };
                 std::fs::write(&path, content)?;
             }
@@ -5267,7 +5267,7 @@ impl Reader {
                         [
                             ("preferences", "User preferences", "prefs_user.config"),
                             ("keybindings", "Keybindings", "keys_user.config"),
-                            ("reference", "Omapdf defaults", "prefs_reference.config"),
+                            ("reference", "Thinread defaults", "prefs_reference.config"),
                         ]
                         .into_iter()
                         .map(|(id, label, file)| {
@@ -7198,8 +7198,8 @@ impl Render for Reader {
         let window_title = self
             .document
             .as_ref()
-            .map(|doc| format!("{} — Omapdf", doc.title))
-            .unwrap_or_else(|| "Omapdf".into());
+            .map(|doc| format!("{} — Thinread", doc.title))
+            .unwrap_or_else(|| "Thinread".into());
         if self.last_window_title != window_title {
             window.set_window_title(&window_title);
             self.last_window_title = window_title;
@@ -7558,7 +7558,7 @@ impl Render for Reader {
                     div()
                         .text_xl()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("Omapdf"),
+                        .child("Thinread"),
                 )
                 .child(self.tool(
                     "welcome-open",
@@ -7610,7 +7610,7 @@ impl Render for Reader {
             .document
             .as_ref()
             .map(|doc| doc.title.clone())
-            .unwrap_or_else(|| "Omapdf".into());
+            .unwrap_or_else(|| "Thinread".into());
         let position = self
             .document
             .as_ref()

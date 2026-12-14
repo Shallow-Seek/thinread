@@ -10,16 +10,16 @@ except ModuleNotFoundError:
     import tomli as tomllib
 
 parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--with-software-renderer',action='store_true',help='Build dist/omapdf-appimage with a private CPU renderer; leave dist/omapdf lean')
+parser.add_argument('--with-software-renderer',action='store_true',help='Build dist/thinread-appimage with a private CPU renderer; leave dist/thinread lean')
 args=parser.parse_args()
 root=pathlib.Path(__file__).resolve().parent.parent
 output=root/'dist';output.mkdir(exist_ok=True)
-binary=root/'target/release/omapdf'
+binary=root/'target/release/thinread'
 if not binary.exists():raise SystemExit('Build the release reader first')
-files={'bin/omapdf':binary,
-       'share/icons/hicolor/scalable/apps/io.omapdf.svg':root/'assets/icons/logo.svg',
-       'share/icons/hicolor/512x512/apps/io.omapdf.png':root/'assets/icons/logo.png',
-       'share/applications/io.omapdf.desktop':root/'assets/io.omapdf.desktop'}
+files={'bin/thinread':binary,
+       'share/icons/hicolor/scalable/apps/io.thinread.svg':root/'assets/icons/logo.svg',
+       'share/icons/hicolor/512x512/apps/io.thinread.png':root/'assets/icons/logo.png',
+       'share/applications/io.thinread.desktop':root/'assets/io.thinread.desktop'}
 architecture=platform.machine()
 platforms={
     'x86_64':('x86_64-unknown-linux-gnu','ld-linux-x86-64.so.2'),
@@ -184,8 +184,8 @@ with gzip.GzipFile(filename=str(payload),mode='wb',mtime=0,compresslevel=9) as a
 version=hashlib.sha256(payload.read_bytes()).hexdigest()[:20]
 env=os.environ.copy();env.update(OMAPDF_PORTABLE_PAYLOAD=str(payload),OMAPDF_PORTABLE_VERSION=version,RUSTFLAGS='-C target-feature=+crt-static')
 subprocess.run(['cargo','build','--release','--locked','--offline','--manifest-path',str(root/'packaging/launcher/Cargo.toml'),'--target',target],env=env,check=True)
-launcher=root/'packaging/launcher/target'/target/'release/omapdf-portable-launcher'
-artifact=output/('omapdf-appimage' if args.with_software_renderer else 'omapdf');artifact.write_bytes(launcher.read_bytes());artifact.chmod(0o755)
+launcher=root/'packaging/launcher/target'/target/'release/thinread-portable-launcher'
+artifact=output/('thinread-appimage' if args.with_software_renderer else 'thinread');artifact.write_bytes(launcher.read_bytes());artifact.chmod(0o755)
 (output/('runtime-manifest-appimage.txt' if args.with_software_renderer else 'runtime-manifest.txt')).write_text('\n'.join(sorted(records))+'\n')
 print(f'{artifact}: {artifact.stat().st_size/1024**2:.1f} MiB, {len(records)} bundled files')
 subprocess.run(['file',str(artifact)],check=True)

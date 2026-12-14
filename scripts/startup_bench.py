@@ -2,7 +2,7 @@
 """Compare startup of release/portable readers on Hyprland, with isolated state.
 
 Example: python3 scripts/startup_bench.py --binary before=/tmp/old-omapdf \
-    --binary after=dist/omapdf --runs 7 --output /tmp/startup.json
+    --binary after=dist/thinread --runs 7 --output /tmp/startup.json
 
 Window timing measures compositor registration, not physical display latency.
 Ready timing measures a startup bookmark command; it includes command scheduling.

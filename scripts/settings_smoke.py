@@ -3,7 +3,7 @@
 import argparse,json,pathlib,subprocess,tempfile,time
 parser=argparse.ArgumentParser()
 parser.add_argument('pdf',type=pathlib.Path)
-parser.add_argument('--binary',default='target/debug/omapdf')
+parser.add_argument('--binary',default='target/debug/thinread')
 parser.add_argument('--screenshot',type=pathlib.Path)
 args=parser.parse_args()
 def hypr(*arguments): return subprocess.check_output(['hyprctl',*arguments],text=True)

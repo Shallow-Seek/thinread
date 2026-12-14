@@ -2,7 +2,7 @@
 """Real multi-page text selection, copying and logical annotation operations on Wayland."""
 import argparse,io,json,os,pathlib,subprocess,tempfile,time
 from PIL import Image
-parser=argparse.ArgumentParser();parser.add_argument('--binary',default='target/release/omapdf');parser.add_argument('--no-tools',action='store_true');args=parser.parse_args()
+parser=argparse.ArgumentParser();parser.add_argument('--binary',default='target/release/thinread');parser.add_argument('--no-tools',action='store_true');args=parser.parse_args()
 def hypr(*arguments):return subprocess.check_output(['hyprctl',*arguments],text=True)
 def dispatch(expression):return hypr('eval','hl.dispatch('+expression+')')
 def fixture():

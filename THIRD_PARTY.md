@@ -21,6 +21,10 @@ The static portable launcher decompresses its embedded runtime with `flate2`
 and `zlib-rs`. Both retain their MIT/Apache-2.0 notices, collected from the
 launcher's lockfile under `licenses/rust`. No host zlib is required.
 
+Thinread is a fork of Omapdf, a GPL-3.0-or-later reader by qwlp. Upstream source
+and authorship: https://github.com/qwlp/omapdf . Thinread keeps Omapdf's license
+and notices; its internal library is still named `omapdf`.
+
 Omapdf originated as a rewrite of ahrm/Sioyek. Preference values, key notation and
 command help were adapted from that GPL-3.0-or-later project. Upstream source and
 authorship: https://github.com/ahrm/sioyek . This attribution is retained independently

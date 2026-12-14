@@ -1,57 +1,40 @@
-# Omapdf
+# Thinread
 
-[![Linux builds](https://github.com/qwlp/omapdf/actions/workflows/build.yml/badge.svg)](https://github.com/qwlp/omapdf/actions/workflows/build.yml)
+A minimal PDF, EPUB and DjVu reader for Linux Wayland, built in Rust with GPUI
+and MuPDF. It stays out of the way like Zathura: no toolbar by default, tabs as
+thin coloured marks on the window edge, and a sidebar with the table of contents
+or page thumbnails when you want it. Word-precise SyncTeX connects it to Neovim
+and VimTeX.
 
-A native Wayland PDF, EPUB and DjVu reader for Linux, built in Rust with GPUI and MuPDF.
-Keyboard navigation, smooth scrolling, research tools and an interface that follows
-your Omarchy theme.
+Thinread is a fork of [Omapdf](https://github.com/qwlp/omapdf) by qwlp, which
+began as a rewrite of Sioyek. It keeps Omapdf's license (GPL-3.0-or-later) and
+its smooth scrolling, research tools and Omarchy theme and font integration.
 
-![Omapdf on Wayland with Omarchy document colors and a highlighted CC0 sample](docs/images/omapdf.png)
+![Omapdf, which Thinread is based on, with Omarchy document colors and a highlighted CC0 sample](docs/images/omapdf.png)
 
 ## Install
 
-**Arch Linux (AUR):**
+Build as your own user, then install system-wide under `/usr/local`:
 
 ```sh
-yay -S omapdf-bin
+make portable
+sudo make install
 ```
 
-This installs the reader, desktop entry and icons. No build step or FUSE is
-required. Any other AUR helper works too.
+This installs `/usr/local/bin/thinread`, a launcher entry
+(`io.thinread.desktop`) and the icon. `sudo make uninstall` removes them. The
+installer never compiles, so the build tree stays owned by you. Use
+`make install PREFIX="$HOME/.local"` for a per-user install instead.
 
-**Any other Linux:** download the portable executable for your architecture
-from [GitHub Releases](https://github.com/qwlp/omapdf/releases) —
-`omapdf-linux-x86_64` or `omapdf-linux-aarch64` — then:
+On first start, Thinread copies your settings and reading history from an
+earlier Omapdf (`~/.config/omapdf`, `~/.local/share/omapdf`) into its own
+folders, leaving the originals untouched.
+
+To make Thinread your default PDF reader:
 
 ```sh
-chmod +x omapdf-linux-x86_64
-./omapdf-linux-x86_64 paper.pdf
+xdg-mime default io.thinread.desktop application/pdf
 ```
-
-Release AppImages use names such as `Omapdf-0.0.16-x86_64.AppImage`.
-Mark the file executable and launch it; if FUSE is unavailable, run it with
-`--appimage-extract-and-run`. SHA-256 checksum files accompany every download.
-The current version is **0.0.16**.
-
-Both forms run on Linux Wayland or X11 desktops and prefer your host GPU drivers.
-The standalone executable requires a working host Vulkan driver. The AppImage
-includes a Mesa Lavapipe CPU fallback for machines without a hardware Vulkan device.
-Wayland is preferred when both display environments are available.
-To make Omapdf your default PDF reader afterward:
-
-```sh
-xdg-mime default io.omapdf.desktop application/pdf
-```
-
-## Why I’m making this
-
-I started Omapdf after getting frustrated with Sioyek as my default PDF reader
-on Omarchy. I liked its reading and research tools, but wanted smooth scrolling,
-a simpler interface and settings that were easier to use.
-
-Omapdf runs directly on Wayland, follows my Omarchy theme and font, and handles
-both papers and books. Document processing is built in, so there are no Poppler
-or Calibre commands to install.
 
 ## Features
 
@@ -103,7 +86,7 @@ or Calibre commands to install.
 - Native pagination with chapter structure, images, code and basic publisher styling.
 - Sans-serif body text by default. Enable **Serif book text** in EPUB typography
   or set `epub_serif 1` to switch to serif.
-- EPUB code uses the Omarchy monospace font selected at startup. Restart Omapdf
+- EPUB code uses the Omarchy monospace font selected at startup. Restart Thinread
   after changing that font to refresh code layout.
 - Narrow pages use smaller side margins and more compact code listings.
 - Adjustable text size, line spacing, page width and page height.
@@ -114,11 +97,11 @@ or Calibre commands to install.
 ### SyncTeX
 
 Word-precise navigation between TeX sources and PDFs compiled with `-synctex=1`.
-SyncTeX records only lines; Omapdf matches words on both sides to find the exact
+SyncTeX records only lines; Thinread matches words on both sides to find the exact
 word.
 
 - **Inverse search:** Ctrl+click a word to open its source position in your
-  editor. By default Omapdf asks VimTeX to jump in the Neovim instance that has
+  editor. By default Thinread asks VimTeX to jump in the Neovim instance that has
   the project open and puts the cursor on the clicked word, by byte position, so
   it stays exact on lines wrapped with `linebreak`. For another editor, set
   `inverse_search_command`; `%{file}`, `%{line}`, `%{column}` (character) and
@@ -129,14 +112,14 @@ word.
   ```
 
   On PDFs without a SyncTeX file, Ctrl+click keeps following references.
-- **Forward search:** `omapdf --synctex-forward LINE:COLUMN:FILE paper.pdf`
+- **Forward search:** `thinread --synctex-forward LINE:COLUMN:FILE paper.pdf`
   shows the PDF, scrolls to the source position and highlights the word under the
   cursor. COLUMN is a 1-based byte column, as Vim's `col('.')` reports it. A
-  running Omapdf reuses the tab that shows the PDF. With VimTeX:
+  running Thinread reuses the tab that shows the PDF. With VimTeX:
 
   ```lua
   vim.g.vimtex_view_method = 'general'
-  vim.g.vimtex_view_general_viewer = 'omapdf'
+  vim.g.vimtex_view_general_viewer = 'thinread'
   vim.g.vimtex_view_general_options = '--synctex-forward @line:@col:@tex @pdf'
   ```
 
@@ -156,7 +139,7 @@ word.
 
 Outstanding features and behavioral gaps are tracked as TODOs in the
 [roadmap](docs/ROADMAP.md). The list above describes implemented functionality;
-Omapdf is still under active development.
+Thinread is still under active development.
 
 ## Build and run
 
@@ -167,20 +150,20 @@ on each architecture.
 
 ```sh
 cargo build --release --locked
-./target/release/omapdf paper.pdf
-./target/release/omapdf book.epub
+./target/release/thinread paper.pdf
+./target/release/thinread book.epub
 ```
 
 Build the portable executable after building the release reader:
 
 ```sh
 python3 scripts/build_portable.py
-./dist/omapdf paper.pdf
+./dist/thinread paper.pdf
 ```
 
 Or use `make portable` to run both steps. Portable packaging uses `ldd` and
 `readelf` to collect the local user-space runtime. On first launch, the executable
-extracts a private, versioned runtime under `$XDG_CACHE_HOME/omapdf/runtime`.
+extracts a private, versioned runtime under `$XDG_CACHE_HOME/thinread/runtime`.
 The host supplies glibc and its ELF loader, the GCC runtime, Wayland libraries,
 the Vulkan loader, a Wayland compositor or X11 server, GPU drivers and desktop portals. The portable runtime deliberately
 excludes glibc (including libm), GCC, Wayland, core X11/XCB and Vulkan loader libraries so
@@ -200,29 +183,19 @@ python3 scripts/build_portable.py --with-software-renderer
 python3 scripts/build_appimage.py --appimagetool /path/to/appimagetool
 ```
 
-This creates `dist/omapdf-appimage` for packaging and keeps `dist/omapdf` lean.
+This creates `dist/thinread-appimage` for packaging and keeps `dist/thinread` lean.
 
 Check portable library resolution with `python3 scripts/portable_runtime_smoke.py`.
 Release CI builds inside Ubuntu 22.04 containers on both architectures and uses
 `--max-glibc 2.35` to check every embedded ELF file, including bundled libraries.
 Add `--gpu` to also exercise Vulkan instance creation and host ICD/layer loading
 under the reader's exact library search path (requires a C compiler). A real window smoke test additionally exercises GPUI shader pipelines:
-`python3 scripts/wayland_smoke.py --binary ./dist/omapdf examples/reading-lab.pdf`.
+`python3 scripts/wayland_smoke.py --binary ./dist/thinread examples/reading-lab.pdf`.
 A shader compilation failure can have a separate cause from ICD loading; capture
-`VK_LOADER_DEBUG=all RUST_LOG=info RUST_BACKTRACE=full ./dist/omapdf paper.pdf`
+`VK_LOADER_DEBUG=all RUST_LOG=info RUST_BACKTRACE=full ./dist/thinread paper.pdf`
 when reporting one, together with `vulkaninfo --summary` and the driver version.
 
-To install the portable build and desktop entry for your user:
-
-```sh
-make install PREFIX="$HOME/.local"
-```
-
-Then choose Omapdf as your PDF reader in your desktop’s application settings, or:
-
-```sh
-xdg-mime default io.omapdf.desktop application/pdf
-```
+To install the portable build, launcher entry and icon, see [Install](#install).
 
 On Wayland, pinch with two fingers on a touchpad to zoom beneath the cursor, or
 on a touchscreen to zoom around the midpoint of your fingers.
@@ -270,22 +243,22 @@ The toolbar is hidden by default; the page number and zoom level show briefly
 in the bottom-right corner when they change. Run `toggle_toolbar` or turn on
 **Settings → Appearance → Toolbar** to show it. Press `t` to open the sidebar,
 and use the buttons at its top to switch between the table of contents and
-page thumbnails (`toggle_contents` and `toggle_thumbnails` do the same). Launch Omapdf without a file to
+page thumbnails (`toggle_contents` and `toggle_thumbnails` do the same). Launch Thinread without a file to
 restore the main window’s tabs and active document. Launching with file
 arguments starts with those documents. Tabs opened in separate windows are
 outside the saved tab session.
 
 ## Configuration and library
 
-Omapdf uses the XDG directories:
+Thinread uses the XDG directories:
 
 | Contents | Default location |
 | --- | --- |
-| Configuration | `~/.config/omapdf/` |
-| Reading history and annotations | `~/.local/share/omapdf/library.json` |
-| Retained import originals | `~/.local/share/omapdf/library.json.imports/` |
-| Tab session | `~/.local/share/omapdf/library.json.tabs.json` |
-| Portable runtime | `~/.cache/omapdf/runtime/` |
+| Configuration | `~/.config/thinread/` |
+| Reading history and annotations | `~/.local/share/thinread/library.json` |
+| Retained import originals | `~/.local/share/thinread/library.json.imports/` |
+| Tab session | `~/.local/share/thinread/library.json.tabs.json` |
+| Portable runtime | `~/.cache/thinread/runtime/` |
 
 Preferences load from `prefs.config`, then `prefs_user.config`; keybindings load
 from `keys.config`, then `keys_user.config`. These files are optional. Settings
@@ -314,7 +287,7 @@ Booleans use `0` or `1`; colors use three RGB values between `0` and `1`.
 Library saves are atomic. Importing a library backs up the current library before
 merging. Source databases are opened read-only.
 
-Omapdf keeps up to 256 recent documents and 512 navigation steps. Older
+Thinread keeps up to 256 recent documents and 512 navigation steps. Older
 documents keep their annotations and reading positions. When copying an active
 library manually, copy its adjacent `.imports` directory too. The `:export`
 command and pre-import backups include the retained originals in a single JSON file.
@@ -337,11 +310,11 @@ Useful commands:
 ## Command line
 
 ```sh
-omapdf paper.pdf --page 12
-omapdf first.pdf second.pdf
-omapdf paper.pdf --execute-command 'search compiler'
-omapdf --inspect book.epub
-omapdf --config /path/to/settings --library /path/to/library.json paper.pdf
+thinread paper.pdf --page 12
+thinread first.pdf second.pdf
+thinread paper.pdf --execute-command 'search compiler'
+thinread --inspect book.epub
+thinread --config /path/to/settings --library /path/to/library.json paper.pdf
 ```
 
 `--execute-command` is repeatable. Additional launches forward requests to the
@@ -374,7 +347,7 @@ tests run separately on a real Wayland/Hyprland session.
 Run `cargo test --locked` for display-independent regression tests. Tab
 sessions use temporary files and keyboard tests feed synthetic keystrokes into
 the reader’s shortcut handling. To run just these tests, use
-`cargo test --locked --bin omapdf`. The Wayland smoke scripts cover compositor
+`cargo test --locked --bin thinread`. The Wayland smoke scripts cover compositor
 behavior and pointer interactions that require a real window.
 
 ```sh
@@ -388,10 +361,10 @@ settings and libraries. They require Hyprland; screenshot/input checks also use
 local desktop tools. For example:
 
 ```sh
-python3 scripts/memory_smoke.py --binary target/release/omapdf
-python3 scripts/settings_smoke.py paper.pdf --binary target/release/omapdf
-python3 scripts/reload_smoke.py --binary dist/omapdf --no-tools
-python3 scripts/epub_smoke.py examples/reading-lab.epub --binary dist/omapdf --no-tools
+python3 scripts/memory_smoke.py --binary target/release/thinread
+python3 scripts/settings_smoke.py paper.pdf --binary target/release/thinread
+python3 scripts/reload_smoke.py --binary dist/thinread --no-tools
+python3 scripts/epub_smoke.py examples/reading-lab.epub --binary dist/thinread --no-tools
 ```
 
 The memory check visits 121 pages and samples resident memory. It also reports

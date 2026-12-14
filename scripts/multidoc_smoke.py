@@ -2,7 +2,7 @@
 """Exercise multiple documents, tab switching/closing and window routing on Wayland."""
 import argparse, json, os, pathlib, subprocess, tempfile, time
 parser = argparse.ArgumentParser()
-parser.add_argument('--binary', default='target/debug/omapdf')
+parser.add_argument('--binary', default='target/debug/thinread')
 parser.add_argument('--no-tools', action='store_true')
 args = parser.parse_args()
 binary = str(pathlib.Path(args.binary).resolve())

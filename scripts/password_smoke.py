@@ -13,7 +13,7 @@ import time
 from PIL import Image, ImageChops
 
 parser=argparse.ArgumentParser()
-parser.add_argument('--binary',default='target/release/omapdf')
+parser.add_argument('--binary',default='target/release/thinread')
 parser.add_argument('--fixtures',type=pathlib.Path,default=pathlib.Path('/tmp/omapdf-password-fixtures'))
 parser.add_argument('--no-tools',action='store_true')
 args=parser.parse_args()

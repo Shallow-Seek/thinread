@@ -9,7 +9,7 @@ import tempfile
 import time
 
 parser=argparse.ArgumentParser()
-parser.add_argument('--binary',default='target/release/omapdf')
+parser.add_argument('--binary',default='target/release/thinread')
 parser.add_argument('--no-tools',action='store_true')
 args=parser.parse_args()
 
