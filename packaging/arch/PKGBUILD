@@ -1,0 +1,52 @@
+# Pacman package for Thinread, built from this checkout (not from the AUR).
+#
+#   make package                                  # as yourself
+#   sudo pacman -U dist/thinread-*.pkg.tar.zst    # install or upgrade
+#   sudo pacman -R thinread                       # remove (or paru -R thinread)
+#
+# `make package` copies this file to dist/arch and runs makepkg there, so the
+# version line makepkg writes back never touches the checkout.
+pkgname=thinread
+pkgver=0.0.16
+pkgrel=1
+pkgdesc='Minimal Wayland PDF, EPUB and DjVu reader with word-precise SyncTeX (a fork of Omapdf)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/qwlp/omapdf'
+license=('GPL-3.0-or-later' 'AGPL-3.0-only')
+depends=('glibc>=2.35' 'gcc-libs' 'libxcb' 'wayland' 'vulkan-icd-loader' 'fontconfig')
+optdepends=('xdg-desktop-portal: desktop file chooser integration')
+# The portable executable carries its runtime as an embedded payload.
+options=('!strip' '!debug')
+
+_root="${THINREAD_ROOT:?build with make package}"
+
+# Cargo version, then commits and hash, so every commit installs as an upgrade.
+pkgver() {
+  local version
+  version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$_root/Cargo.toml" | head -n1)
+  printf '%s.r%s.g%s' "$version" \
+    "$(git -C "$_root" rev-list --count HEAD)" \
+    "$(git -C "$_root" rev-parse --short HEAD)"
+}
+
+package() {
+  cd "$_root"
+  if [[ ! -x dist/thinread ]]; then
+    echo 'dist/thinread is missing: run make portable first' >&2
+    return 1
+  fi
+  install -Dm755 dist/thinread "$pkgdir/usr/bin/thinread"
+  install -Dm644 assets/io.thinread.desktop "$pkgdir/usr/share/applications/io.thinread.desktop"
+  sed -i 's|^Exec=thinread %F$|Exec=/usr/bin/thinread %F|; s|^TryExec=thinread$|TryExec=/usr/bin/thinread|' \
+    "$pkgdir/usr/share/applications/io.thinread.desktop"
+  install -Dm644 assets/icons/logo.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.thinread.svg"
+  install -Dm644 assets/icons/logo.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/io.thinread.png"
+  local licenses="$pkgdir/usr/share/licenses/$pkgname"
+  install -Dm644 LICENSE "$licenses/LICENSE"
+  install -Dm644 THIRD_PARTY.md "$licenses/THIRD_PARTY.md"
+  install -Dm644 assets/AGPL-3.0.txt "$licenses/MUPDF-AGPL-3.0"
+  install -Dm644 assets/icons/LICENSE "$licenses/LUCIDE-LICENSE"
+  install -Dm644 assets/fonts/OFL.txt "$licenses/FONT-OFL"
+  install -Dm644 assets/fonts/Noto-OFL.txt "$licenses/NOTO-OFL"
+  install -Dm644 assets/fonts/Droid-NOTICE "$licenses/DROID-NOTICE"
+}

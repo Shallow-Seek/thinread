@@ -14,17 +14,22 @@ its smooth scrolling, research tools and Omarchy theme and font integration.
 
 ## Install
 
-Build as your own user, then install system-wide under `/usr/local`:
+On Arch Linux, build a pacman package as your own user and install it:
 
 ```sh
-make portable
-sudo make install
+make package
+sudo pacman -U dist/thinread-*.pkg.tar.zst
 ```
 
-This installs `/usr/local/bin/thinread`, a launcher entry
-(`io.thinread.desktop`) and the icon. `sudo make uninstall` removes them. The
-installer never compiles, so the build tree stays owned by you. Use
-`make install PREFIX="$HOME/.local"` for a per-user install instead.
+This installs `/usr/bin/thinread`, a launcher entry (`io.thinread.desktop`) and
+the icon. Pacman and paru manage it like any other package: run the same two
+commands again to upgrade, and `sudo pacman -R thinread` (or `paru -R thinread`)
+to remove it. Each commit gets a newer package version
+(`0.0.16.r131.g1a2b3c4`). Thinread is not in the AUR, so `paru -Syu` does not
+update it.
+
+Without pacman, `make portable && sudo make install` installs under
+`/usr/local`, and `sudo make uninstall` removes it.
 
 On first start, Thinread copies your settings and reading history from an
 earlier Omapdf (`~/.config/omapdf`, `~/.local/share/omapdf`) into its own

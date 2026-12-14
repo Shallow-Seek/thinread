@@ -10,12 +10,13 @@ also kept so existing annotations and exports keep loading.
 
 ## Installed application
 
-The user installs Thinread system-wide under `/usr/local`, not in `~/.local`:
+The user installs Thinread as a pacman package so pacman and paru can manage it
+(not with `make install`, and never in `~/.local`):
 
 ```text
-/usr/local/bin/thinread
-/usr/local/share/applications/io.thinread.desktop
-/usr/local/share/icons/hicolor/{scalable,512x512}/apps/io.thinread.{svg,png}
+/usr/bin/thinread
+/usr/share/applications/io.thinread.desktop
+/usr/share/icons/hicolor/{scalable,512x512}/apps/io.thinread.{svg,png}
 ```
 
 After changing application code, runtime assets, dependencies, or packaging:
@@ -31,24 +32,23 @@ After changing application code, runtime assets, dependencies, or packaging:
    The desktop is niri, not Hyprland: the bundled smoke scripts call
    `hyprctl` and need adapting before they run here.
 
-2. Build the release reader, then the portable executable, as the user:
-   ```sh
-   make portable
-   ```
-   The portable builder embeds the existing release binary, so it must run
-   after the release build finishes.
+2. Commit, then build the package as the user. `make package` builds the
+   release reader, the portable executable and
+   `dist/thinread-<version>-<arch>.pkg.tar.zst`. The version comes from the
+   commit, so build after committing.
 
-3. Installing needs root: `sudo make install`. Agents cannot type the user's
-   password; start the command in the user's terminal for them to
-   authenticate, or ask them to run it. `make install` never compiles, so the
-   build tree stays owned by the user. Never install `target/debug/thinread`
-   or the unpackaged release binary.
+3. Installing needs root. The user cannot see terminal tabs that agents open,
+   so ask for the password with the desktop's polkit dialog: run
+   `pkexec pacman -U --noconfirm <package>` in the background, after telling
+   the user that a password dialog is about to appear. Agents never type the
+   password themselves.
 
 4. Verify:
    ```sh
-   cmp dist/thinread /usr/local/bin/thinread
-   /usr/local/bin/thinread --version
-   desktop-file-validate /usr/local/share/applications/io.thinread.desktop
+   pacman -Qi thinread
+   cmp dist/thinread /usr/bin/thinread
+   thinread --version
+   desktop-file-validate /usr/share/applications/io.thinread.desktop
    ```
 
 5. Report the implementation, verification, and whether the installed copy was
@@ -58,11 +58,15 @@ Documentation-only changes do not require rebuilding or reinstalling unless
 the user requests it. Do not kill or restart the user's running reader without
 authorization; mention when reopening it is needed to use the new build.
 
+VimTeX (`~/.config/nvim/lua/plugins/vimtex.lua`) launches `/usr/bin/thinread`
+for forward search.
+
 ## Desktop integration
 
 The desktop entry's `Exec` and `TryExec` use the absolute, unquoted path
-`/usr/local/bin/thinread`: this machine's `xdg-mime` skips quoted executable
-names. `scripts/install.py` writes the path and refreshes the desktop database.
+`/usr/bin/thinread`: this machine's `xdg-mime` skips quoted executable names.
+The PKGBUILD writes the path; pacman's hooks refresh the desktop database and
+icon cache.
 
 As of 2026-12-13 the default PDF handler is Zathura
 (`org.pwmt.zathura.desktop`). Do not change MIME defaults or other
