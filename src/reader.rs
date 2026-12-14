@@ -137,6 +137,15 @@ pub struct Reader {
     page: usize,
     zoom: f32,
     fit: bool,
+    /// Fit mode crops the page's empty margins (`fit_to_page_width_smart`).
+    smart_fit: bool,
+    /// The document file the margin crop was measured on, and the inked share
+    /// of the page width.
+    text_span: Option<(PathBuf, [f32; 2])>,
+    /// The loaded document last measured, so a reload measures again.
+    span_measured: std::sync::Weak<Document>,
+    span_owner: Arc<()>,
+    span_task: Option<Task<()>>,
     image: Option<Arc<RenderImage>>,
     rasters_dirty: bool,
     rasterizer: Arc<Rasterizer>,
@@ -234,6 +243,12 @@ pub struct Reader {
     thumbnails: BTreeMap<usize, (u32, Arc<RenderImage>)>,
     thumbnail_tasks: BTreeMap<usize, (u32, Task<()>)>,
     thumbnail_look: Option<omapdf::raster::Look>,
+    /// Pointer height and box height when a drag of the search box's bottom
+    /// edge began.
+    search_resize: Option<(f32, f32)>,
+    /// Where the search box was last painted, so the wheel scrolls the
+    /// document everywhere else.
+    search_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// The page and zoom labels last shown, and when they changed, for the
     /// corner label that replaces the hidden toolbar.
     position_flash: (String, String, Option<std::time::Instant>),
@@ -316,6 +331,38 @@ fn save_viewport_hint(hint: ViewportHint) {
 
 const TOOLBAR_HEIGHT: f32 = 36.;
 
+const SEARCH_FIELD_HEIGHT: f32 = 34.;
+const SEARCH_PADDING: f32 = 8.;
+const SEARCH_ROW_HEIGHT: f32 = 30.;
+/// Only the input line: padding around the field plus the 1 px border.
+const SEARCH_COLLAPSED_HEIGHT: f32 = SEARCH_FIELD_HEIGHT + 2. * SEARCH_PADDING + 2.;
+/// The input line plus two result rows.
+const SEARCH_MIN_EXPANDED: f32 = SEARCH_COLLAPSED_HEIGHT + SEARCH_PADDING + 2. * SEARCH_ROW_HEIGHT;
+const SEARCH_DEFAULT_HEIGHT: f32 = 400.;
+
+/// A saved search height below the midpoint between one line and two result
+/// rows shows only the input line.
+fn search_collapsed(height: f32) -> bool {
+    height < (SEARCH_COLLAPSED_HEIGHT + SEARCH_MIN_EXPANDED) / 2.
+}
+
+/// The search box's height for a saved height and the room below its top.
+fn search_box_height(height: f32, available: f32) -> f32 {
+    if search_collapsed(height) {
+        SEARCH_COLLAPSED_HEIGHT
+    } else {
+        height.min(available).max(SEARCH_MIN_EXPANDED)
+    }
+}
+
+/// The search box keeps its top edge fixed so resizing moves only the bottom.
+fn search_box_top(reader_height: f32) -> f32 {
+    (reader_height * 0.2).clamp(
+        24.,
+        (reader_height - SEARCH_COLLAPSED_HEIGHT - 16.).max(24.),
+    )
+}
+
 /// Fully visible for a moment after a change, then a short fade.
 fn flash_opacity(elapsed: f32) -> f32 {
     const HOLD: f32 = 1.2;
@@ -344,6 +391,7 @@ fn estimate_initial_raster_width(
     config: &Config,
     saved_zoom: f32,
     saved_fit: bool,
+    saved_span: Option<[f32; 2]>,
 ) -> u32 {
     let hint = load_viewport_hint();
     let (tab_w, tab_h) = tab_insets(config);
@@ -375,6 +423,8 @@ fn estimate_initial_raster_width(
                     .min(page_available)
             })
             .unwrap_or(page_available)
+    } else if let Some(span) = saved_span.filter(|_| fit && config.restore_position) {
+        omapdf::margins::fitted_width(available, columns, gap, config.max_page_width, span)
     } else if fit {
         page_available.min(config.max_page_width / columns)
     } else {
@@ -425,6 +475,9 @@ impl PreparedOpen {
                     &config,
                     saved.map_or(1., |state| state.zoom),
                     saved.is_none_or(|state| state.fit),
+                    saved
+                        .filter(|state| state.smart_fit)
+                        .and_then(|state| state.text_span),
                 );
                 if config.document_theme {
                     let appearance = Appearance::load();
@@ -502,6 +555,11 @@ impl Reader {
             page: 0,
             zoom: 1.,
             fit: true,
+            smart_fit: false,
+            text_span: None,
+            span_measured: std::sync::Weak::new(),
+            span_owner: Arc::new(()),
+            span_task: None,
             image: None,
             rasters_dirty: true,
             rasterizer,
@@ -595,6 +653,8 @@ impl Reader {
             thumbnails: BTreeMap::new(),
             thumbnail_tasks: BTreeMap::new(),
             thumbnail_look: None,
+            search_resize: None,
+            search_bounds: Default::default(),
             position_flash: (String::new(), String::new(), None),
             matches: vec![],
             match_index: 0,
@@ -899,6 +959,10 @@ impl Reader {
             state.page = self.page;
             state.zoom = self.zoom;
             state.fit = self.fit;
+            state.smart_fit = self.smart_fit;
+            if let Some(span) = self.measured_span() {
+                state.text_span = Some(span);
+            }
             state.offset = offset;
         }
         self.library.save(self.library_path.clone());
@@ -1224,9 +1288,14 @@ impl Reader {
                     1.
                 };
                 self.fit = saved.fit || saved.zoom <= 0.;
+                self.smart_fit = saved.smart_fit;
+                if let Some(span) = saved.text_span {
+                    self.text_span = Some((doc.path.clone(), span));
+                }
                 if !self.config.restore_position && page.is_none() {
                     self.zoom = 1.;
                     self.fit = true;
+                    self.smart_fit = false;
                 }
                 self.pending_offset = if page.is_none() && self.config.restore_position {
                     Some(saved.offset)
@@ -1613,6 +1682,60 @@ impl Reader {
         }
     }
 
+    /// The margin crop measured for the open document, if any.
+    fn measured_span(&self) -> Option<[f32; 2]> {
+        let doc = self.document.as_ref()?;
+        self.text_span
+            .as_ref()
+            .filter(|(path, _)| *path == doc.path)
+            .map(|(_, span)| *span)
+    }
+
+    /// Measure where ink sits on a sample of pages, once per loaded document.
+    /// A reload (say, after LaTeX runs again) keeps the old crop until the new
+    /// one arrives, so the page does not jump.
+    fn measure_margins(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.document.clone() else {
+            return;
+        };
+        if std::ptr::eq(self.span_measured.as_ptr(), Arc::as_ptr(&doc)) {
+            return;
+        }
+        self.span_measured = Arc::downgrade(&doc);
+        self.span_owner = Arc::new(());
+        let owner = Arc::downgrade(&self.span_owner);
+        let rasterizer = self.rasterizer.clone();
+        let pages = omapdf::margins::sample_pages(doc.pages.len(), self.page);
+        let executor = cx.background_executor().clone();
+        self.span_task = Some(cx.spawn(async move |this, cx| {
+            let measured = doc.clone();
+            let spans = executor
+                .spawn(async move { rasterizer.ink_spans(measured, pages, owner) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if !this
+                    .document
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &doc))
+                {
+                    return;
+                }
+                match spans.map(|spans| omapdf::margins::document_span(&spans)) {
+                    Ok(Some(span)) => {
+                        if this.measured_span() != Some(span) {
+                            this.begin_zoom();
+                            this.text_span = Some((doc.path.clone(), span));
+                            this.scroll_save_pending = true;
+                        }
+                    }
+                    Ok(None) => this.set_status("No margins found to crop".into()),
+                    Err(error) => this.set_status(format!("Cannot measure margins: {error:#}")),
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     fn begin_zoom(&mut self) {
         self.pinch_zoom = None;
         self.page_jump = None;
@@ -1695,6 +1818,7 @@ impl Reader {
             .clamp(0.2, 5.);
         self.fit = false;
         self.fit_height = false;
+        self.smart_fit = false;
         self.motion.cancel();
         self.pending_offset = None;
         self.tracking_scroll = false;
@@ -2198,6 +2322,7 @@ impl Reader {
             self.zoom = (self.display_width / 800.).clamp(0.2, 5.);
             self.fit = false;
             self.fit_height = false;
+            self.smart_fit = false;
             self.zoom_anchor = None;
             self.pending_offset = None;
             self.scroll_save_pending = true;
@@ -2459,7 +2584,7 @@ impl Reader {
                 if jump && !self.query.trim().is_empty() {
                     self.search_committed = true;
                     self.jump_match(cx);
-                } else {
+                } else if self.panel != Some(Panel::Search) {
                     self.set_status(format!("{} matches", self.matches.len()));
                 }
             }
@@ -2538,12 +2663,14 @@ impl Reader {
             self.selection = Some((start, end.saturating_sub(1)));
             self.selection_page = Some(page);
             self.focus_word(start);
-            self.set_status(format!(
-                "Match {} / {}",
-                self.match_index + 1,
-                self.matches.len()
-            ));
-        } else {
+            if self.panel != Some(Panel::Search) {
+                self.set_status(format!(
+                    "Match {} / {}",
+                    self.match_index + 1,
+                    self.matches.len()
+                ));
+            }
+        } else if self.panel != Some(Panel::Search) {
             self.set_status("No matches".into());
         }
         cx.notify();
@@ -3668,17 +3795,20 @@ impl Reader {
                 self.fit = true;
                 self.fit_height = false;
                 self.zoom = 1.;
+                self.smart_fit = name == "fit_to_page_width_smart";
             }
             "fit_to_page" => {
                 self.begin_zoom();
                 self.zoom_anchor = None;
                 self.fit = true;
                 self.fit_height = true;
+                self.smart_fit = false;
             }
             "fit_to_page_height" => {
                 self.begin_zoom();
                 self.fit = true;
                 self.fit_height = true;
+                self.smart_fit = false;
             }
             "goto_top_of_page" => {
                 if self.config.layout.continuous() {
@@ -6143,9 +6273,12 @@ impl Reader {
         let field = div()
             .id("search-field")
             .relative()
-            .min_h(px(34.))
-            .px_3()
-            .py_2()
+            .h(px(SEARCH_FIELD_HEIGHT))
+            .pl_3()
+            .pr_1()
+            .flex()
+            .items_center()
+            .gap_1()
             .rounded(self.corner_radius(6.))
             .border_1()
             .border_color(rgb(if editing { theme.accent } else { theme.border }))
@@ -6153,7 +6286,14 @@ impl Reader {
             .text_sm()
             .overflow_hidden()
             .cursor_text()
-            .child(input_display)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(input_display),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
@@ -6183,225 +6323,211 @@ impl Reader {
                     .size_full(),
                 )
             });
+        // Neovim-style search count, shown as virtual text inside the field.
         let count = if self.search_busy {
             if let Some(doc) = &self.document
                 && doc.indexed_pages() < doc.pages.len()
             {
-                format!(
-                    "Indexing {} / {} pages…",
-                    doc.indexed_pages(),
-                    doc.pages.len()
-                )
+                format!("indexing {}/{}", doc.indexed_pages(), doc.pages.len())
             } else {
-                "Searching…".to_owned()
+                "searching…".to_owned()
             }
         } else if self.query.trim().is_empty() {
             String::new()
         } else if self.matches.is_empty() {
-            "No matches".to_owned()
+            "no matches".to_owned()
         } else {
-            format!("{} / {} matches", self.match_index + 1, self.matches.len())
+            format!("{}/{}", self.match_index + 1, self.matches.len())
         };
-        let mut panel = div()
+        let count = if let Some(error) = &self.search_error {
+            let error: SharedString = format!("Invalid expression: {error}").into();
+            let appearance = theme.clone();
+            div()
+                .id("search-count")
+                .flex_shrink_0()
+                .text_xs()
+                .text_color(rgb(theme.accent))
+                .child("invalid")
+                .tooltip(move |_, cx| {
+                    cx.new(|_| crate::helper::Hint {
+                        label: error.clone(),
+                        appearance: appearance.clone(),
+                    })
+                    .into()
+                })
+        } else {
+            div()
+                .id("search-count")
+                .flex_shrink_0()
+                .text_xs()
+                .text_color(rgb(theme.muted))
+                .child(count)
+        };
+        let field = field.child(count).children(
+            [
+                (
+                    "case",
+                    "icons/case-sensitive.svg",
+                    "Match case",
+                    self.search_case,
+                ),
+                (
+                    "word",
+                    "icons/whole-word.svg",
+                    "Whole words",
+                    self.search_words,
+                ),
+                (
+                    "regex",
+                    "icons/regex.svg",
+                    "Regular expression",
+                    self.regex_search,
+                ),
+            ]
+            .into_iter()
+            .map(|(id, icon, hint, active)| {
+                let hover = theme.panel;
+                div()
+                    .id(id)
+                    .size(px(24.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(self.corner_radius(4.))
+                    .cursor_pointer()
+                    .when(active, |view| view.bg(rgb(theme.selection)))
+                    .hover(move |style| style.bg(rgb(hover)))
+                    .child(svg().path(icon).size(px(14.)).text_color(rgb(if active {
+                        theme.accent
+                    } else {
+                        theme.muted
+                    })))
+                    .tooltip({
+                        let appearance = theme.clone();
+                        move |_, cx| {
+                            cx.new(|_| crate::helper::Hint {
+                                label: hint.into(),
+                                appearance: appearance.clone(),
+                            })
+                            .into()
+                        }
+                    })
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        if event.is_right_click() {
+                            return;
+                        }
+                        match id {
+                            "case" => this.search_case = !this.search_case,
+                            "word" => this.search_words = !this.search_words,
+                            _ => this.regex_search = !this.regex_search,
+                        }
+                        if this.prompt != Some(Prompt::Search) {
+                            this.input = TextBuffer::default();
+                            this.input.replace(None, &this.query, false);
+                            this.prompt = Some(Prompt::Search);
+                        }
+                        this.focus.focus(window);
+                        this.live_search(cx);
+                    }))
+            }),
+        );
+        let panel = div()
             .id("search-panel")
             .occlude()
-            .w_full()
-            .h_full()
-            .flex_shrink_0()
+            .size_full()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Find in document"),
-                    )
-                    .child(self.tool("search-close", "Close search · Escape", "close", false, cx)),
-            )
-            .child(div().px_3().child(field))
-            .child(
-                div().px_3().py_2().flex().items_center().gap_2().children(
-                    [
-                        (
-                            "case",
-                            "icons/case-sensitive.svg",
-                            "Match case",
-                            self.search_case,
-                        ),
-                        (
-                            "word",
-                            "icons/whole-word.svg",
-                            "Whole words",
-                            self.search_words,
-                        ),
-                        (
-                            "regex",
-                            "icons/regex.svg",
-                            "Regular expression",
-                            self.regex_search,
-                        ),
-                    ]
-                    .into_iter()
-                    .map(|(id, label, hint, active)| {
-                        let hover = theme.surface;
-                        div()
-                            .id(id)
-                            .px_2()
-                            .py_1()
-                            .rounded(self.corner_radius(4.))
-                            .text_xs()
-                            .cursor_pointer()
-                            .border_1()
-                            .border_color(rgb(if active { theme.accent } else { theme.border }))
-                            .when(active, |view| view.bg(rgb(theme.selection)))
-                            .hover(move |style| style.bg(rgb(hover)))
-                            .child(svg().path(label).size(px(14.)).text_color(rgb(if active {
-                                theme.accent
-                            } else {
-                                theme.muted
-                            })))
-                            .tooltip({
-                                let appearance = theme.clone();
-                                move |_, cx| {
-                                    cx.new(|_| crate::helper::Hint {
-                                        label: hint.into(),
-                                        appearance: appearance.clone(),
-                                    })
-                                    .into()
-                                }
-                            })
-                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                                if event.is_right_click() {
-                                    return;
-                                }
-                                match id {
-                                    "case" => this.search_case = !this.search_case,
-                                    "word" => this.search_words = !this.search_words,
-                                    _ => this.regex_search = !this.regex_search,
-                                }
-                                if this.prompt != Some(Prompt::Search) {
-                                    this.input = TextBuffer::default();
-                                    this.input.replace(None, &this.query, false);
-                                    this.prompt = Some(Prompt::Search);
-                                }
-                                this.focus.focus(window);
-                                this.live_search(cx);
-                            }))
-                    }),
-                ),
-            )
-            .child(
-                div()
-                    .px_3()
-                    .pb_2()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(div().text_xs().text_color(rgb(theme.muted)).child(count))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_1()
-                            .child(self.tool(
-                                "search-previous",
-                                "Previous match · Shift+Enter",
-                                "previous_match",
-                                false,
-                                cx,
-                            ))
-                            .child(self.tool(
-                                "search-next",
-                                "Next match · Enter",
-                                "next_match",
-                                false,
-                                cx,
-                            )),
-                    ),
-            );
-        if let Some(error) = &self.search_error {
-            panel = panel.child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .text_xs()
-                    .text_color(rgb(theme.accent))
-                    .child(format!("Invalid expression: {error}")),
-            );
+            .p(px(SEARCH_PADDING))
+            .gap(px(SEARCH_PADDING))
+            .child(field);
+        if search_collapsed(self.config.search_height) {
+            return panel.into_any_element();
         }
+        let gutter = (self
+            .document
+            .as_ref()
+            .map_or(1, |doc| doc.pages.len().to_string().len()) as f32)
+            * 8.
+            + 4.;
         panel
             .child(
                 uniform_list(
                     "search-results",
                     self.matches.len(),
-                    cx.processor(|this, range: Range<usize>, _, cx| {
+                    cx.processor(move |this, range: Range<usize>, _, cx| {
                         range
                             .filter_map(|index| {
                                 let &(page, start, end) = this.matches.get(index)?;
                                 let content = &this.document.as_ref()?.pages[page];
-                                let before = content.words[start.saturating_sub(5)..start]
-                                    .iter()
-                                    .map(|w| w.text.as_str())
-                                    .collect::<Vec<_>>()
-                                    .join(" ");
-                                let matched = content.words[start..end]
-                                    .iter()
-                                    .map(|w| w.text.as_str())
-                                    .collect::<Vec<_>>()
-                                    .join(" ");
-                                let after = content.words[end..(end + 9).min(content.words.len())]
-                                    .iter()
-                                    .map(|w| w.text.as_str())
-                                    .collect::<Vec<_>>()
-                                    .join(" ");
+                                let join = |words: &[omapdf::document::Word]| {
+                                    words
+                                        .iter()
+                                        .map(|w| w.text.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join(" ")
+                                };
+                                let before = join(&content.words[start.saturating_sub(4)..start]);
+                                let matched = join(&content.words[start..end]);
+                                let after =
+                                    join(&content.words[end..(end + 12).min(content.words.len())]);
                                 let theme = &this.appearance;
                                 let hover = theme.surface;
+                                let lead = if before.is_empty() {
+                                    0
+                                } else {
+                                    before.len() + 1
+                                };
                                 Some(
                                     div()
                                         .id(("search-result", index))
-                                        .h(px(82.))
-                                        .px_3()
-                                        .py_2()
-                                        .overflow_hidden()
+                                        .w_full()
+                                        .h(px(SEARCH_ROW_HEIGHT))
+                                        .px_2()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .rounded(this.corner_radius(4.))
                                         .cursor_pointer()
-                                        .border_b_1()
-                                        .border_color(rgb(theme.border))
                                         .when(index == this.match_index, |view| {
                                             view.bg(rgb(theme.selection))
                                         })
                                         .hover(move |style| style.bg(rgb(hover)))
                                         .child(
                                             div()
+                                                .w(px(gutter))
+                                                .flex_shrink_0()
                                                 .flex()
-                                                .items_center()
-                                                .gap_1()
+                                                .justify_end()
                                                 .text_xs()
                                                 .text_color(rgb(theme.muted))
-                                                .child(
-                                                    svg().path("icons/file-text.svg").size(px(12.)),
-                                                )
-                                                .child(format!("Page {}", page + 1)),
+                                                .child((page + 1).to_string()),
                                         )
                                         .child(
-                                            div().mt_1().text_sm().child(
-                                                StyledText::new(format!(
-                                                    "{before} {matched} {after}"
-                                                ))
-                                                .with_highlights([(
-                                                    (before.len() + 1)
-                                                        ..(before.len() + 1 + matched.len()),
-                                                    HighlightStyle {
-                                                        color: Some(rgb(theme.accent).into()),
-                                                        font_weight: Some(FontWeight::SEMIBOLD),
-                                                        ..Default::default()
-                                                    },
-                                                )]),
-                                            ),
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .text_sm()
+                                                .child(
+                                                    StyledText::new(
+                                                        [before.as_str(), &matched, &after]
+                                                            .into_iter()
+                                                            .filter(|part| !part.is_empty())
+                                                            .collect::<Vec<_>>()
+                                                            .join(" "),
+                                                    )
+                                                    .with_highlights([(
+                                                        lead..lead + matched.len(),
+                                                        HighlightStyle {
+                                                            color: Some(rgb(theme.accent).into()),
+                                                            font_weight: Some(FontWeight::SEMIBOLD),
+                                                            ..Default::default()
+                                                        },
+                                                    )]),
+                                                ),
                                         )
                                         .on_click(cx.listener(
                                             move |this, event: &ClickEvent, window, cx| {
@@ -6419,8 +6545,6 @@ impl Reader {
                             .collect::<Vec<_>>()
                     }),
                 )
-                .mx_2()
-                .mb_2()
                 .track_scroll(self.search_scroll.clone())
                 .flex_1()
                 .min_h_0(),
@@ -7139,7 +7263,143 @@ impl Reader {
         }
     }
 
+    /// The search box floats over the page without dimming it: the wheel still
+    /// scrolls the document, a click elsewhere closes it, and dragging its
+    /// bottom edge resizes it down to just the input line.
+    fn search_dialog(&self, opacity: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let viewport = self.reader_viewport(window);
+        let insets = self.tab_insets();
+        let (reader_width, reader_height) = (f32::from(viewport.width), f32::from(viewport.height));
+        let width = (reader_width - 48.).clamp(180., 720.);
+        let top = search_box_top(reader_height);
+        let height = search_box_height(self.config.search_height, reader_height - top - 16.);
+        let painted = self.search_bounds.clone();
+        let dragging = self.search_resize;
+        let reader = cx.entity().downgrade();
+        div()
+            .id("panel-dialog")
+            .occlude()
+            .absolute()
+            .left(px(
+                f32::from(insets.width) + ((reader_width - width) / 2.).max(0.)
+            ))
+            .top(px(f32::from(insets.height) + top))
+            .w(px(width))
+            .h(px(height))
+            .rounded(self.corner_radius(10.))
+            .shadow_lg()
+            .overflow_hidden()
+            .border_1()
+            .border_color(rgb(self.appearance.border))
+            .bg(rgb(self.appearance.panel))
+            .opacity(opacity)
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                // The toolbar's search button toggles the box itself.
+                let toolbar_bottom = f32::from(this.tab_insets().height) + this.toolbar_height();
+                if this.panel == Some(Panel::Search)
+                    && this.search_resize.is_none()
+                    && f32::from(event.position.y) >= toolbar_bottom
+                {
+                    this.panel = None;
+                    this.prompt = None;
+                    cx.notify();
+                }
+            }))
+            .child(self.panel_content(self.presented_panel, cx))
+            .child(
+                canvas(
+                    move |bounds, _, _| painted.set(Some(bounds)),
+                    move |_, _, window, _| {
+                        // While the bottom edge is dragged, follow the pointer
+                        // anywhere in the window, even over occluding elements.
+                        let Some((pointer, start)) = dragging else {
+                            return;
+                        };
+                        window.set_window_cursor_style(CursorStyle::ResizeUpDown);
+                        let moved = reader.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture {
+                                let _ = moved.update(cx, |this, cx| {
+                                    if event.pressed_button != Some(MouseButton::Left) {
+                                        // The release went elsewhere: end the drag here.
+                                        this.finish_search_resize();
+                                    } else if this.search_resize.is_some() {
+                                        this.config.search_height =
+                                            (start + f32::from(event.position.y) - pointer).max(0.);
+                                    }
+                                    cx.notify();
+                                });
+                            }
+                        });
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture && event.button == MouseButton::Left
+                            {
+                                let _ = reader.update(cx, |this, cx| {
+                                    this.finish_search_resize();
+                                    cx.notify();
+                                });
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(
+                div()
+                    .id("search-resize")
+                    .absolute()
+                    .left_0()
+                    .bottom_0()
+                    .w_full()
+                    .h(px(6.))
+                    .cursor(CursorStyle::ResizeUpDown)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            if event.click_count >= 2 {
+                                // Double-click switches between one line and the default size.
+                                this.config.search_height =
+                                    if search_collapsed(this.config.search_height) {
+                                        SEARCH_DEFAULT_HEIGHT
+                                    } else {
+                                        0.
+                                    };
+                                this.save_search_height();
+                            } else {
+                                this.search_resize = Some((f32::from(event.position.y), height));
+                            }
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn finish_search_resize(&mut self) {
+        if self.search_resize.take().is_some() {
+            self.save_search_height();
+        }
+    }
+
+    fn save_search_height(&mut self) {
+        let height = self.config.search_height;
+        let value = if search_collapsed(height) {
+            "0".to_string()
+        } else {
+            format!("{}", height.round())
+        };
+        if let Err(error) = self.config.set_preference("search_height", &value) {
+            self.set_status(format!("Cannot save the search box height: {error}"));
+        }
+    }
+
     fn panel_dialog(&self, opacity: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.presented_panel == Some(Panel::Search) {
+            return self.search_dialog(opacity, window, cx);
+        }
         let viewport = self.reader_viewport(window);
         let width = (f32::from(viewport.width) - 48.).clamp(180., 720.);
         let preferred_height = if self.presented_panel == Some(Panel::Toc) {
@@ -7276,6 +7536,13 @@ impl Render for Reader {
         let columns = if mode == LayoutMode::Spread { 2. } else { 1. };
         let gap = 16.;
         let page_available = ((available - (columns - 1.) * gap) / columns).max(100.);
+        // Margin-cropping fit: widen the page until its inked part fills the window.
+        let smart =
+            self.smart_fit && self.fit && !self.fit_height && mode != LayoutMode::Horizontal;
+        if smart {
+            self.measure_margins(cx);
+        }
+        let span = self.measured_span().filter(|_| smart);
         let reference = self
             .document
             .as_ref()
@@ -7288,6 +7555,8 @@ impl Render for Reader {
                         .min(page_available)
                 })
                 .unwrap_or(page_available)
+        } else if let Some(span) = span {
+            omapdf::margins::fitted_width(available, columns, gap, self.config.max_page_width, span)
         } else if self.fit {
             page_available.min(self.config.max_page_width / columns)
         } else {
@@ -7387,9 +7656,18 @@ impl Render for Reader {
                     built
                 }
             };
-            let content_width = (layout.width + padding * 2.).max(viewport_width);
             let content_height = (layout.height + padding * 2.).max(viewport_height);
-            let center_x = (content_width - layout.width) / 2.;
+            let (content_width, center_x) = if let Some(span) = span {
+                // Centre the inked part, not the page: the empty margins run past
+                // the window's edges, and there is nothing to scroll sideways.
+                (
+                    viewport_width,
+                    omapdf::margins::page_left(viewport_width, width, columns, gap, span),
+                )
+            } else {
+                let content_width = (layout.width + padding * 2.).max(viewport_width);
+                (content_width, (content_width - layout.width) / 2.)
+            };
             self.canvas_inset = [center_x, padding];
             if let Some(anchor) = self.zoom_anchor
                 && let Some([x, y]) = anchor.offset(
@@ -7630,6 +7908,8 @@ impl Render for Reader {
             .unwrap_or_default();
         let zoom_label = if self.fit_height {
             "Fit page".to_string()
+        } else if self.fit && self.smart_fit {
+            "Fit width · margins cropped".to_string()
         } else if self.fit {
             "Fit width".to_string()
         } else {
@@ -7705,6 +7985,10 @@ impl Render for Reader {
                 }
             }))
             .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                if event.button == MouseButton::Left && this.search_resize.is_some() {
+                    this.finish_search_resize();
+                    cx.notify();
+                }
                 if event.button == MouseButton::Left && this.scrollbar_grab.take().is_some() {
                     cx.stop_propagation();
                     cx.notify();
@@ -7718,6 +8002,7 @@ impl Render for Reader {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
                     this.scrollbar_grab = None;
+                    this.finish_search_resize();
                     if this.region_mode {
                         this.finish_region(event.position, window, cx);
                     }
@@ -8269,7 +8554,13 @@ impl Render for Reader {
                                             cx.stop_propagation();
                                             return;
                                         }
-                                        if this.panel.is_some()
+                                        // Outside the search box the wheel still scrolls the page.
+                                        let beside_search = this.panel == Some(Panel::Search)
+                                            && !this
+                                                .search_bounds
+                                                .get()
+                                                .is_some_and(|b| b.contains(&event.position));
+                                        if (this.panel.is_some() && !beside_search)
                                             || this.context_menu.is_some()
                                             || this.prompt == Some(Prompt::Command)
                                         {
@@ -8282,7 +8573,7 @@ impl Render for Reader {
                                                 >= bounds.origin.x + px(this.sidebar_width())
                                             && event.position.y < bounds.bottom();
                                         if inside_document
-                                            && this.panel.is_none()
+                                            && (this.panel.is_none() || beside_search)
                                             && this.context_menu.is_none()
                                             && !this.layout_menu
                                         {
@@ -8460,7 +8751,20 @@ mod keyboard_tests {
 
 #[cfg(test)]
 mod chrome_tests {
-    use super::{Config, flash_opacity, tab_insets};
+    use super::{
+        Config, SEARCH_COLLAPSED_HEIGHT, SEARCH_MIN_EXPANDED, flash_opacity, search_box_height,
+        search_collapsed, tab_insets,
+    };
+
+    #[test]
+    fn search_box_shrinks_to_one_line() {
+        assert!(search_collapsed(0.));
+        assert_eq!(search_box_height(0., 900.), SEARCH_COLLAPSED_HEIGHT);
+        // Just above the midpoint snaps to the smallest list, not one line.
+        assert_eq!(search_box_height(90., 900.), SEARCH_MIN_EXPANDED);
+        assert_eq!(search_box_height(400., 900.), 400.);
+        assert_eq!(search_box_height(2000., 900.), 900.);
+    }
 
     #[test]
     fn corner_label_holds_then_fades() {

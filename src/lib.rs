@@ -13,6 +13,7 @@ pub mod interchange;
 pub mod ipc;
 pub mod layout;
 pub mod legacy_sqlite;
+pub mod margins;
 pub mod outline;
 pub mod raster;
 pub mod region;

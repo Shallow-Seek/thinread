@@ -37,7 +37,7 @@ These commands are available in the palette, keybindings and `--execute-command`
 | `fit_to_page` | Fit the whole page inside the viewport. |
 | `fit_to_page_height` | Fit the current page to window width/height. |
 | `fit_to_page_width` | Fit the current page to window width/height. |
-| `fit_to_page_width_smart` | Fit the current page to the available width. |
+| `fit_to_page_width_smart` | Fit the page's text to the available width, cropping its empty margins. |
 | `goto` | Jump to a one-based page number. |
 | `goto_begining` | Go to the beginning of the document. If prefixed with a number, it will go to that page number. |
 | `goto_beginning` | Jump to the first page, or the numbered page prefix. |

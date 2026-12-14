@@ -215,6 +215,7 @@ on a touchscreen to zoom around the midpoint of your fingers.
 | `Ctrl+PageDown` / `Ctrl+PageUp` | Next / previous page |
 | `+` / `-` | Zoom |
 | `w` / `f` | Fit width / whole page |
+| `W` | Fit width with the page's empty margins cropped |
 | `L` | Cycle layouts |
 | `t` / `T` | Sidebar (contents or thumbnails) / searchable contents popup |
 | `/` or `Ctrl+f` | Search |

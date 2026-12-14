@@ -206,6 +206,13 @@ pub struct DocumentState {
     pub zoom: f32,
     pub offset: [f32; 2],
     pub fit: bool,
+    /// Fit mode crops the page's empty margins (`fit_to_page_width_smart`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smart_fit: bool,
+    /// Last measured inked share of the page width, `[left, right]`, so a
+    /// margin-cropped page opens at the right width before it is measured again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_span: Option<[f32; 2]>,
     pub marks: BTreeMap<char, Location>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mark_metadata: BTreeMap<char, AnnotationMeta>,
@@ -759,7 +766,7 @@ pub fn merge_library(base: &Library, edit: &Library, mut latest: Library) -> Lib
         }
         let b = base.documents.get(id).unwrap_or(&empty);
         let l = latest.documents.entry(id.clone()).or_default();
-        changed_fields!(b, e, l, path, page, zoom, offset, fit);
+        changed_fields!(b, e, l, path, page, zoom, offset, fit, smart_fit, text_span);
         merge_map(&b.marks, &e.marks, &mut l.marks);
         merge_map(&b.mark_metadata, &e.mark_metadata, &mut l.mark_metadata);
         merge_items(

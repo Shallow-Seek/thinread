@@ -96,9 +96,22 @@ struct Work {
     thumbnail: bool,
 }
 
+/// Measuring where ink sits on some pages, for the margin-cropping fit.
+struct SpanWork {
+    document: Arc<Document>,
+    pages: Vec<usize>,
+    sender: mpsc::Sender<Result<Vec<Option<[f32; 2]>>>>,
+    owner: std::sync::Weak<()>,
+}
+enum Job {
+    Page(Work),
+    Spans(SpanWork),
+}
+
 #[derive(Default)]
 struct Queue {
     foreground: VecDeque<Work>,
+    spans: VecDeque<SpanWork>,
     thumbnails: VecDeque<Work>,
     prefetch: VecDeque<Work>,
     stop: bool,
@@ -138,7 +151,7 @@ impl Rasterizer {
                 let mut resizer = fast_image_resize::Resizer::new();
                 let (lock, condvar) = &*worker_queue;
                 loop {
-                    let work = {
+                    let job = {
                         let mut state = lock.lock();
                         loop {
                             if state.stop || worker_stop.load(Ordering::Acquire) {
@@ -163,20 +176,54 @@ impl Rasterizer {
                             }
                             if let Some(work) = state.foreground.pop_front() {
                                 if work.replies.iter().any(|r| r.owner.strong_count() > 0) {
-                                    break work;
+                                    break Job::Page(work);
+                                }
+                                continue;
+                            }
+                            if let Some(job) = state.spans.pop_front() {
+                                if job.owner.strong_count() > 0 {
+                                    break Job::Spans(job);
                                 }
                                 continue;
                             }
                             if let Some(work) = state.thumbnails.pop_front() {
                                 if work.replies.iter().any(|r| r.owner.strong_count() > 0) {
-                                    break work;
+                                    break Job::Page(work);
                                 }
                                 continue;
                             }
                             if let Some(work) = state.prefetch.pop_front() {
-                                break work;
+                                break Job::Page(work);
                             }
                             condvar.wait(&mut state);
+                        }
+                    };
+                    let work = match job {
+                        Job::Page(work) => work,
+                        Job::Spans(job) => {
+                            let result = (|| {
+                                if active.as_ref().is_none_or(|(id, _)| id != &job.document.id) {
+                                    active = Some((
+                                        job.document.id.clone(),
+                                        NativeDocument::open(&job.document)?,
+                                    ));
+                                }
+                                let native = &mut active.as_mut().unwrap().1;
+                                // Plain colours: dark mode is applied after drawing, and
+                                // a document theme would only blur paper and ink.
+                                Ok(job
+                                    .pages
+                                    .iter()
+                                    .map(|&page| {
+                                        native
+                                            .render(page, crate::margins::SAMPLE_WIDTH, None)
+                                            .ok()
+                                            .and_then(|image| crate::margins::ink_span(&image))
+                                    })
+                                    .collect())
+                            })();
+                            let _ = job.sender.send(result);
+                            continue;
                         }
                     };
                     let target = if work.thumbnail {
@@ -319,6 +366,7 @@ impl Rasterizer {
             let mut state = lock.lock();
             state.stop = true;
             state.foreground.clear();
+            state.spans.clear();
             state.thumbnails.clear();
             state.prefetch.clear();
             condvar.notify_all();
@@ -495,6 +543,32 @@ impl Rasterizer {
                     thumbnail: true,
                 });
             }
+            condvar.notify_one();
+        }
+        result.recv().context("PDF worker stopped")?
+    }
+    /// Where ink sits across each of `pages`, as shares of the page width;
+    /// `None` for a blank page. Drawn small and plain, after the pages on
+    /// screen. Blocks; the caller keeps `owner` alive while it wants the answer.
+    pub fn ink_spans(
+        &self,
+        document: Arc<Document>,
+        pages: Vec<usize>,
+        owner: std::sync::Weak<()>,
+    ) -> Result<Vec<Option<[f32; 2]>>> {
+        anyhow::ensure!(!self.stop.load(Ordering::Acquire), "PDF renderer is closed");
+        let (sender, result) = mpsc::channel();
+        {
+            let (lock, condvar) = &*self.queue;
+            let mut state = lock.lock();
+            anyhow::ensure!(!state.stop, "PDF worker stopped");
+            state.spans.retain(|job| job.owner.strong_count() > 0);
+            state.spans.push_back(SpanWork {
+                document,
+                pages,
+                sender,
+                owner,
+            });
             condvar.notify_one();
         }
         result.recv().context("PDF worker stopped")?
