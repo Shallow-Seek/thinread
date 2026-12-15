@@ -103,7 +103,22 @@ pub struct PreparedWorkspace {
     had_session_file: bool,
 }
 impl PreparedWorkspace {
+    /// The restored tab that will be shown first, to open ahead of the window.
+    pub fn active_path(&self) -> Option<&std::path::Path> {
+        let session = &self.restored;
+        session
+            .paths
+            .get(session.active.min(session.paths.len().saturating_sub(1)))
+            .map(PathBuf::as_path)
+    }
+
     pub fn load(path: &std::path::Path, restore: bool) -> Self {
+        Self::tabs(path, restore).with_library(path)
+    }
+
+    /// Read only the saved tabs, a small file, so the first one can start
+    /// opening before the library loads and the GPU initializes.
+    pub fn tabs(path: &std::path::Path, restore: bool) -> Self {
         let mut session_path = path.as_os_str().to_owned();
         session_path.push(".tabs.json");
         let session_path = PathBuf::from(session_path);
@@ -114,11 +129,16 @@ impl PreparedWorkspace {
             Session::default()
         };
         Self {
-            library: Library::load(path).unwrap_or_default(),
+            library: Library::default(),
             session_path,
             restored,
             had_session_file,
         }
+    }
+
+    pub fn with_library(mut self, path: &std::path::Path) -> Self {
+        self.library = Library::load(path).unwrap_or_default();
+        self
     }
 }
 
@@ -200,12 +220,19 @@ fn open_workspace(
                     tab_scroll: ScrollHandle::new(),
                     horizontal_tabs: false,
                 };
-                for path in restored.paths {
-                    workspace.add(
+                // Only the tab shown first opens now, with the head start
+                // main gave it; the others open when first shown.
+                let restored_active = restored.active.min(restored.paths.len().saturating_sub(1));
+                for (index, path) in restored.paths.into_iter().enumerate() {
+                    let shown = index == restored_active;
+                    let prepared = if shown { prepared.take() } else { None };
+                    workspace.add_tab(
                         Request {
                             file: Some(path),
                             ..Default::default()
                         },
+                        prepared,
+                        !shown,
                         window,
                         cx,
                     );
@@ -263,6 +290,17 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.add_tab(request, prepared, false, window, cx);
+    }
+
+    fn add_tab(
+        &mut self,
+        request: Request,
+        prepared: Option<PreparedOpen>,
+        defer: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (sender, requests) = signal_channel();
         let config = self
             .tabs
@@ -283,6 +321,7 @@ impl Workspace {
                     commands: request.commands,
                     requests,
                     prepared,
+                    defer,
                 },
                 window,
                 cx,
@@ -492,7 +531,10 @@ impl Workspace {
             self.hide_active(cx);
         }
         self.active = index;
-        self.tabs[index].0.read(cx).focus_tab(window);
+        self.tabs[index].0.update(cx, |reader, cx| {
+            reader.show_tab(cx);
+            reader.focus_tab(window);
+        });
         self.tab_scroll.scroll_to_item(index);
         self.save_session(cx);
         cx.notify();

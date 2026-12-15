@@ -203,22 +203,30 @@ fn main() -> anyhow::Result<()> {
     rasterizer.set_contrast(config.dark_contrast);
     rasterizer.set_quality(config.render_scale);
     rasterizer.set_sharpness(config.render_sharpness);
+    // Start opening the document shown first right away: the one named on
+    // the command line, or else the active tab saved at the last exit.
+    let initial_tabs = workspace::PreparedWorkspace::tabs(&library, request.file.is_none());
+    let daemon = arguments.daemon;
+    let has_initial = request.file.is_some() || !request.commands.is_empty();
+    let first_file = request.file.clone().or_else(|| {
+        // A daemon without a request opens no window yet.
+        (!daemon || has_initial)
+            .then(|| initial_tabs.active_path().map(PathBuf::from))
+            .flatten()
+    });
     let prepared_library = {
         let library_path = library.clone();
-        let restore = request.file.is_none();
-        std::thread::spawn(move || workspace::PreparedWorkspace::load(&library_path, restore))
+        std::thread::spawn(move || initial_tabs.with_library(&library_path))
     };
-    let prepared = request.file.clone().map(|path| {
+    let prepared = first_file.map(|path| {
         reader::PreparedOpen::new(
             path,
-            request.page,
+            request.file.as_ref().and(request.page),
             config.clone(),
             library.clone(),
             rasterizer.clone(),
         )
     });
-    let daemon = arguments.daemon;
-    let has_initial = request.file.is_some() || !request.commands.is_empty();
     Application::new()
         .with_assets(omapdf::appearance::Icons)
         .run(move |cx: &mut App| {

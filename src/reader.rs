@@ -120,6 +120,8 @@ pub struct Reader {
     settings_message: String,
     import_issues: Vec<String>,
     pending_file_prompt: bool,
+    /// A restored background tab's document, opened when first shown.
+    deferred_open: Option<(PathBuf, Option<usize>)>,
     pending_unlock: Option<UnlockRequest>,
     cancelled_unlock: Option<(PathBuf, Option<omapdf::reload::Revision>)>,
     sequence: Vec<String>,
@@ -295,6 +297,9 @@ pub struct Startup {
     pub commands: Vec<String>,
     pub requests: omapdf::ipc::SignalReceiver<omapdf::ipc::Request>,
     pub prepared: Option<PreparedOpen>,
+    /// Open `file` only when the tab is first shown: tabs restored behind
+    /// the active one would otherwise parse, index and compete with it.
+    pub defer: bool,
 }
 
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -611,6 +616,7 @@ impl Reader {
             commands: startup_commands,
             requests,
             prepared,
+            defer,
         } = startup;
         let focus = cx.focus_handle();
         focus.focus(window);
@@ -639,6 +645,7 @@ impl Reader {
             settings_message: String::new(),
             import_issues: Vec::new(),
             pending_file_prompt: false,
+            deferred_open: None,
             pending_unlock: None,
             cancelled_unlock: None,
             config,
@@ -785,7 +792,11 @@ impl Reader {
             scroll: ScrollHandle::new(),
         };
         if let Some(path) = file {
-            reader.open(path, page, cx);
+            if defer {
+                reader.deferred_open = Some((path, page));
+            } else {
+                reader.open(path, page, cx);
+            }
         }
         cx.on_release(|this, cx| {
             this.raster_tasks.clear();
@@ -1095,6 +1106,7 @@ impl Reader {
         password: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.deferred_open = None;
         if self.pending_unlock.take().is_some() {
             self.startup_commands.clear();
         }
@@ -1532,6 +1544,7 @@ impl Reader {
     pub fn tab_path(&self) -> Option<&PathBuf> {
         self.loading_path
             .as_ref()
+            .or_else(|| self.deferred_open.as_ref().map(|(path, _)| path))
             .or_else(|| self.pending_unlock.as_ref().map(|request| &request.path))
             .or_else(|| self.document.as_ref().map(|document| &document.path))
     }
@@ -1561,6 +1574,13 @@ impl Reader {
     }
     pub fn focus_tab(&self, window: &mut Window) {
         self.focus.focus(window);
+    }
+
+    /// Open a restored background tab's document the first time it is shown.
+    pub fn show_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some((path, page)) = self.deferred_open.take() {
+            self.open(path, page, cx);
+        }
     }
 
     fn open_additional(&mut self, path: PathBuf, cx: &mut Context<Self>) {
