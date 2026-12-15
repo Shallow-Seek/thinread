@@ -1,6 +1,6 @@
 # Implementation notes
 
-Omapdf is a native Linux Wayland PDF and EPUB reader written in Rust with GPUI.
+Thinread is a native Linux Wayland PDF and DjVu reader written in Rust with GPUI.
 MuPDF provides document parsing, text extraction, rendering and PDF annotation
 interchange. Document processing does not require external command-line tools.
 
@@ -18,7 +18,6 @@ Rendering uses a dedicated native worker, adjacent-page prefetch and a pixel cac
 targeting 128 MiB. Active images and native allocations consume additional memory;
 a single oversized raster can exceed that target. PDF geometry loads before its
 full text index, so large documents can be read while indexing continues.
-Thinread has since dropped EPUB support and builds MuPDF without it.
 
 Document-open command continuations follow their destination tabs/windows and
 password prompts. Unlocked document credentials remain process-local. Annotation

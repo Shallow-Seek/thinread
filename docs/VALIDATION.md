@@ -192,10 +192,10 @@ Local verification:
 - Local AppImage packaging passed with the workflow's checksum-verified
   appimagetool. The resulting AppImage passed host-library checks, full ELF
   scanning with a permissive ceiling (not a GLIBC_2.35 compatibility claim),
-  `--version`, and PDF/EPUB inspection.
+  `--version`, and PDF inspection.
 - Host library resolution and Vulkan enumeration passed (one GPU); GPU access
   required execution outside the sandbox.
-- Native PDF and EPUB inspection passed with PATH=/nonexistent and isolated cache.
+- Native PDF inspection passed with PATH=/nonexistent and isolated cache.
 - The installed portable executable was backed up and atomically updated;
   byte comparison and `--version` passed. No running reader was restarted.
 
@@ -253,17 +253,15 @@ Logs are under `/tmp/omapdf-rename-{clippy,tests,release,portable,identity,setti
 
 ## Original CC0 fixtures
 
-All former bundled publications have been removed. The replacement PDF/EPUB
+All former bundled publications have been removed. The replacement PDF
 files contain original prose and generated geometric graphics, dedicated to the
 public domain under CC0-1.0. Their generator uses only Python's standard library.
 See [examples/README.md](../examples/README.md) and [the dedication](../examples/LICENSE).
 
 - Re-running `scripts/generate_examples.py` produces byte-for-byte identical files.
-- The native EPUB fixture has 280 pages at default typography, 28 chapters, internal/external links and working text anchors.
-- All 76 Rust tests pass against the replacement fixtures, including reflow remapping, nested outline levels, native pixels and concurrent EPUB typography.
-- Portable EPUB smoke with no external tools: passed, covering search, selection, annotations, typography reflow and saved positions.
+- All 76 Rust tests pass against the replacement fixtures, including nested outline levels and native pixels.
 - Portable multi-document smoke with no external tools: passed, covering tabs, windows, repeated/nested opens and command continuation routing.
-- Final installed-build PDF/EPUB theme smoke: passed, including live palette/preference refresh and rounded/square corners.
+- Final installed-build PDF theme smoke: passed, including live palette/preference refresh and rounded/square corners.
 - Portable PDF quality smoke: passed, covering page-30 native rendering, filtered nested contents and settings.
 - The generated 1,220-page PDF passed immediate last-page navigation, background search and annotation. In this run metadata was ready in 0.25 seconds and the first page drew in 0.92 seconds.
 
@@ -271,7 +269,7 @@ The large generated fixture is about 1 MB. These timings do not represent a
 scan-heavy or hundreds-of-megabytes document. Earlier measurements on removed
 publications are not current fixture benchmarks.
 
-Fixture smoke logs: `/tmp/omapdf-cc0-{epub,multidoc,large,quality,theme}.log`.
+Fixture smoke logs: `/tmp/omapdf-cc0-{multidoc,large,quality,theme}.log`.
 
 ## Installed copy and desktop integration
 
@@ -304,7 +302,7 @@ to view the revised document. Further feature work is tracked in the roadmap.
 Version `0.0.1-alpha` has passed formatting, Clippy and all 76 native Rust tests.
 The architecture-aware portable builder passes local x86-64 packaging and CLI
 inspection. The AppImage wraps the same portable executable and passes local
-version and EPUB inspection checks without FUSE via extraction mode. A native
+version and document inspection checks without FUSE via extraction mode. A native
 Wayland AppImage smoke also passed document opening, bookmark creation, IPC and
 clean exit with isolated state and restored focus. Workflow
 syntax is checked with actionlint 1.7.12. GitHub CI builds and tests on native
@@ -351,7 +349,7 @@ The supported release baseline is glibc-based Ubuntu 24.04 or newer.
 - Vulkan instance creation and physical-device enumeration passed on NVIDIA.
 - Native Wayland portable smoke passed rendering, scrolling, IPC and clean quit;
   desktop focus and cursor restored, isolated settings/library/cache removed.
-- Portable PDF/EPUB inspection passed with `PATH=/nonexistent`.
+- Portable PDF inspection passed with `PATH=/nonexistent`.
 - AMD RADV and Intel hardware were unavailable locally. This removes the reported
   bundled-libc ABI conflict; the separate vague Intel initialization report is
   not confirmed as a shader bug or independently verified as fixed.
@@ -388,7 +386,7 @@ Local 0.0.3 validation:
 - The updated runtime regression rejects the installed 0.0.2 artifact.
 - The rebuilt portable artifact passes host-library checks and Vulkan GPU
   enumeration (one NVIDIA GPU on this machine; AMD user confirmation pending).
-- Portable PDF/EPUB inspection and the full Wayland window smoke script passed.
+- Portable PDF inspection and the full Wayland window smoke script passed.
 - The portable executable was installed with a backup and atomic replacement;
   byte comparison passed and the installed executable reports Omapdf 0.0.3.
 

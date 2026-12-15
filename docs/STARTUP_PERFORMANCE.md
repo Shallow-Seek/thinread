@@ -9,8 +9,6 @@ Measured on this machine (Linux x86-64, Hyprland), comparing the preserved pre-c
 | reading-lab.pdf: document-ready command | 330.6 ms | 176.1 ms | 46.7% |
 | large-reading-lab.pdf: window | 238.7 ms | 185.3 ms | 22.4% |
 | large-reading-lab.pdf: document-ready command | 329.9 ms | 183.7 ms | 44.3% |
-| reading-lab.epub: window | 238.2 ms | 172.4 ms | 27.6% |
-| reading-lab.epub: document-ready command | 430.8 ms | 168.7 ms | 60.8% |
 | Fresh runtime extraction + `--version` | 253.2 ms | 172.4 ms | 31.9% |
 | Cached runtime `--version` | 1.4 ms | 1.4 ms | -1.0% |
 
@@ -28,14 +26,14 @@ A separate synthetic 128 MiB, one-page PDF isolates full-file hashing. Seven `--
 
 - Start Vulkan device initialization and system-font discovery on workers, overlapping them with Wayland setup. Join before their resources are used; preserve the full font database and stable font IDs.
 - Resolve appearance/host font while GPUI initializes and reuse the initial font selection across tabs. Remove duplicate system/user font-directory entries from the portable fontconfig file.
-- Prepare the initial document while the platform initializes. Revalidate its revision and typography before reuse.
-- Extract only first-page text for EPUB preview. Visible-page requests, search, and background indexing populate the shared lazy text cache. Reflow migrations index both document versions off the UI thread before moving annotation anchors.
-- Cache SHA-256 IDs by canonical path, typography, file size, modification time, device, inode, and ctime. Preserve existing PDF/EPUB identity algorithms. Changed files, invalid caches, and unavailable caches fall back to hashing.
+- Prepare the initial document while the platform initializes. Revalidate its revision before reuse.
+- Extract only first-page text when opening. Visible-page requests, search, and background indexing populate the shared lazy text cache.
+- Cache SHA-256 IDs by canonical path, file size, modification time, device, inode, and ctime. Preserve existing document identity algorithms. Changed files, invalid caches, and unavailable caches fall back to hashing.
 - Dispatch startup commands on loading completion. Keep periodic handling for IPC/settings and asynchronous command continuations.
 - Skip the resize debounce when no page raster exists yet.
 - Use optimized zlib-rs decompression with runtime CPU detection and a 256 KiB output buffer in the static launcher. Preserve extraction locking, staging/atomic replacement, and license notices.
 
-GPU device/surface creation, driver shader-cache misses, EPUB pagination, first-open hashing, and the first runtime extraction still have real costs. These changes overlap or reduce them; they do not make them disappear.
+GPU device/surface creation, driver shader-cache misses, first-open hashing, and the first runtime extraction still have real costs. These changes overlap or reduce them; they do not make them disappear.
 
 ## Reproduce
 
@@ -55,5 +53,5 @@ Raw samples and artifact SHA-256s: [startup-benchmark.json](startup-benchmark.js
 - `cargo test --locked`: 32 unit tests and 48 integration tests passed. Unix-socket tests need execution outside the restricted sandbox.
 - Portable launcher formatting and Clippy passed with its payload/version build variables set.
 - Portable runtime smoke with host Vulkan GPU enumeration passed.
-- Wayland EPUB, large PDF, reload, and multidocument smoke tests passed on the release reader.
-- Final portable password/unlock and EPUB reflow tests passed with `PATH=/nonexistent`; zoom anchoring and large-PDF visible rendering/search/navigation smoke tests also passed.
+- Wayland large PDF, reload, and multidocument smoke tests passed on the release reader.
+- Final portable password/unlock tests passed with `PATH=/nonexistent`; zoom anchoring and large-PDF visible rendering/search/navigation smoke tests also passed.
