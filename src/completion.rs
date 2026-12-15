@@ -58,6 +58,9 @@ pub fn candidates(input: &str, history: &[String]) -> Vec<Candidate> {
                 }
             } else {
                 for setting in SETTINGS {
+                    if matches!(setting.kind, Kind::File { .. }) {
+                        continue;
+                    }
                     if rank(setting.key, argument.trim()).is_some() {
                         values.push((
                             format!("set_preference {}", setting.key),

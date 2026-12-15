@@ -343,6 +343,11 @@ It always adds the file's path and the page number. Type the question at the
 `af` keeps asking there. `aa` (`ask_ai_new`) starts a new chat for the book,
 and `al` (`ai_chats`) lists chats so you can move the book to another one.
 
+What Thinread tells the assistant at the start of a chat is in Settings →
+Ask AI → AI instructions. Edit opens `ai_instructions.md` in the
+configuration folder, and Reset brings back the built-in text. A chat gets
+the new instructions with its next question after you change them.
+
 By default the question goes to DeepSeek Harness
 running as `dsh web` with the `dsh-acp-server` plugin. The answer shows in its
 browser tab. The bundled helper `thinread-dsh-ask` needs Node.js. It reads the

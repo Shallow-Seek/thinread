@@ -17,6 +17,7 @@
 // DSH_ACP_TOKEN or ~/.dsh/acp-token. Errors go to stderr as one line, which
 // Thinread shows in its status bar; the exit status is non-zero.
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -75,6 +76,8 @@ function writeState(state) {
 function bookEntry(state, book) {
   const entry = state.books[book] || (state.books[book] = { current: null, introduced: [] });
   if (!Array.isArray(entry.introduced)) entry.introduced = [];
+  // chat id -> hash of the instructions it was last given
+  if (!entry.instructed || typeof entry.instructed !== 'object') entry.instructed = {};
   return entry;
 }
 
@@ -209,7 +212,8 @@ class Connection {
 
 const isDjvu = (file) => /\.(djvu|djv)$/i.test(file);
 
-// Sent with the first question about a book in a chat.
+// The instructions sent with a chat's first question about a book: the ones
+// Thinread sends (its Settings window's "AI instructions"), else these.
 function intro(file) {
   const tools = isDjvu(file) ? 'ddjvu or djvutxt' : 'pdftoppm or pdftotext';
   return [
@@ -224,9 +228,17 @@ function intro(file) {
 const cut = (text, limit) => (text.length > limit ? `${text.slice(0, limit)} …[cut]` : text);
 const quote = (text) => text.trim().split('\n').map((line) => `> ${line}`).join('\n');
 
+const instructionsOf = (request) => {
+  const text = typeof request.instructions === 'string' ? request.instructions.trim() : '';
+  return text || intro(request.file);
+};
+const hash = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
+
+// introduce: null, 'first' or 'changed'.
 function promptText(request, introduce, imageSent) {
   const parts = [];
-  if (introduce) parts.push(intro(request.file), '---');
+  if (introduce === 'changed') parts.push(`My instructions have changed. From now on:\n\n${instructionsOf(request)}`, '---');
+  else if (introduce) parts.push(instructionsOf(request), '---');
   parts.push(request.question.trim());
   const pages = request.last_page && request.last_page !== request.page
     ? `pages ${request.page}–${request.last_page}` : `page ${request.page}`;
@@ -300,9 +312,13 @@ async function send(requestFile) {
     };
     let sessionId = !request.new_chat && book.current ? book.current : await fresh();
 
+    const wanted = hash(instructionsOf(request));
     const blocks = () => {
-      const introduce = !book.introduced.includes(sessionId);
+      const given = book.instructed[sessionId];
+      const introduce = given === wanted ? null
+        : given || book.introduced.includes(sessionId) ? 'changed' : 'first';
       const list = [{ type: 'text', text: promptText(request, introduce, image !== null) }];
+      debug(`instructions: ${introduce || 'already given'}; prompt starts: ${list[0].text.slice(0, 60).replace(/\n/g, ' ')}`);
       if (image) list.push({ type: 'image', mimeType: 'image/png', data: image });
       list.push({ type: 'resource_link', uri: `file://${request.file}`, name: path.basename(request.file) });
       return list;
@@ -319,6 +335,7 @@ async function send(requestFile) {
     }
     book.current = sessionId;
     if (!book.introduced.includes(sessionId)) book.introduced.push(sessionId);
+    book.instructed[sessionId] = wanted;
     writeState(state);
     // Disconnecting before the turn runs would let the host unload the chat.
     await waitUntilRunning(conn, sessionId, ack && ack.status);

@@ -2,9 +2,19 @@
 #[derive(Clone, Copy)]
 pub enum Kind {
     Toggle,
-    Number { min: f32, max: f32, step: f32 },
+    Number {
+        min: f32,
+        max: f32,
+        step: f32,
+    },
     Color,
     Layout,
+    /// Text kept in its own file in the configuration directory, edited
+    /// in the user's editor; not a preference line.
+    File {
+        name: &'static str,
+        default: &'static str,
+    },
 }
 #[derive(Clone, Copy)]
 pub struct Setting {
@@ -15,6 +25,16 @@ pub struct Setting {
     pub kind: Kind,
 }
 pub const SETTINGS: &[Setting] = &[
+    Setting {
+        key: "ai_instructions",
+        title: "AI instructions",
+        description: "What ask_ai tells the assistant at the start of a chat. Edit opens ai_instructions.md; Reset goes back to the built-in text",
+        section: "Ask AI",
+        kind: Kind::File {
+            name: "ai_instructions.md",
+            default: include_str!("../assets/ai_instructions.md"),
+        },
+    },
     Setting {
         key: "open_in_new_windows",
         title: "Open in new windows",

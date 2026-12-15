@@ -3152,6 +3152,7 @@ impl Reader {
             question => question.to_string(),
         };
         let template = self.config.value("ai_command");
+        let instructions = omapdf::ask::instructions(self.config.directory.as_deref());
         let renderer = self.rasterizer.clone();
         let cancel = self.index_cancel.clone();
         let new_chat = draft.new_chat;
@@ -3203,6 +3204,7 @@ impl Reader {
                 selection,
                 context: Some(context).filter(|context| !context.trim().is_empty()),
                 image: None,
+                instructions: Some(instructions),
             };
             omapdf::ask::send(&template, request, image)
         });
@@ -5255,6 +5257,7 @@ impl Reader {
         let defaults = Config::default();
         let mut changes: Vec<_> = SETTINGS
             .iter()
+            .filter(|s| !matches!(s.kind, Kind::File { .. }))
             .map(|s| (s.key.to_string(), defaults.value(s.key)))
             .collect();
         for kind in b'a'..=b'z' {
@@ -5331,6 +5334,46 @@ impl Reader {
         if let Ok(current) = self.config.value(key).parse::<f32>() {
             self.change_setting(key, &format!("{:.2}", (current + step).clamp(min, max)), cx);
         }
+    }
+
+    /// Open a text file of the configuration directory in the user's
+    /// editor, first writing `default` to it if it does not exist.
+    fn edit_text_file(&mut self, name: &str, default: &str, cx: &mut Context<Self>) {
+        let Some(directory) = self.config.directory.clone() else {
+            self.set_status("No configuration directory".into());
+            return;
+        };
+        let path = directory.join(name);
+        let result = std::fs::create_dir_all(&directory).and_then(|()| {
+            if path.exists() {
+                Ok(())
+            } else {
+                std::fs::write(&path, default)
+            }
+        });
+        match result {
+            Ok(()) => {
+                open_with_default_application(&path);
+                self.settings_message = format!("Editing {}", path.display());
+            }
+            Err(error) => self.settings_message = format!("{}: {error}", path.display()),
+        }
+        self.set_status(self.settings_message.clone());
+        cx.notify();
+    }
+
+    /// Remove a text file of the configuration directory, so its built-in
+    /// text applies again.
+    fn reset_text_file(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(directory) = &self.config.directory else {
+            return;
+        };
+        self.settings_message = match std::fs::remove_file(directory.join(name)) {
+            Ok(()) => "Built-in text restored".into(),
+            Err(error) => format!("{name}: {error}"),
+        };
+        self.set_status(self.settings_message.clone());
+        cx.notify();
     }
 
     fn open_config(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -5476,6 +5519,34 @@ impl Reader {
                                     this.step_setting(setting.key, step, min, max, cx)
                                 })),
                         );
+                }
+                Kind::File { name, default } => {
+                    let custom = self
+                        .config
+                        .directory
+                        .as_ref()
+                        .is_some_and(|directory| directory.join(name).exists());
+                    let button = |id: &'static str, label: &'static str| {
+                        div()
+                            .id((id, index))
+                            .px_2()
+                            .py_1()
+                            .rounded(self.corner_radius(4.))
+                            .border_1()
+                            .border_color(rgb(theme.border))
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(rgb(theme.foreground))
+                            .child(label)
+                    };
+                    if custom {
+                        control = control.child(button("setting-file-reset", "Reset").on_click(
+                            cx.listener(move |this, _, _, cx| this.reset_text_file(name, cx)),
+                        ));
+                    }
+                    control = control.child(button("setting-file-edit", "Edit").on_click(
+                        cx.listener(move |this, _, _, cx| this.edit_text_file(name, default, cx)),
+                    ));
                 }
                 Kind::Layout => {
                     control = control.child(
