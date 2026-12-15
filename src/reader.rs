@@ -3247,7 +3247,7 @@ impl Reader {
                 selection,
                 context: Some(context).filter(|context| !context.trim().is_empty()),
                 image: None,
-                instructions: Some(instructions),
+                instructions,
             };
             omapdf::ask::send(&template, request, image)
         });
@@ -5300,7 +5300,6 @@ impl Reader {
         let defaults = Config::default();
         let mut changes: Vec<_> = SETTINGS
             .iter()
-            .filter(|s| !matches!(s.kind, Kind::File { .. }))
             .map(|s| (s.key.to_string(), defaults.value(s.key)))
             .collect();
         for kind in b'a'..=b'z' {
@@ -5379,46 +5378,6 @@ impl Reader {
         }
     }
 
-    /// Open a text file of the configuration directory in the user's
-    /// editor, first writing `default` to it if it does not exist.
-    fn edit_text_file(&mut self, name: &str, default: &str, cx: &mut Context<Self>) {
-        let Some(directory) = self.config.directory.clone() else {
-            self.set_status("No configuration directory".into());
-            return;
-        };
-        let path = directory.join(name);
-        let result = std::fs::create_dir_all(&directory).and_then(|()| {
-            if path.exists() {
-                Ok(())
-            } else {
-                std::fs::write(&path, default)
-            }
-        });
-        match result {
-            Ok(()) => {
-                open_with_default_application(&path);
-                self.settings_message = format!("Editing {}", path.display());
-            }
-            Err(error) => self.settings_message = format!("{}: {error}", path.display()),
-        }
-        self.set_status(self.settings_message.clone());
-        cx.notify();
-    }
-
-    /// Remove a text file of the configuration directory, so its built-in
-    /// text applies again.
-    fn reset_text_file(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(directory) = &self.config.directory else {
-            return;
-        };
-        self.settings_message = match std::fs::remove_file(directory.join(name)) {
-            Ok(()) => "Built-in text restored".into(),
-            Err(error) => format!("{name}: {error}"),
-        };
-        self.set_status(self.settings_message.clone());
-        cx.notify();
-    }
-
     fn open_config(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(directory) = &self.config.directory else {
             return;
@@ -5430,6 +5389,8 @@ impl Reader {
                 let content = match name {
                     "prefs_reference.config" => include_str!("../assets/prefs.config"),
                     "keys_reference.config" => include_str!("../assets/keys.config"),
+                    // Sent as is at the start of an AI chat: no comment line.
+                    "ai_instructions.md" => "",
                     _ => "# Thinread user configuration\n",
                 };
                 std::fs::write(&path, content)?;
@@ -5562,34 +5523,6 @@ impl Reader {
                                     this.step_setting(setting.key, step, min, max, cx)
                                 })),
                         );
-                }
-                Kind::File { name, default } => {
-                    let custom = self
-                        .config
-                        .directory
-                        .as_ref()
-                        .is_some_and(|directory| directory.join(name).exists());
-                    let button = |id: &'static str, label: &'static str| {
-                        div()
-                            .id((id, index))
-                            .px_2()
-                            .py_1()
-                            .rounded(self.corner_radius(4.))
-                            .border_1()
-                            .border_color(rgb(theme.border))
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(rgb(theme.foreground))
-                            .child(label)
-                    };
-                    if custom {
-                        control = control.child(button("setting-file-reset", "Reset").on_click(
-                            cx.listener(move |this, _, _, cx| this.reset_text_file(name, cx)),
-                        ));
-                    }
-                    control = control.child(button("setting-file-edit", "Edit").on_click(
-                        cx.listener(move |this, _, _, cx| this.edit_text_file(name, default, cx)),
-                    ));
                 }
                 Kind::Layout => {
                     control = control.child(
@@ -5805,6 +5738,7 @@ impl Reader {
                         [
                             ("preferences", "User preferences", "prefs_user.config"),
                             ("keybindings", "Keybindings", "keys_user.config"),
+                            ("ai-instructions", "AI instructions", "ai_instructions.md"),
                             ("reference", "Thinread defaults", "prefs_reference.config"),
                         ]
                         .into_iter()
@@ -6099,6 +6033,9 @@ impl Reader {
             MenuAction::FitWidth => self.execute("fit_to_page_width", window, cx),
             MenuAction::FitPage => self.execute("fit_to_page", window, cx),
             MenuAction::ToggleDark => self.execute("toggle_dark_mode", window, cx),
+            MenuAction::AskAi => self.begin_ask(false, "", cx),
+            MenuAction::AskAiNew => self.begin_ask(true, "", cx),
+            MenuAction::AiChats => self.load_ai_chats(cx),
             MenuAction::RevealFile => {
                 if let Some(doc) = &self.document {
                     reveal_in_file_manager(&doc.path);

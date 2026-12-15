@@ -330,23 +330,26 @@ and in `keymap.json`, with vim mode, VimTeX's `\lv`:
 
 ## Ask AI about what you read
 
-Thinread has no chat window. `af` (`ask_ai`) sends a question about what you
-are reading to an AI assistant, and you read the answer and keep talking in the
-assistant's own window. It sends one of these:
+Thinread has no chat window. **Ask AI…** in the right-click menu (command
+`ask_ai`) sends a question about what you are reading to an AI assistant, and
+you read the answer and keep talking in the assistant's own window. It sends
+one of these:
 
 - the area you selected with `select_rect`, as a PNG image, with any text inside it;
 - otherwise the text you selected;
-- otherwise the current page's text. A scanned page with no text layer goes as an image.
+- otherwise the text of the page you right-clicked. A scanned page with no text layer goes as an image.
 
 It always adds the file's path and the page number. Type the question at the
 `Ask AI` prompt; Enter alone asks "Explain this." Each book has one chat, and
-`af` keeps asking there. `aa` (`ask_ai_new`) starts a new chat for the book,
-and `al` (`ai_chats`) lists chats so you can move the book to another one.
+Ask AI keeps asking there. **Ask AI in a new chat…** (`ask_ai_new`) starts a
+new chat for the book, and **Choose AI chat…** (`ai_chats`) lists the chats
+Thinread has used and moves the book to the one you pick. The commands have no
+default keys; bind them in `keys_user.config`, for example `ask_ai af`.
 
-What Thinread tells the assistant at the start of a chat is in Settings →
-Ask AI → AI instructions. Edit opens `ai_instructions.md` in the
-configuration folder, and Reset brings back the built-in text. A chat gets
-the new instructions with its next question after you change them.
+Thinread tells the assistant nothing beyond your question unless you write
+instructions in `ai_instructions.md` (Settings → Configuration → AI
+instructions). They are sent at the start of each chat, and again with a
+chat's next question after you change them.
 
 By default the question goes to DeepSeek Harness
 running as `dsh web` with the `dsh-acp-server` plugin. The answer shows in its

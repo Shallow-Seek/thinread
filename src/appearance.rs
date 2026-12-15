@@ -134,6 +134,12 @@ impl AssetSource for Icons {
             "icons/logo.svg" => Some(include_bytes!("../assets/icons/logo.svg")),
             "icons/bookmark.svg" => Some(include_bytes!("../assets/icons/bookmark.svg")),
             "icons/check.svg" => Some(include_bytes!("../assets/icons/check.svg")),
+            "icons/message-circle.svg" => {
+                Some(include_bytes!("../assets/icons/message-circle.svg"))
+            }
+            "icons/message-square-plus.svg" => {
+                Some(include_bytes!("../assets/icons/message-square-plus.svg"))
+            }
             "icons/chevron-left.svg" => Some(include_bytes!("../assets/icons/chevron-left.svg")),
             "icons/chevron-right.svg" => Some(include_bytes!("../assets/icons/chevron-right.svg")),
             "icons/command.svg" => Some(include_bytes!("../assets/icons/command.svg")),

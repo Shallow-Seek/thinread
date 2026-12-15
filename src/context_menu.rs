@@ -18,6 +18,9 @@ pub enum Action {
     FitWidth,
     FitPage,
     ToggleDark,
+    AskAi,
+    AskAiNew,
+    AiChats,
     RevealFile,
     CopyPath,
     Settings,
@@ -120,6 +123,28 @@ impl MenuState {
                 enabled: true,
             });
         }
+        items.push(Item::Separator);
+        items.push(Item::Action {
+            action: Action::AskAi,
+            label: "Ask AI…",
+            icon: "message-circle",
+            hint: "",
+            enabled: true,
+        });
+        items.push(Item::Action {
+            action: Action::AskAiNew,
+            label: "Ask AI in a new chat…",
+            icon: "message-square-plus",
+            hint: "",
+            enabled: true,
+        });
+        items.push(Item::Action {
+            action: Action::AiChats,
+            label: "Choose AI chat…",
+            icon: "list-tree",
+            hint: "",
+            enabled: true,
+        });
         items.push(Item::Separator);
         items.push(Item::Action {
             action: Action::Bookmark,
@@ -254,6 +279,8 @@ mod tests {
             Action::Find,
             Action::OpenLink,
             Action::JumpReference,
+            Action::AskAi,
+            Action::AiChats,
             Action::RevealFile,
             Action::CopyPath,
         ] {

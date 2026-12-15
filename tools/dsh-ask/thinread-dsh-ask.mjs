@@ -210,35 +210,24 @@ class Connection {
 /* prompts                                                             */
 /* ------------------------------------------------------------------ */
 
-const isDjvu = (file) => /\.(djvu|djv)$/i.test(file);
-
-// The instructions sent with a chat's first question about a book: the ones
-// Thinread sends (its Settings window's "AI instructions"), else these.
-function intro(file) {
-  const tools = isDjvu(file) ? 'ddjvu or djvutxt' : 'pdftoppm or pdftotext';
-  return [
-    "I'm reading a book in Thinread, a PDF and DjVu reader, and sending you questions from it. We continue the conversation here.",
-    "Each question gives the book's file and my page. That is the page's position in the file, not the number printed on it. "
-      + `Open any page you need, with ${tools} for example. Save page images in the current folder, because /tmp is emptied between commands. `
-      + "Don't change my files. Before saying the book is wrong, check the page.",
-    'Use markdown, with LaTeX math in $...$ or $$...$$.',
-  ].join('\n\n');
-}
-
 const cut = (text, limit) => (text.length > limit ? `${text.slice(0, limit)} …[cut]` : text);
 const quote = (text) => text.trim().split('\n').map((line) => `> ${line}`).join('\n');
 
-const instructionsOf = (request) => {
-  const text = typeof request.instructions === 'string' ? request.instructions.trim() : '';
-  return text || intro(request.file);
-};
+// Thinread's "AI instructions" (ai_instructions.md), or '' for none.
+const instructionsOf = (request) => (typeof request.instructions === 'string' ? request.instructions.trim() : '');
 const hash = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 
 // introduce: null, 'first' or 'changed'.
 function promptText(request, introduce, imageSent) {
   const parts = [];
-  if (introduce === 'changed') parts.push(`My instructions have changed. From now on:\n\n${instructionsOf(request)}`, '---');
-  else if (introduce) parts.push(instructionsOf(request), '---');
+  const instructions = instructionsOf(request);
+  if (introduce === 'changed') {
+    parts.push(instructions
+      ? `My instructions have changed. From now on:\n\n${instructions}`
+      : 'Forget the instructions I gave earlier in this chat.', '---');
+  } else if (introduce === 'first' && instructions) {
+    parts.push(instructions, '---');
+  }
   parts.push(request.question.trim());
   const pages = request.last_page && request.last_page !== request.page
     ? `pages ${request.page}–${request.last_page}` : `page ${request.page}`;
@@ -315,8 +304,9 @@ async function send(requestFile) {
     const wanted = hash(instructionsOf(request));
     const blocks = () => {
       const given = book.instructed[sessionId];
-      const introduce = given === wanted ? null
-        : given || book.introduced.includes(sessionId) ? 'changed' : 'first';
+      // Chats from before instructions were recorded count as having none.
+      const had = given ?? (book.introduced.includes(sessionId) ? hash('') : undefined);
+      const introduce = had === wanted ? null : had === undefined ? 'first' : 'changed';
       const list = [{ type: 'text', text: promptText(request, introduce, image !== null) }];
       debug(`instructions: ${introduce || 'already given'}; prompt starts: ${list[0].text.slice(0, 60).replace(/\n/g, ' ')}`);
       if (image) list.push({ type: 'image', mimeType: 'image/png', data: image });
@@ -347,45 +337,36 @@ async function send(requestFile) {
 }
 
 /* ------------------------------------------------------------------ */
-/* list and pin: read dsh's projection cache, not the server           */
+/* list and pin: only the chats Thinread has used, from dsh-chats.json  */
 /* ------------------------------------------------------------------ */
 
-function sessionLogs() {
+// DSH keeps a chat's log in sessions/<its folder>/<id>/, the folder named
+// after its working folder: '/home/u/.cache/thinread/ask' becomes
+// '--home-u-.cache-thinread-ask--'. A chat that has no folder was deleted.
+function chatDirs() {
   const root = path.join(DSH_HOME, 'sessions');
-  const logs = new Map();
-  for (const dir of safeReaddir(root)) {
-    for (const id of safeReaddir(path.join(root, dir))) {
-      logs.set(id, path.join(root, dir, id, 'session.v4.jsonl.zstd'));
-    }
-  }
-  return logs;
-}
-
-function safeReaddir(dir) {
-  try { return fs.readdirSync(dir); } catch { return []; }
+  const own = path.join(root, `--${AGENT_DIR.replace(/^\/+/, '').replace(/\//g, '-')}--`);
+  let all = null; // the other folders, read only when needed
+  return (id) => {
+    if (fs.existsSync(path.join(own, id))) return path.join(own, id);
+    all ??= fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+    const dir = all.find((name) => fs.existsSync(path.join(root, name, id)));
+    return dir ? path.join(root, dir, id) : null;
+  };
 }
 
 const mtime = (file) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
 
-function chats() {
-  const cache = path.join(DSH_HOME, 'storages/session_projcache/sessions');
-  const logs = sessionLogs();
-  const out = [];
-  for (const name of safeReaddir(cache)) {
-    const id = name.endsWith('.json') ? name.slice(0, -5) : null;
-    if (!id || !logs.has(id)) continue;
-    let record = {};
-    try { record = JSON.parse(fs.readFileSync(path.join(cache, name), 'utf8')).record || {}; } catch {}
-    const identity = record.identity || {};
-    if (identity.parentSession) continue; // subagents
-    const title = record.rows && record.rows.title && record.rows.title.val;
-    out.push({
-      id,
-      title: typeof title === 'string' && title.trim() ? title.trim().replace(/\s+/g, ' ') : '(untitled)',
-      active: Math.max(mtime(path.join(cache, name)), mtime(logs.get(id))),
-    });
-  }
-  return out.sort((a, b) => b.active - a.active);
+function chatInfo(id, dirOf) {
+  const dir = dirOf(id);
+  if (!dir) return null;
+  const cached = path.join(DSH_HOME, 'storages/session_projcache/sessions', `${id}.json`);
+  let title;
+  try { title = JSON.parse(fs.readFileSync(cached, 'utf8')).record.rows.title.val; } catch {}
+  return {
+    title: typeof title === 'string' && title.trim() ? title.trim().replace(/\s+/g, ' ') : '(untitled)',
+    active: Math.max(mtime(cached), mtime(path.join(dir, 'session.v4.jsonl.zstd'))),
+  };
 }
 
 function ago(ms) {
@@ -396,23 +377,35 @@ function ago(ms) {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
-// The book's chats first (current one on top), then other recent chats.
+// This book's chats (its current one first), then the chats of other books
+// read in Thinread, newest first. Chats of other programs are not listed.
 function list(file) {
-  const book = readState().books[file] || { current: null, introduced: [] };
-  const mine = new Set(book.introduced || []);
-  const all = chats();
-  const rank = (chat) => (chat.id === book.current ? 0 : mine.has(chat.id) ? 1 : 2);
-  const rows = all
-    .filter((chat) => rank(chat) < 2 || all.indexOf(chat) < 40)
-    .sort((a, b) => rank(a) - rank(b) || b.active - a.active)
-    .map((chat) => ({
-      id: chat.id,
-      title: chat.title,
-      ago: ago(chat.active),
-      current: chat.id === book.current,
-      book: mine.has(chat.id),
-    }));
-  process.stdout.write(`${JSON.stringify(rows)}\n`);
+  const books = readState().books;
+  const book = books[file] || { current: null, introduced: [] };
+  const owner = new Map(); // chat id -> the book it was first used for
+  for (const [name, entry] of Object.entries(books)) {
+    for (const id of [entry.current, ...(entry.introduced || [])]) {
+      if (id && (!owner.has(id) || name === file)) owner.set(id, name);
+    }
+  }
+  const dirOf = chatDirs();
+  const rows = [];
+  for (const [id, name] of owner) {
+    const info = chatInfo(id, dirOf);
+    if (!info) continue;
+    const mine = name === file;
+    rows.push({
+      id,
+      title: mine ? info.title : `${info.title} · ${path.basename(name)}`,
+      active: info.active,
+      current: id === book.current,
+      book: mine,
+    });
+  }
+  const rank = (row) => (row.current ? 0 : row.book ? 1 : 2);
+  rows.sort((a, b) => rank(a) - rank(b) || b.active - a.active);
+  const out = rows.map(({ active, ...row }) => ({ ...row, ago: ago(active) }));
+  process.stdout.write(`${JSON.stringify(out)}\n`);
 }
 
 function pin(file, id) {

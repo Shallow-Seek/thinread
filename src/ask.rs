@@ -41,22 +41,19 @@ pub struct Request {
     pub context: Option<String>,
     /// A PNG of the selected area (or of a page with no text layer).
     pub image: Option<PathBuf>,
-    /// What to tell the assistant at the start of a chat (the Settings
-    /// window's "AI instructions"). The helper sends it with a chat's first
+    /// What to tell the assistant at the start of a chat (Settings → AI
+    /// instructions), if anything. The helper sends it with a chat's first
     /// question, and again after it changes.
     pub instructions: Option<String>,
 }
 
-/// The built-in "AI instructions".
-pub const DEFAULT_INSTRUCTIONS: &str = include_str!("../assets/ai_instructions.md");
-
-/// The "AI instructions": `ai_instructions.md` in the configuration
-/// directory when it has any text, else the built-in ones.
-pub fn instructions(config_directory: Option<&Path>) -> String {
+/// The "AI instructions": the text of `ai_instructions.md` in the
+/// configuration directory (Settings → AI instructions). None when it is
+/// missing or blank: no instructions are sent.
+pub fn instructions(config_directory: Option<&Path>) -> Option<String> {
     config_directory
         .and_then(|directory| std::fs::read_to_string(directory.join("ai_instructions.md")).ok())
         .filter(|text| !text.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_INSTRUCTIONS.to_string())
 }
 
 /// One chat `list` offers.
@@ -257,15 +254,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn instructions_file_overrides_the_built_in_text() {
+    fn instructions_come_only_from_the_file() {
         let directory = std::env::temp_dir().join(format!("thinread-ask-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
-        assert_eq!(instructions(None), DEFAULT_INSTRUCTIONS);
-        assert_eq!(instructions(Some(&directory)), DEFAULT_INSTRUCTIONS);
+        assert_eq!(instructions(None), None);
+        assert_eq!(instructions(Some(&directory)), None);
         std::fs::write(directory.join("ai_instructions.md"), "  \n").unwrap();
-        assert_eq!(instructions(Some(&directory)), DEFAULT_INSTRUCTIONS);
+        assert_eq!(instructions(Some(&directory)), None);
         std::fs::write(directory.join("ai_instructions.md"), "Answer in Chinese.").unwrap();
-        assert_eq!(instructions(Some(&directory)), "Answer in Chinese.");
+        assert_eq!(
+            instructions(Some(&directory)).as_deref(),
+            Some("Answer in Chinese.")
+        );
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
