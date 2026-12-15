@@ -7,6 +7,9 @@ pub struct TextBuffer {
     pub text: String,
     pub selection: Range<usize>,
     pub marked: Option<Range<usize>>,
+    /// Keep line breaks (the Ask AI prompt); other prompts turn them into
+    /// spaces.
+    pub multiline: bool,
 }
 
 impl TextBuffer {
@@ -22,7 +25,11 @@ impl TextBuffer {
             .map(|r| self.from_utf16(r))
             .or(self.marked.clone())
             .unwrap_or(self.selection.clone());
-        let text = text.replace(['\n', '\r'], " ");
+        let text = if self.multiline {
+            text.replace("\r\n", "\n").replace('\r', "\n")
+        } else {
+            text.replace(['\n', '\r'], " ")
+        };
         self.text.replace_range(range.clone(), &text);
         let end = range.start + text.len();
         self.selection = end..end;
@@ -55,6 +62,35 @@ impl TextBuffer {
         };
         self.selection = offset..offset;
         self.marked = None;
+    }
+    /// Move the cursor to the line above or below, keeping its column (in
+    /// characters) where the line is long enough. False on the first or
+    /// last line.
+    pub fn move_line(&mut self, up: bool) -> bool {
+        let cursor = self.selection.end;
+        let start = self.text[..cursor].rfind('\n').map_or(0, |i| i + 1);
+        let column = self.text[start..cursor].chars().count();
+        let target = if up {
+            if start == 0 {
+                return false;
+            }
+            self.text[..start - 1].rfind('\n').map_or(0, |i| i + 1)
+        } else {
+            match self.text[cursor..].find('\n') {
+                Some(i) => cursor + i + 1,
+                None => return false,
+            }
+        };
+        let end = self.text[target..]
+            .find('\n')
+            .map_or(self.text.len(), |i| target + i);
+        let offset = self.text[target..end]
+            .char_indices()
+            .nth(column)
+            .map_or(end, |(i, _)| target + i);
+        self.selection = offset..offset;
+        self.marked = None;
+        true
     }
     fn previous_boundary(&self, offset: usize) -> usize {
         self.text
@@ -89,6 +125,29 @@ fn utf16_offset(text: &str, target: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn multiline_keeps_breaks_and_moves_between_lines() {
+        let mut one = TextBuffer::default();
+        one.replace(None, "a\nb", false);
+        assert_eq!(one.text, "a b");
+        let mut text = TextBuffer {
+            multiline: true,
+            ..Default::default()
+        };
+        text.replace(None, "abcd\r\nx\nwxyz", false);
+        assert_eq!(text.text, "abcd\nx\nwxyz");
+        text.selection = 3..3; // abc|d
+        assert!(!text.move_line(true));
+        assert!(text.move_line(false)); // x| (a short line: its end)
+        assert_eq!(text.selection, 6..6);
+        assert!(text.move_line(false)); // w|xyz: column 1, as on the line above
+        assert_eq!(text.selection, 8..8);
+        assert!(!text.move_line(false));
+        assert!(text.move_line(true));
+        assert!(text.move_line(true));
+        assert_eq!(text.selection, 1..1); // a|bcd
+    }
+
     use super::*;
     #[test]
     fn navigation_and_deletion_keep_extended_graphemes_whole() {

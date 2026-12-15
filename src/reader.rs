@@ -237,6 +237,9 @@ pub struct Reader {
     region_drag: Option<([f32; 2], [f32; 2])>,
     region_selection: Option<(String, omapdf::region::Region)>,
     ask_draft: Option<AskDraft>,
+    /// A question typed and then cancelled with Escape: the next Ask AI
+    /// prompt starts with it.
+    ask_unsent: String,
     ai_chats: Vec<omapdf::ask::Chat>,
     region_action: RegionAction,
     context_menu: Option<MenuState>,
@@ -821,6 +824,7 @@ impl Reader {
             region_drag: None,
             region_selection: None,
             ask_draft: None,
+            ask_unsent: String::new(),
             ai_chats: Vec::new(),
             region_action: RegionAction::Select,
             context_menu: None,
@@ -3174,6 +3178,9 @@ impl Reader {
                 },
                 cx,
             );
+            self.input.multiline = true;
+            let unsent = std::mem::take(&mut self.ask_unsent);
+            self.input.replace(None, &unsent, false);
         } else {
             self.send_ask(question.to_string(), cx);
         }
@@ -3189,6 +3196,7 @@ impl Reader {
             self.set_status("The document changed; ask again".into());
             return;
         };
+        let typed = question.clone();
         let question = match question.trim() {
             "" if matches!(draft.subject, AskSubject::Page(_)) => "Explain this page.".to_string(),
             "" => "Explain this.".to_string(),
@@ -3254,11 +3262,16 @@ impl Reader {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.set_status(match result {
+                let message = match result {
                     Ok(message) if !message.is_empty() => message,
                     Ok(_) => "Question sent".into(),
-                    Err(error) => format!("Ask AI: {error:#}"),
-                });
+                    Err(error) => {
+                        // Not lost: the next Ask AI prompt starts with it.
+                        this.ask_unsent = typed;
+                        format!("Ask AI: {error:#} (your question is kept)")
+                    }
+                };
+                this.set_status(message);
                 cx.notify();
             });
         })
@@ -4717,6 +4730,9 @@ impl Reader {
                 self.set_status("Unlock cancelled".into());
             }
             self.finish_file_prompt();
+            if matches!(self.prompt, Some(Prompt::Ask | Prompt::AskNew)) {
+                self.ask_unsent = std::mem::take(&mut self.input.text);
+            }
             self.prompt = None;
             self.panel = None;
             self.layout_menu = false;
@@ -4800,6 +4816,15 @@ impl Reader {
                 };
                 self.panel_scroll
                     .scroll_to_item(self.panel_index, ScrollStrategy::Top);
+            } else if matches!(prompt, Prompt::Ask | Prompt::AskNew)
+                && key.key == "enter"
+                && key.modifiers.shift
+            {
+                self.input.replace(None, "\n", false);
+            } else if matches!(prompt, Prompt::Ask | Prompt::AskNew)
+                && matches!(key.key.as_str(), "up" | "down")
+            {
+                self.input.move_line(key.key == "up");
             } else if key.key == "backspace" {
                 self.input.backspace();
                 if prompt == Prompt::Filter {
@@ -8418,8 +8443,8 @@ impl Render for Reader {
                 Prompt::Password => "Password (Enter unlock · Esc cancel): ",
                 Prompt::EmbedAnnotations => "New annotated PDF: ",
                 Prompt::HighlightNote => "Highlight note: ",
-                Prompt::Ask => "Ask AI (Enter: explain this): ",
-                Prompt::AskNew => "Ask AI in a new chat (Enter: explain this): ",
+                Prompt::Ask => "Ask AI (Enter sends · Shift+Enter new line): ",
+                Prompt::AskNew => "Ask AI in a new chat (Enter sends · Shift+Enter new line): ",
                 Prompt::ImportLibrary => "Import library: ",
                 Prompt::ExportLibrary => "Export library: ",
                 Prompt::Bookmark => "Bookmark: ",
