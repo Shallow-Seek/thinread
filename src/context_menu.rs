@@ -18,6 +18,8 @@ pub enum Action {
     FitWidth,
     FitPage,
     ToggleDark,
+    RevealFile,
+    CopyPath,
     Settings,
 }
 #[derive(Clone, Debug)]
@@ -169,6 +171,21 @@ impl MenuState {
         });
         items.push(Item::Separator);
         items.push(Item::Action {
+            action: Action::RevealFile,
+            label: "Reveal in file manager",
+            icon: "folder-open",
+            hint: "",
+            enabled: true,
+        });
+        items.push(Item::Action {
+            action: Action::CopyPath,
+            label: "Copy file path",
+            icon: "copy",
+            hint: "",
+            enabled: true,
+        });
+        items.push(Item::Separator);
+        items.push(Item::Action {
             action: Action::Settings,
             label: "Settings",
             icon: "settings",
@@ -237,6 +254,8 @@ mod tests {
             Action::Find,
             Action::OpenLink,
             Action::JumpReference,
+            Action::RevealFile,
+            Action::CopyPath,
         ] {
             assert!(items.iter().any(
                 |item| matches!(item,Item::Action{action,enabled:true,..} if *action==wanted)

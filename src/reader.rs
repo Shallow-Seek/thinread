@@ -523,6 +523,49 @@ fn open_with_default_application(path: &std::path::Path) {
     });
 }
 
+/// Shows `path` selected in the file manager, through the freedesktop
+/// FileManager1 D-Bus service that file managers such as Nautilus, Dolphin
+/// and Bennu provide. Without one, opens the folder that holds it.
+fn reveal_in_file_manager(path: &std::path::Path) {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    std::thread::spawn(move || {
+        let shown = std::process::Command::new("dbus-send")
+            .args([
+                "--session",
+                "--print-reply",
+                "--dest=org.freedesktop.FileManager1",
+                "--type=method_call",
+                "/org/freedesktop/FileManager1",
+                "org.freedesktop.FileManager1.ShowItems",
+            ])
+            .arg(format!("array:string:{}", file_uri(&path)))
+            .arg("string:")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if !shown && let Some(folder) = path.parent() {
+            open_with_default_application(folder);
+        }
+    });
+}
+
+/// A `file://` URI for an absolute path, with every byte outside the
+/// unreserved set and `/` percent-encoded (spaces, CJK names, commas: a
+/// comma would split dbus-send's array).
+fn file_uri(path: &std::path::Path) -> String {
+    let mut uri = String::from("file://");
+    for &byte in path.as_os_str().as_encoded_bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+            uri.push(byte as char);
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri
+}
+
 /// Space the workspace's tabs take from a reader: a bar on top, a column on
 /// the left, or nothing when tabs are marks drawn over the left edge.
 fn tab_insets(config: &Config) -> (f32, f32) {
@@ -6056,6 +6099,21 @@ impl Reader {
             MenuAction::FitWidth => self.execute("fit_to_page_width", window, cx),
             MenuAction::FitPage => self.execute("fit_to_page", window, cx),
             MenuAction::ToggleDark => self.execute("toggle_dark_mode", window, cx),
+            MenuAction::RevealFile => {
+                if let Some(doc) = &self.document {
+                    reveal_in_file_manager(&doc.path);
+                    self.set_status("Showing the file in the file manager".into());
+                }
+            }
+            MenuAction::CopyPath => {
+                if let Some(doc) = &self.document {
+                    let path = std::path::absolute(&doc.path).unwrap_or_else(|_| doc.path.clone());
+                    cx.write_to_clipboard(ClipboardItem::new_string(
+                        path.to_string_lossy().into_owned(),
+                    ));
+                    self.set_status("File path copied".into());
+                }
+            }
             MenuAction::Settings => self.execute("settings", window, cx),
         }
         cx.notify();
@@ -9300,6 +9358,17 @@ mod chrome_tests {
         assert_eq!(
             tab_insets(&config),
             (crate::workspace::TAB_SIDEBAR_WIDTH, 0.)
+        );
+    }
+}
+
+#[cfg(test)]
+mod reveal_tests {
+    #[test]
+    fn file_uri_encodes_spaces_commas_and_cjk() {
+        assert_eq!(
+            super::file_uri(std::path::Path::new("/b/数学 a,b.djvu")),
+            "file:///b/%E6%95%B0%E5%AD%A6%20a%2Cb.djvu"
         );
     }
 }
