@@ -252,6 +252,32 @@ fn open_workspace(
                     workspace.add(Request::default(), window, cx);
                 }
                 workspace.save_session(cx);
+                // Once the shown tab has its page on screen, prepare the other
+                // restored tabs one at a time, so a first switch shows its page
+                // at once instead of the empty view while the file opens.
+                cx.spawn(async move |this, cx| {
+                    let executor = cx.background_executor().clone();
+                    executor.timer(std::time::Duration::from_millis(500)).await;
+                    loop {
+                        let Ok(Some(reader)) = this.update(cx, |this, cx| {
+                            this.tabs
+                                .iter()
+                                .map(|(reader, _)| reader.clone())
+                                .find(|reader| reader.update(cx, |reader, _| reader.preload_tab()))
+                        }) else {
+                            break;
+                        };
+                        loop {
+                            executor.timer(std::time::Duration::from_millis(25)).await;
+                            match reader.update(cx, |reader, _| reader.preloading()) {
+                                Ok(true) => {}
+                                // Finished, shown meanwhile, or the tab was closed.
+                                _ => break,
+                            }
+                        }
+                    }
+                })
+                .detach();
                 let handle = window.window_handle();
                 cx.spawn(async move |this, cx| {
                     while let Some(request) = pending.recv_async().await {

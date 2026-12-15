@@ -1421,6 +1421,33 @@ impl Reader {
         self.focus.focus(window);
     }
 
+    /// Start opening a restored background tab and drawing its saved page,
+    /// so the first switch to it shows the page at once. Returns whether a
+    /// preload started: false once it has one, or after it was shown.
+    pub fn preload_tab(&mut self) -> bool {
+        let Some((path, page)) = &self.deferred_open else {
+            return false;
+        };
+        if self.prepared.is_some() {
+            return false;
+        }
+        self.prepared = Some(PreparedOpen::new(
+            path.clone(),
+            *page,
+            self.config.clone(),
+            self.library_path.clone(),
+            self.rasterizer.clone(),
+        ));
+        true
+    }
+
+    /// Whether a preload started by [`Self::preload_tab`] is still running.
+    pub fn preloading(&self) -> bool {
+        self.prepared
+            .as_ref()
+            .is_some_and(|prepared| !prepared.worker.is_finished())
+    }
+
     /// Open a restored background tab's document the first time it is shown.
     pub fn show_tab(&mut self, cx: &mut Context<Self>) {
         if let Some((path, page)) = self.deferred_open.take() {
