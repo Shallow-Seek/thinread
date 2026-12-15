@@ -332,6 +332,15 @@ fn load_viewport_hint() -> ViewportHint {
         })
 }
 
+/// Open the window at the size it had last time. A compositor that tiles
+/// (niri) gives it that size again, so the first frame already has the
+/// final layout: the page drawn ahead of time is the one shown, and the
+/// saved scroll position is not applied to a different width.
+pub fn initial_window_size() -> (f32, f32) {
+    let hint = load_viewport_hint();
+    (hint.width, hint.height)
+}
+
 fn save_viewport_hint(hint: ViewportHint) {
     let Some(path) = viewport_hint_path() else {
         return;

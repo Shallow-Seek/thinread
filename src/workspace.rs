@@ -184,11 +184,12 @@ fn open_workspace(
     session: Option<(PathBuf, Session, bool)>,
     cx: &mut App,
 ) -> WindowHandle<Workspace> {
+    let (width, height) = crate::reader::initial_window_size();
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
-                size(px(1200.), px(900.)),
+                size(px(width), px(height)),
                 cx,
             ))),
             titlebar: Some(TitlebarOptions {
