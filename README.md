@@ -34,8 +34,7 @@ This README has two parts:
    and how to set up SyncTeX and the live LaTeX preview.
 2. **[Omapdf's README](#part-2-omapdfs-readme)**: the reader it is built on
    (reading, search, annotations, keys, configuration, building), kept from
-   the original with the names changed to Thinread. Thinread has dropped
-   Omapdf's EPUB support.
+   the original with the names changed to Thinread.
 
 ## What Thinread adds
 
@@ -373,8 +372,7 @@ Omapdf's own releases and AUR package.
 
 ### Reading
 
-- PDF support through the bundled native MuPDF engine, built without its
-  EPUB, HTML and SVG parts.
+- PDF support through the bundled native MuPDF engine.
 - Single-page, two-page spread, continuous horizontal and continuous vertical layouts.
 - Smooth keyboard and mouse-wheel scrolling, adjustable response and wheel speed,
   and direct trackpad scrolling.
