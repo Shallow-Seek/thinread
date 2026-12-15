@@ -25,8 +25,6 @@ and [commands](COMMANDS.md) for supported actions.
 - [ ] Remap stored locations after PDF page insertion or removal.
 - [ ] Render migrated rich bookmark drawing/font geometry; today it is archived and shown as a plain note.
 - [ ] Add full reader-frame screenshots and scratchpad integration.
-- [ ] Expand supported document formats and fixed-layout EPUB fidelity.
-- [ ] Explore interactive EPUB, audio and touch/mobile reading.
 
 ## Configuration and interface
 

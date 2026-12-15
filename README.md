@@ -5,7 +5,7 @@
 <h1 align="center">Thinread</h1>
 
 <p align="center">
-  <b>A minimal PDF, EPUB and DjVu reader for Wayland, made for writing LaTeX.</b><br>
+  <b>A minimal PDF and DjVu reader for Wayland, made for writing LaTeX.</b><br>
   Rust, GPUI and MuPDF, with no toolbar in the way.<br>
   Word-precise SyncTeX with Neovim and Zed, and a preview that redraws as you type.
 </p>
@@ -14,7 +14,7 @@
   <img alt="version" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FShallow-Seek%2Fthinread%2Fmain%2FCargo.toml&query=%24.package.version&prefix=v&label=version&color=1f6feb">
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-dea584?logo=rust&logoColor=white">
   <img alt="Wayland native" src="https://img.shields.io/badge/Wayland-native-ffbc00?logo=wayland&logoColor=white">
-  <img alt="Reads PDF, EPUB and DjVu" src="https://img.shields.io/badge/reads-PDF%20%C2%B7%20EPUB%20%C2%B7%20DjVu-6f42c1">
+  <img alt="Reads PDF and DjVu" src="https://img.shields.io/badge/reads-PDF%20%C2%B7%20DjVu-6f42c1">
   <img alt="LaTeX live preview and SyncTeX" src="https://img.shields.io/badge/LaTeX-live%20preview%20%C2%B7%20SyncTeX-008080">
   <a href="https://github.com/qwlp/omapdf"><img alt="Fork of Omapdf" src="https://img.shields.io/badge/fork%20of-Omapdf-555555"></a>
   <img alt="License GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-3da639">
@@ -33,8 +33,9 @@ This README has two parts:
 1. **[Thinread](#what-thinread-adds)**: what this fork adds, how to install it,
    and how to set up SyncTeX and the live LaTeX preview.
 2. **[Omapdf's README](#part-2-omapdfs-readme)**: the reader it is built on
-   (reading, search, annotations, EPUB, keys, configuration, building),
-   kept from the original with the names changed to Thinread.
+   (reading, search, annotations, keys, configuration, building), kept from
+   the original with the names changed to Thinread. Thinread has dropped
+   Omapdf's EPUB support.
 
 ## What Thinread adds
 
@@ -366,7 +367,8 @@ Omapdf's own releases and AUR package.
 
 ### Reading
 
-- PDF and EPUB support through the bundled native MuPDF engine.
+- PDF support through the bundled native MuPDF engine, built without its
+  EPUB, HTML and SVG parts.
 - Single-page, two-page spread, continuous horizontal and continuous vertical layouts.
 - Smooth keyboard and mouse-wheel scrolling, adjustable response and wheel speed,
   and direct trackpad scrolling.
@@ -405,18 +407,6 @@ Omapdf's own releases and AUR package.
 - JSON library backups and read-only migration from legacy JSON or combined/split
   SQLite libraries. Import reports retain unresolved records for later retry.
 
-### EPUB books
-
-- Native pagination with chapter structure, images, code and basic publisher styling.
-- Sans-serif body text with fixed line spacing, the same for every book, so
-  pages can be drawn on several threads at once.
-- EPUB code uses the Omarchy monospace font selected at startup. Restart Thinread
-  after changing that font to refresh code layout.
-- Adjustable text size, page width and page height.
-- Background reflow with text anchors that relocate reading positions, bookmarks,
-  marks and matching highlights.
-- The same search, annotations, layouts and reading history used for PDFs.
-
 ### Desktop and appearance
 
 - Native Wayland windows and GPU rendering through GPUI.
@@ -443,7 +433,6 @@ on each architecture.
 ```sh
 cargo build --release --locked
 ./target/release/thinread paper.pdf
-./target/release/thinread book.epub
 ```
 
 Build the portable executable after building the release reader:
@@ -553,7 +542,6 @@ page_layout vertical
 smooth_scroll 1
 wheel_scroll_multiplier 2.0
 document_theme 1
-epub_font_size 14
 highlight_color_a 0.94 0.64 1.0
 ```
 
@@ -595,7 +583,7 @@ Useful commands:
 thinread paper.pdf --page 12
 thinread first.pdf second.pdf
 thinread paper.pdf --execute-command 'search compiler'
-thinread --inspect book.epub
+thinread --inspect paper.pdf
 thinread --config /path/to/settings --library /path/to/library.json paper.pdf
 ```
 
@@ -647,7 +635,6 @@ local desktop tools. For example:
 python3 scripts/memory_smoke.py --binary target/release/thinread
 python3 scripts/settings_smoke.py paper.pdf --binary target/release/thinread
 python3 scripts/reload_smoke.py --binary dist/thinread --no-tools
-python3 scripts/epub_smoke.py examples/reading-lab.epub --binary dist/thinread --no-tools
 ```
 
 The memory check visits 121 pages and samples resident memory. It also reports
@@ -670,7 +657,7 @@ See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY.md).
 The documents in [examples/](examples/) contain original text and generated
 geometric graphics, dedicated to the public domain under **CC0-1.0**. No commercial
 books or downloaded publications are bundled. They cover PDF reading, nested
-contents, image-only pages, EPUB reflow and a 1,220-page indexing workload.
+contents, image-only pages and a 1,220-page indexing workload.
 
 Regenerate them with `python3 scripts/generate_examples.py`. See the
 [fixture dedication](examples/LICENSE) and [fixture guide](examples/README.md).

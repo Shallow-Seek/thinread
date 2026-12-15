@@ -1,12 +1,9 @@
-use omapdf::{
-    document::{Document, EpubOptions},
-    raster::Rasterizer,
-};
+use omapdf::{document::Document, raster::Rasterizer};
 use std::{path::PathBuf, sync::Arc, time::Instant};
 fn main() -> anyhow::Result<()> {
     let path = PathBuf::from(std::env::args_os().nth(1).expect("document path"));
     let start = Instant::now();
-    let doc = Arc::new(Document::open_preview(&path, EpubOptions::default())?);
+    let doc = Arc::new(Document::open_preview(&path)?);
     println!(
         "{} pages; ready {:.2}ms; {} text pages loaded",
         doc.pages.len(),

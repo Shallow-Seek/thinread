@@ -133,8 +133,11 @@ applications' associations unless the user asks.
 Use the Omarchy skill when changing desktop/system configuration. Back up
 existing configuration before editing it. Do not modify `/usr/share/omarchy/`.
 
-Keep PDF/EPUB/DjVu processing native through the bundled engines. Do not add
+Keep PDF/DjVu processing native through the bundled engines. Do not add
 runtime requirements for Poppler commands, Calibre, or repository-local files.
+Thinread no longer reads EPUB: MuPDF is built without its `epub`, `html` and
+`svg` features (on 2026-12-15 the user chose this). Old `epub_*` preference
+keys are accepted and ignored.
 The portable artifact has a static launcher and an embedded runtime; the host
 still provides its Wayland compositor and GPU drivers. Preserve required
 third-party license notices, including the credit to Omapdf, when changing the

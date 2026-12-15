@@ -11,12 +11,12 @@ use std::{path::PathBuf, sync::Arc};
 #[derive(Parser)]
 #[command(name = "Thinread", bin_name = "thinread", version, about)]
 struct Arguments {
-    /// PDF, EPUB or DjVu to open
+    /// PDF or DjVu to open
     files: Vec<PathBuf>,
     /// Initial page (one based)
     #[arg(long)]
     page: Option<usize>,
-    /// Inspect a PDF, EPUB or DjVu without starting the GUI
+    /// Inspect a PDF or DjVu without starting the GUI
     #[arg(long)]
     inspect: bool,
     /// Use a separate library file
@@ -94,19 +94,12 @@ fn main() -> anyhow::Result<()> {
         return omapdf::lsp::run(arguments.library);
     }
     if arguments.inspect {
-        let epub = arguments
-            .config
-            .as_ref()
-            .map(|directory| omapdf::config::Config::load(directory).map(|config| config.epub))
-            .transpose()?
-            .unwrap_or_default();
-        let document = omapdf::document::Document::open_with_options(
+        let document = omapdf::document::Document::open_preview(
             arguments
                 .files
                 .first()
                 .map(|p| p.as_path())
                 .ok_or_else(|| anyhow::anyhow!("--inspect requires a file"))?,
-            epub,
         )?;
         println!(
             "{}\n{} pages\nSHA256 {}",

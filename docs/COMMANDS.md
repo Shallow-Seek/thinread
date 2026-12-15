@@ -86,7 +86,7 @@ These commands are available in the palette, keybindings and `--execute-command`
 | `next_page` | Navigate to the next/previous page. |
 | `next_state` | Go forward/backward in history. |
 | `next_tab` | Switch to the next document tab. |
-| `open` | Open a PDF, EPUB or DjVu path in another tab or window. |
+| `open` | Open a PDF or DjVu path in another tab or window. |
 | `open_document` | Open the file browser to open a document. |
 | `open_path` | Enter the path of a document to open. |
 | `open_prev_doc` | Choose a recently opened document. |

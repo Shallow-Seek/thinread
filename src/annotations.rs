@@ -187,7 +187,6 @@ fn read_native(
 ) -> Result<Imported> {
     let mut result = Imported::default();
     for index in 0..doc.pages.len() {
-        let _access = crate::document::native_access(doc.epub_options)?;
         let page = PdfPage::try_from(native.load_page(index as i32)?)?;
         let origin = page.bounds()?;
         let mut words = None;
@@ -284,10 +283,9 @@ fn read_native(
 
 pub fn read(doc: &Document, colors: &[u32; 26]) -> Result<Imported> {
     ensure!(
-        !doc.reflowable && doc.djvu.is_none(),
+        doc.djvu.is_none(),
         "PDF annotation import is available for PDF documents"
     );
-    let _access = crate::document::native_access(doc.epub_options)?;
     let mut native = PdfDocument::open(doc.path.to_str().context("PDF path must be UTF-8")?)?;
     doc.authenticate_native(&mut native)?;
     let imported = read_native(doc, &native, colors, true)?;
@@ -399,7 +397,7 @@ pub fn embed(
     destination: &Path,
 ) -> Result<(usize, usize)> {
     ensure!(
-        !doc.reflowable && doc.djvu.is_none(),
+        doc.djvu.is_none(),
         "Embedding annotations is available for PDF documents"
     );
     ensure!(
@@ -413,14 +411,12 @@ pub fn embed(
     let temporary = tempfile::Builder::new()
         .suffix(".pdf")
         .tempfile_in(parent)?;
-    let _access = crate::document::native_access(doc.epub_options)?;
     let mut native = PdfDocument::open(doc.path.to_str().context("PDF path must be UTF-8")?)?;
     doc.authenticate_native(&mut native)?;
     // Remove deleted annotations in the output document's memory only.
     // The original PDF and unrelated embedded annotations remain unchanged.
     if !library.deleted_annotations.is_empty() {
         for index in 0..doc.pages.len() {
-            let _access = crate::document::native_access(doc.epub_options)?;
             let mut page = PdfPage::try_from(native.load_page(index as i32)?)?;
             let mut removed = Vec::new();
             for annotation in page.annotations() {
@@ -488,7 +484,6 @@ pub fn embed(
     let (mut highlights, mut bookmarks) = (0, 0);
     for (number, (page_highlights, page_bookmarks)) in pages {
         ensure!(number < doc.pages.len(), "Annotation page is out of range");
-        let _access = crate::document::native_access(doc.epub_options)?;
         let mut page = PdfPage::try_from(native.load_page(number as i32)?)?;
         let mut annotations = HashMap::new();
         for annotation in page.annotations() {
@@ -660,7 +655,6 @@ pub fn embed(
         crate::reload::Revision::read(&doc.path)? == doc.revision,
         "Document changed during export; retry after reload"
     );
-    let _access = crate::document::native_access(doc.epub_options)?;
     native.save(
         temporary
             .path()

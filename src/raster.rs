@@ -178,31 +178,28 @@ impl Queue {
     /// The next job for a worker, and whether it is background work. A page
     /// another worker is drawing waits for that image instead of drawing it
     /// twice, and background work never takes the last free worker, so a page
-    /// the reader asks for starts at once. Only the first worker draws
-    /// reflowable books: opening one lays out the whole book, which is slower
-    /// than drawing its few text pages, so more workers would only repeat it.
-    fn next(&mut self, worker: usize, workers: usize) -> Option<(Job, bool)> {
+    /// the reader asks for starts at once.
+    fn next(&mut self, workers: usize) -> Option<(Job, bool)> {
         let wanted = |work: &Work| work.replies.iter().any(|r| r.owner.strong_count() > 0);
-        let mine = |document: &Document| worker == 0 || !document.reflowable;
         self.foreground.retain(wanted);
         if let Some(index) = self
             .foreground
             .iter()
-            .position(|work| mine(&work.document) && !self.running.contains(&work.key))
+            .position(|work| !self.running.contains(&work.key))
         {
             let work = self.foreground.remove(index)?;
             self.running.push(work.key.clone());
             return Some((Job::Page(work), false));
         }
         self.spans.retain(|job| job.owner.strong_count() > 0);
-        if let Some(index) = self.spans.iter().position(|job| mine(&job.document)) {
-            return Some((Job::Spans(self.spans.remove(index)?), false));
+        if let Some(job) = self.spans.pop_front() {
+            return Some((Job::Spans(job), false));
         }
         if self.background + 1 >= workers {
             return None;
         }
         self.thumbnails.retain(wanted);
-        let free = |work: &Work| mine(&work.document) && !self.running.contains(&work.key);
+        let free = |work: &Work| !self.running.contains(&work.key);
         let work = if let Some(index) = self.thumbnails.iter().position(free) {
             self.thumbnails.remove(index)?
         } else {
@@ -246,7 +243,7 @@ impl Worker {
                         active = None;
                         resizer.reset_internal_buffers();
                     }
-                    if let Some(job) = state.next(self.index, self.count) {
+                    if let Some(job) = state.next(self.count) {
                         break job;
                     }
                     if !untrimmed {
@@ -354,7 +351,7 @@ impl Worker {
                 work.key.theme,
                 work.key.overlay.as_ref(),
             )?;
-            // The worker already has the unlocked, laid-out document open.
+            // The worker already has the unlocked document open.
             if !work.thumbnail
                 && !work.replies.is_empty()
                 && !work.document.text_ready(work.key.page)
@@ -746,10 +743,8 @@ impl NativeDocument {
         if let Some(djvu) = &document.djvu {
             return Ok(Self::Djvu(djvu.clone()));
         }
-        let access = crate::document::native_access(document.epub_options)?;
         Ok(Self::Mupdf(MupdfDocument {
-            options: document.epub_options,
-            document: document.reopen_native(&access)?,
+            document: document.reopen_native()?,
             lists: VecDeque::new(),
             overlay: None,
         }))
@@ -780,7 +775,6 @@ impl NativeDocument {
 }
 
 struct MupdfDocument {
-    options: crate::document::EpubOptions,
     document: mupdf::Document,
     lists: VecDeque<(usize, mupdf::DisplayList)>,
     /// The live LaTeX overlay last drawn, by generation.
@@ -813,7 +807,6 @@ impl MupdfDocument {
         theme: Option<DocumentTheme>,
         overlay: Option<&LiveOverlay>,
     ) -> Result<image::RgbaImage> {
-        let _access = crate::document::native_access(self.options)?;
         let overlay_page = self.overlay_page(overlay, index);
         if let Some(position) = self.lists.iter().position(|(page, _)| *page == index) {
             let item = self.lists.remove(position).unwrap();

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check intermediate menu scroll frames, wheel reversal, and transient notification layout."""
 import argparse,json,pathlib,select,subprocess,tempfile,time
+from generate_examples import write_pdf
 parser=argparse.ArgumentParser();parser.add_argument('--binary',default='target/debug/thinread');args=parser.parse_args()
 def hypr(*args):return subprocess.check_output(['hyprctl',*args],text=True)
 def dispatch(expr):return hypr('eval','hl.dispatch('+expr+')')
@@ -14,7 +15,9 @@ with tempfile.TemporaryDirectory(prefix='omapdf-wheel-') as temporary:
     flags=subprocess.check_output(['pkg-config','--cflags','--libs','wayland-client'],text=True).split()
     subprocess.run(['cc','-Wall','-Wextra','-Werror','-I'+str(root),'scripts/wheel_input.c',str(root/'virtual-pointer.c'),'-o',str(root/'wheel-input'),*flags],check=True)
     base=[args.binary,'--library',str(library),'--config',str(config)]
-    log=open(root/'gui.log','w+');process=subprocess.Popen(base+[str(pathlib.Path("examples/reading-lab.epub").resolve())],stdout=log,stderr=subprocess.STDOUT);pointer=None
+    pdf=root/'stations.pdf'
+    write_pdf(pdf, 32, station_headings=True)
+    log=open(root/'gui.log','w+');process=subprocess.Popen(base+[str(pdf)],stdout=log,stderr=subprocess.STDOUT);pointer=None
     def clients():return [w for w in json.loads(hypr('clients','-j')) if w.get('pid')==process.pid]
     def state():return json.loads(library.read_text()) if library.exists() else {}
     def wait(test):

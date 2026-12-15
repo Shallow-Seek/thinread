@@ -180,6 +180,19 @@ pub struct Page {
 }
 
 impl Page {
+    fn new(width: f32, height: f32) -> Result<Self> {
+        anyhow::ensure!(
+            width.is_finite() && height.is_finite() && width > 0. && height > 0.,
+            "Invalid page geometry"
+        );
+        Ok(Self {
+            width,
+            height,
+            words: SharedVec::default(),
+            links: SharedVec::default(),
+        })
+    }
+
     pub fn word_at(&self, x: f32, y: f32) -> Option<usize> {
         self.words.iter().position(|word| {
             x >= word.rect.x - 1.
@@ -214,26 +227,6 @@ impl Page {
     }
     pub fn text(&self) -> String {
         join_words(self.words.iter().map(|w| w.text.as_str()))
-    }
-    pub fn find(&self, query: &str) -> Vec<(usize, usize)> {
-        let terms: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
-        if terms.is_empty() {
-            return vec![];
-        }
-        self.words
-            .iter()
-            .map(|word| word.text.to_lowercase())
-            .collect::<Vec<_>>()
-            .windows(terms.len())
-            .enumerate()
-            .filter_map(|(i, words)| {
-                words
-                    .iter()
-                    .zip(&terms)
-                    .all(|(word, term)| word.contains(term))
-                    .then_some((i, i + terms.len()))
-            })
-            .collect()
     }
 }
 
@@ -293,8 +286,6 @@ pub struct Document {
     pub pages: Vec<Page>,
     pub outline: Vec<Outline>,
     pub revision: crate::reload::Revision,
-    pub reflowable: bool,
-    pub epub_options: EpubOptions,
     pub author: String,
     /// The DjVu decoder, for DjVu files; every other format goes through MuPDF.
     pub djvu: Option<crate::djvu::Djvu>,
@@ -305,159 +296,15 @@ pub struct Document {
     password: Option<Arc<Password>>,
 }
 
-/// EPUB pagination is independent of screen zoom, so annotations have stable coordinates.
-/// Typeface and line spacing are fixed (see [`epub_user_css`]); only these
-/// per-document layout values vary.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
-pub struct EpubOptions {
-    pub font_size: f32,
-    pub width: f32,
-    pub height: f32,
-}
-impl Default for EpubOptions {
-    fn default() -> Self {
-        Self {
-            font_size: 12.,
-            width: 420.,
-            height: 595.,
-        }
-    }
-}
-/// The line spacing every EPUB is set with.
-const EPUB_LINE_HEIGHT: f32 = 1.45;
-/// EPUB ids hash this form, so it keeps the line height it carried when
-/// that was a setting: books read at the default keep their ids.
-impl Serialize for EpubOptions {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        let mut options = serializer.serialize_struct("EpubOptions", 4)?;
-        options.serialize_field("font_size", &self.font_size)?;
-        options.serialize_field("line_height", &EPUB_LINE_HEIGHT)?;
-        options.serialize_field("width", &self.width)?;
-        options.serialize_field("height", &self.height)?;
-        options.end()
-    }
-}
-impl EpubOptions {
-    pub fn validate(self) -> Result<Self> {
-        anyhow::ensure!(
-            self.font_size.is_finite()
-                && (8.0..=28.).contains(&self.font_size)
-                && self.width.is_finite()
-                && (240.0..=900.).contains(&self.width)
-                && self.height.is_finite()
-                && (320.0..=1200.).contains(&self.height),
-            "Invalid EPUB typography settings"
-        );
-        Ok(self)
-    }
+/// Old saved tabs can still refer to books that Thinread no longer opens.
+pub fn is_epub(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("epub"))
 }
 
-/// Proof that this thread's MuPDF context is ready: see [`native_access`].
-pub(crate) struct NativeAccess(());
-
-// Pin one set of font files for lazy chapter layout and subsequent raster workers.
-// File descriptors also keep arbitrary host paths out of the CSS parser.
-fn epub_code_css() -> &'static str {
-    static FONTS: OnceLock<(String, Vec<std::fs::File>)> = OnceLock::new();
-    &FONTS.get_or_init(load_code_fonts).0
-}
-
-fn load_code_fonts() -> (String, Vec<std::fs::File>) {
-    use std::os::fd::AsRawFd;
-    let appearance = crate::appearance::Appearance::load();
-    let mut files = Vec::new();
-    let mut css = String::new();
-    for (pattern, weight, style) in [
-        ("monospace", "normal", "normal"),
-        ("monospace:bold", "bold", "normal"),
-        ("monospace:italic", "normal", "italic"),
-        ("monospace:bold:italic", "bold", "italic"),
-    ] {
-        let path = if pattern == "monospace" {
-            appearance.font_file().map(Path::to_owned)
-        } else {
-            crate::appearance::host_font(pattern)
-                .filter(|(family, _)| family == &appearance.font)
-                .map(|(_, path)| path)
-        };
-        let Some(file) = path.and_then(|path| std::fs::File::open(path).ok()) else {
-            if files.is_empty() {
-                break;
-            }
-            continue;
-        };
-        css.push_str(&format!("@font-face {{ font-family: OmapdfMono; font-weight: {weight}; font-style: {style}; src: url('/proc/self/fd/{}'); }}\n",file.as_raw_fd()));
-        files.push(file);
-    }
-    if !files.is_empty() {
-        css.push_str("pre, pre *, code, code *, kbd, samp, tt, td.codeline, td.codeline * { font-family: OmapdfMono, monospace !important; }");
-    }
-    (css, files)
-}
-
-// MuPDF's HTML table layout evaluates percentage widths on table cells against `em`
-// instead of available table width, causing code-listing tables (e.g. PragProg's
-// `table.processedcode` with `td.codeline { width: 100% }` or Pygments' `highlighttable`)
-// to divide space equally across columns and push code halfway across the page.
-//
-// The style sheet is the same for every book: MuPDF clones share one, and
-// changing it while another thread lays out a chapter would free CSS in use.
-fn epub_user_css() -> String {
-    let code_css = epub_code_css();
-    let line_height = EPUB_LINE_HEIGHT;
-    format!(
-        "{code_css}
-         body {{ font-family: sans-serif; line-height: {line_height}; margin: 18pt 16.8pt; }}
-         p {{ line-height: {line_height} !important; }}
-         img, svg {{ max-width: 100%; }}
-         pre, pre code, td.codeline {{ white-space: pre-wrap !important; text-align: left; }}
-         pre, pre code {{ overflow-wrap: break-word; }}
-         pre, td.codeline {{ font-size: 90% !important; line-height: 1.25 !important; }}
-         pre code, td.codeline code {{ font-size: 100% !important; }}
-         table.processedcode, .processedcode, table.highlighttable {{ width: auto !important; border-spacing: 0 !important; }}
-         table.processedcode td {{ padding-top: 0 !important; padding-bottom: 0 !important; }}
-         td, th {{ width: auto !important; }}"
-    )
-}
-
-/// Ready this thread's MuPDF context, and the shared EPUB style sheet once.
-/// Each thread has its own context and its own documents, so threads draw and
-/// extract pages in parallel.
-pub(crate) fn native_access(options: EpubOptions) -> Result<NativeAccess> {
-    options.validate()?;
-    static STYLE: OnceLock<Result<(), String>> = OnceLock::new();
-    STYLE
-        .get_or_init(|| {
-            mupdf::Context::get()
-                .set_user_css(&epub_user_css())
-                .map_err(|error| error.to_string())
-        })
-        .clone()
-        .map_err(anyhow::Error::msg)?;
-    thread_local! {
-        static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
-    if !READY.get() {
-        let mut context = mupdf::Context::get();
-        context.set_text_aa_level(8);
-        context.set_graphics_aa_level(8);
-        READY.set(true);
-    }
-    Ok(NativeAccess(()))
-}
-
-fn open_native(
-    path: &Path,
-    options: EpubOptions,
-    _access: &NativeAccess,
-    password: Option<&Password>,
-) -> Result<mupdf::Document> {
+fn open_native(path: &Path, password: Option<&Password>) -> Result<mupdf::Document> {
     let mut document = mupdf::Document::open(path)?;
     authenticate(&mut document, password)?;
-    if document.is_reflowable()? {
-        document.layout(options.width, options.height, options.font_size)?;
-    }
     Ok(document)
 }
 
@@ -468,71 +315,68 @@ fn geometry_cache() -> &'static parking_lot::Mutex<GeometryCache> {
     &CACHE
 }
 impl Document {
+    /// Open a fully indexed PDF. DjVu text layers stay lazy.
     pub fn open(path: &Path) -> Result<Self> {
-        Self::open_with_options(path, EpubOptions::default())
+        let document = Self::open_preview(path)?;
+        if document.djvu.is_none() {
+            document.ensure_all_text()?;
+        }
+        Ok(document)
     }
-    pub fn open_with_options(path: &Path, options: EpubOptions) -> Result<Self> {
-        Self::open_impl(path, options, true)
+
+    /// Read page sizes and the first page's text and links.
+    pub fn open_preview(path: &Path) -> Result<Self> {
+        Self::open_authenticated(path, None)
     }
-    pub fn open_preview(path: &Path, options: EpubOptions) -> Result<Self> {
-        Self::open_impl(path, options, false)
+
+    pub fn unlock_preview(path: &Path, password: String) -> Result<Self> {
+        Self::open_authenticated(path, Some(Arc::new(Password(password.into_bytes()))))
     }
-    pub fn unlock_preview(path: &Path, options: EpubOptions, password: String) -> Result<Self> {
-        Self::open_authenticated(
-            path,
-            options,
-            false,
-            Some(Arc::new(Password(password.into_bytes()))),
-        )
+
+    fn check_revision(&self) -> Result<()> {
+        anyhow::ensure!(
+            crate::reload::Revision::read(&self.path)? == self.revision,
+            "Document changed on disk during loading"
+        );
+        Ok(())
     }
-    pub(crate) fn reopen_native(&self, access: &NativeAccess) -> Result<mupdf::Document> {
+
+    pub(crate) fn reopen_native(&self) -> Result<mupdf::Document> {
         anyhow::ensure!(self.djvu.is_none(), "Not available for DjVu documents");
-        open_native(
-            &self.path,
-            self.epub_options,
-            access,
-            self.password.as_deref(),
-        )
+        let native = open_native(&self.path, self.password.as_deref())?;
+        // Check after opening so an atomic replacement cannot supply pages
+        // for an older document's geometry and text index.
+        self.check_revision()?;
+        Ok(native)
     }
     pub(crate) fn authenticate_native(&self, native: &mut mupdf::Document) -> Result<()> {
         authenticate(native, self.password.as_deref())
     }
-    fn open_impl(path: &Path, options: EpubOptions, eager: bool) -> Result<Self> {
-        let canonical = path.canonicalize()?;
-        let password = PASSWORDS
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Document session unavailable"))?
-            .get(&canonical)
-            .and_then(std::sync::Weak::upgrade);
-        Self::open_authenticated(&canonical, options, eager, password)
-    }
-    fn open_authenticated(
-        path: &Path,
-        options: EpubOptions,
-        eager: bool,
-        password: Option<Arc<Password>>,
-    ) -> Result<Self> {
+    fn open_authenticated(path: &Path, password: Option<Arc<Password>>) -> Result<Self> {
         let path = path
             .canonicalize()
             .with_context(|| format!("Cannot open {}", path.display()))?;
+        anyhow::ensure!(
+            !is_epub(&path),
+            "Thinread opens PDF and DjVu files, not EPUB books"
+        );
         let mut file = std::fs::File::open(&path)?;
         let revision = crate::reload::Revision::from_metadata(&file.metadata()?);
         let cache = dirs::cache_dir().map(|path| path.join("thinread/fingerprints-v1"));
-        let (content_id, reflow_id) = crate::fingerprint::document_ids(
-            &mut file,
-            &path,
-            revision,
-            &serde_json::to_vec(&options)?,
-            cache.as_deref(),
-        )?;
-        if crate::djvu::is_djvu(&path) {
-            return Self::open_djvu(path, revision, content_id);
+        let id = crate::fingerprint::document_id(&mut file, &path, revision, cache.as_deref())?;
+        if crate::djvu::is_djvu(&file) {
+            return Self::open_djvu(path, revision, id);
         }
-        let access = native_access(options)?;
-        let native = open_native(&path, options, &access, password.as_deref())
+        let password = match password {
+            Some(password) => Some(password),
+            None => PASSWORDS
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Document session unavailable"))?
+                .get(&path)
+                .and_then(std::sync::Weak::upgrade),
+        };
+        let native = open_native(&path, password.as_deref())
             .with_context(|| format!("Cannot read {}", path.display()))?;
-        let reflowable = native.is_reflowable()?;
-        let id = if reflowable { reflow_id } else { content_id };
         let title = native
             .metadata(mupdf::MetadataName::Title)
             .ok()
@@ -551,48 +395,27 @@ impl Document {
             total > 0 && total <= 100_000,
             "Document has no pages or exceeds the page limit"
         );
-        // Use the content and typography hash here, even for live layouts:
-        // the project's stable library id can span different page sizes.
-        let cached = if eager {
-            None
-        } else {
-            geometry_cache()
-                .lock()
-                .iter()
-                .find(|(key, _)| key == &id)
-                .map(|(_, sizes)| sizes.clone())
-        };
-        let mut pages = Vec::with_capacity(total as usize);
+        // Live layouts share a library id across revisions. Only the content
+        // hash identifies a particular set of page sizes.
+        let total = total as usize;
+        let cached = geometry_cache()
+            .lock()
+            .iter()
+            .find(|(key, sizes)| key == &id && sizes.len() == total)
+            .map(|(_, sizes)| sizes.clone());
+        let mut pages = Vec::with_capacity(total);
         for index in 0..total {
-            let loaded = if index == 0
-                || eager
-                || cached
-                    .as_ref()
-                    .is_none_or(|sizes| sizes.len() != total as usize)
+            if index > 0
+                && let Some(sizes) = &cached
             {
-                let page = native.load_page(index)?;
-                let bounds = page.bounds()?;
-                Some((page, bounds))
-            } else {
-                None
-            };
-            let (width, height) = if let Some((_, bounds)) = &loaded {
-                (bounds.x1 - bounds.x0, bounds.y1 - bounds.y0)
-            } else {
-                cached.as_ref().unwrap()[index as usize]
-            };
-            anyhow::ensure!(
-                width.is_finite() && height.is_finite() && width > 0. && height > 0.,
-                "Invalid page geometry"
-            );
-            let content = Page {
-                width,
-                height,
-                words: SharedVec::default(),
-                links: SharedVec::default(),
-            };
-            if eager || index == 0 {
-                let (page, bounds) = loaded.unwrap();
+                let (width, height) = sizes[index];
+                pages.push(Page::new(width, height)?);
+                continue;
+            }
+            let page = native.load_page(index as i32)?;
+            let bounds = page.bounds()?;
+            let content = Page::new(bounds.width(), bounds.height())?;
+            if index == 0 {
                 Self::extract_loaded(&page, bounds, &content)?;
             }
             pages.push(content);
@@ -672,8 +495,6 @@ impl Document {
             pages,
             outline,
             revision,
-            reflowable,
-            epub_options: options,
             author,
             djvu: None,
             indexing: Default::default(),
@@ -690,16 +511,7 @@ impl Document {
         let mut pages = Vec::with_capacity(total);
         for index in 0..total {
             let (width, height) = djvu.page_size(index)?;
-            anyhow::ensure!(
-                width.is_finite() && height.is_finite() && width > 0. && height > 0.,
-                "Invalid page geometry"
-            );
-            pages.push(Page {
-                width,
-                height,
-                words: SharedVec::default(),
-                links: SharedVec::default(),
-            });
+            pages.push(Page::new(width, height)?);
         }
         // Text layers are decoded lazily, like PDF pages; the first one now.
         Self::extract_djvu(&djvu, 0, &pages[0])?;
@@ -723,8 +535,6 @@ impl Document {
             pages,
             outline,
             revision,
-            reflowable: false,
-            epub_options: EpubOptions::default(),
             author,
             djvu: Some(djvu),
             indexing: Default::default(),
@@ -752,25 +562,11 @@ impl Document {
         if self.text_ready(page) {
             return Ok(());
         }
+        let output = self.pages.get(page).context("Page out of range")?;
         if let Some(djvu) = &self.djvu {
-            return Self::extract_djvu(
-                djvu,
-                page,
-                self.pages.get(page).context("Page out of range")?,
-            );
+            return Self::extract_djvu(djvu, page, output);
         }
-        let access = native_access(self.epub_options)?;
-        let native = open_native(
-            &self.path,
-            self.epub_options,
-            &access,
-            self.password.as_deref(),
-        )?;
-        Self::extract_page(
-            &native,
-            page,
-            self.pages.get(page).context("Page out of range")?,
-        )
+        Self::extract_page(&self.reopen_native()?, page, output)
     }
     pub fn ensure_all_text(&self) -> Result<()> {
         self.ensure_all_text_until(&std::sync::atomic::AtomicBool::new(false))
@@ -819,25 +615,16 @@ impl Document {
             }
             return Ok(());
         }
-        let native = {
-            let access = native_access(self.epub_options)?;
-            open_native(
-                &self.path,
-                self.epub_options,
-                &access,
-                self.password.as_deref(),
-            )?
-        };
+        let native = self.reopen_native()?;
         for index in range {
-            let page = &self.pages[index];
             if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                break;
+                return Ok(());
             }
             if !self.text_ready(index) {
-                Self::extract_page(&native, index, page)?;
+                Self::extract_page(&native, index, &self.pages[index])?;
             }
         }
-        Ok(())
+        self.check_revision()
     }
     pub(crate) fn extract_page(
         native: &mupdf::Document,
@@ -932,60 +719,6 @@ impl Document {
             prune_cache(directory, &path);
         }
         Ok(path)
-    }
-
-    /// Relocate a saved book position by nearby text when EPUB pagination changes.
-    pub fn remap_location(
-        &self,
-        previous: &Self,
-        location: &crate::state::Location,
-    ) -> crate::state::Location {
-        let mut mapped = location.clone();
-        mapped.document = self.id.clone();
-        let fraction = location.page as f32 / previous.pages.len().max(1) as f32;
-        mapped.page = ((fraction * self.pages.len() as f32) as usize).min(self.pages.len() - 1);
-        if let Some(old_page) = previous.pages.get(location.page) {
-            let y = -location.offset[1] * old_page.width;
-            let word = old_page
-                .words
-                .iter()
-                .enumerate()
-                .min_by(|(_, a), (_, b)| (a.rect.y - y).abs().total_cmp(&(b.rect.y - y).abs()))
-                .map(|(i, _)| i)
-                .unwrap_or(0);
-            for length in [6, 3, 1] {
-                let text = join_words(
-                    old_page.words[word..(word + length).min(old_page.words.len())]
-                        .iter()
-                        .map(|w| w.text.as_str()),
-                );
-                if let Some((page, start, _)) = self.find_text_near(&text, fraction) {
-                    mapped.page = page;
-                    mapped.offset = [
-                        0.,
-                        -self.pages[page].words[start].rect.y / self.pages[page].width,
-                    ];
-                    break;
-                }
-            }
-        }
-        mapped
-    }
-    pub fn find_text_near(&self, text: &str, fraction: f32) -> Option<(usize, usize, usize)> {
-        self.pages
-            .iter()
-            .enumerate()
-            .flat_map(|(page, content)| {
-                content
-                    .find(text)
-                    .into_iter()
-                    .map(move |(start, end)| (page, start, end))
-            })
-            .min_by(|a, b| {
-                (a.0 as f32 / self.pages.len() as f32 - fraction)
-                    .abs()
-                    .total_cmp(&(b.0 as f32 / self.pages.len() as f32 - fraction).abs())
-            })
     }
 
     /// Resolve common figure, table, section, equation and bibliography references.
@@ -1205,24 +938,6 @@ pub fn parse_bbox(xml: &str) -> Result<Vec<Page>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// EPUB ids hash these bytes: a change would orphan the positions and
-    /// highlights saved for every EPUB already in the library.
-    #[test]
-    fn epub_options_serialize_as_before() {
-        assert_eq!(
-            serde_json::to_string(&EpubOptions::default()).unwrap(),
-            r#"{"font_size":12.0,"line_height":1.45,"width":420.0,"height":595.0}"#
-        );
-        let larger = EpubOptions {
-            font_size: 14.,
-            ..Default::default()
-        };
-        assert_eq!(
-            serde_json::to_string(&larger).unwrap(),
-            r#"{"font_size":14.0,"line_height":1.45,"width":420.0,"height":595.0}"#
-        );
-    }
 
     fn line(text: &str) -> Vec<Word> {
         // One unit of width per character, so rects show which characters a word holds.

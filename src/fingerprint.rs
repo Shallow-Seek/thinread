@@ -14,21 +14,20 @@ use std::{
 struct Fingerprint {
     revision: Revision,
     content: String,
-    reflow: String,
 }
 
-pub(crate) fn document_ids(
+/// A document's id: the SHA-256 of its bytes, cached by path and revision.
+pub(crate) fn document_id(
     file: &mut File,
     path: &Path,
     revision: Revision,
-    typography: &[u8],
     cache: Option<&Path>,
-) -> Result<(String, String)> {
+) -> Result<String> {
     let cache_file = cache.map(|directory| {
         let mut key = Sha256::new();
         key.update(path.as_os_str().as_bytes());
-        key.update([0]);
-        key.update(typography);
+        // Keep content fingerprints separate from older cache entries.
+        key.update(b"\0content");
         directory.join(format!("{:x}.json", key.finalize()))
     });
     if let Some(cached) = cache_file.as_ref().and_then(|path| {
@@ -40,14 +39,13 @@ pub(crate) fn document_ids(
             .ok()?;
         serde_json::from_slice::<Fingerprint>(&bytes).ok()
     }) && cached.revision == revision
-        && [&cached.content, &cached.reflow].iter().all(|id| {
-            id.len() == 64
-                && id
-                    .bytes()
-                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-        })
+        && cached.content.len() == 64
+        && cached
+            .content
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
     {
-        return Ok((cached.content, cached.reflow));
+        return Ok(cached.content);
     }
     let mut hash = Sha256::new();
     let mut buffer = [0; 65536];
@@ -62,9 +60,7 @@ pub(crate) fn document_ids(
         Revision::from_metadata(&file.metadata()?) == revision,
         "Document changed while hashing"
     );
-    let content = format!("{:x}", hash.clone().finalize());
-    hash.update(typography);
-    let reflow = format!("{:x}", hash.finalize());
+    let content = format!("{:x}", hash.finalize());
     if let Some(path) = cache_file {
         // A missing/unwritable cache must never prevent opening a document.
         let _ = (|| -> Result<()> {
@@ -74,14 +70,13 @@ pub(crate) fn document_ids(
             staging.write_all(&serde_json::to_vec(&Fingerprint {
                 revision,
                 content: content.clone(),
-                reflow: reflow.clone(),
             })?)?;
             staging.flush()?;
             staging.persist(path)?;
             Ok(())
         })();
     }
-    Ok((content, reflow))
+    Ok(content)
 }
 
 #[cfg(test)]
@@ -97,12 +92,11 @@ mod tests {
         std::fs::write(&path, b"original").unwrap();
         let mut file = File::open(&path).unwrap();
         let revision = Revision::from_metadata(&file.metadata().unwrap());
-        let ids = document_ids(&mut file, &path, revision, b"options", Some(&cache)).unwrap();
-        assert_eq!(ids.0, format!("{:x}", Sha256::digest(b"original")));
-        assert_eq!(ids.1, format!("{:x}", Sha256::digest(b"originaloptions")));
+        let ids = document_id(&mut file, &path, revision, Some(&cache)).unwrap();
+        assert_eq!(ids, format!("{:x}", Sha256::digest(b"original")));
         file.seek(SeekFrom::Start(0)).unwrap();
         assert_eq!(
-            document_ids(&mut file, &path, revision, b"options", Some(&cache)).unwrap(),
+            document_id(&mut file, &path, revision, Some(&cache)).unwrap(),
             ids
         );
         assert_eq!(
@@ -120,7 +114,7 @@ mod tests {
             .unwrap();
         let mut file = File::open(&path).unwrap();
         let revision = Revision::from_metadata(&file.metadata().unwrap());
-        let changed = document_ids(&mut file, &path, revision, b"options", Some(&cache)).unwrap();
+        let changed = document_id(&mut file, &path, revision, Some(&cache)).unwrap();
         assert_ne!(
             changed, ids,
             "ctime detects edits even when size and mtime match"
@@ -134,12 +128,12 @@ mod tests {
         std::fs::write(entry, b"invalid cache").unwrap();
         file.rewind().unwrap();
         assert_eq!(
-            document_ids(&mut file, &path, revision, b"options", Some(&cache)).unwrap(),
+            document_id(&mut file, &path, revision, Some(&cache)).unwrap(),
             changed
         );
         file.rewind().unwrap();
         assert_eq!(
-            document_ids(&mut file, &path, revision, b"options", Some(&path)).unwrap(),
+            document_id(&mut file, &path, revision, Some(&path)).unwrap(),
             changed,
             "unwritable cache is optional"
         );

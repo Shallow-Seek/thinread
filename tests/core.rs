@@ -11,8 +11,15 @@ fn bbox_unicode_search_and_page_geometry() {
     assert_eq!(pages[0].word_at(20., 30.), Some(0));
     assert_eq!(pages[0].word_at(60., 30.), Some(1));
     assert_eq!(pages[0].word_at(200., 200.), None);
-    assert_eq!(pages[0].find("ÜBER research"), vec![(0, 2)]);
-    assert!(pages[0].find("").is_empty());
+    let pattern = omapdf::search::pattern("ÜBER research", Default::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(pages[0].find_regex(&pattern), vec![(0, 2)]);
+    assert!(
+        omapdf::search::pattern("", Default::default())
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(
         pages[0].find_regex(&regex::Regex::new(r"(?i)über\s+res\w+").unwrap()),
         vec![(0, 2)]
@@ -242,7 +249,10 @@ fn real_pdf_open_search_render_and_bad_input() {
     write_pdf(&path);
     let doc = Document::open(&path).unwrap();
     assert_eq!(doc.pages.len(), 1);
-    assert_eq!(doc.pages[0].find("hello research"), vec![(0, 2)]);
+    assert_eq!(
+        omapdf::search::find(&doc, "hello research", Default::default()).unwrap(),
+        vec![(0, 0, 2)]
+    );
     let png = doc.render(0, 400, directory.path(), false).unwrap();
     assert_eq!(&std::fs::read(png).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
     assert!(doc.render(1, 400, directory.path(), false).is_err());
@@ -410,96 +420,12 @@ fn write_pdf_stream_geometry(
 }
 
 #[test]
-fn epub_preview_defers_text_but_preserves_search_and_reflow_ids() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/reading-lab.epub");
-    let preview = Document::open_preview(&path, Default::default()).unwrap();
-    assert!(preview.reflowable);
-    assert_eq!(preview.indexed_pages(), 1);
-    let snapshot = preview.clone();
-    let full = Document::open(&path).unwrap();
-    assert_eq!(preview.id, full.id);
-    assert_eq!(preview.pages.len(), full.pages.len());
-    let target = full.find_text_near("Compilation", 0.1).unwrap();
-    assert!(target.0 > 0);
-    preview.ensure_page_text(target.0).unwrap();
-    assert!(snapshot.text_ready(target.0));
-    assert_eq!(preview.pages[target.0].text(), full.pages[target.0].text());
-    let matches = omapdf::search::find(&preview, "Compilation", Default::default()).unwrap();
-    assert!(!matches.is_empty());
-    assert_eq!(snapshot.indexed_pages(), snapshot.pages.len());
-}
-
-#[test]
-fn original_epub_fixture_has_native_text_links_contents_and_reflow_anchors() {
-    use omapdf::{document::EpubOptions, state::Location};
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/reading-lab.epub");
-    let doc = Document::open(&path).unwrap();
-    assert!(doc.reflowable);
-    assert!(doc.title.contains("Omapdf Reading Lab"));
-    assert!(doc.author.contains("Omapdf contributors"));
-    assert!(doc.pages.len() > 100);
-    assert!(doc.outline.len() > 20);
-    assert!(doc.pages.iter().any(|page| {
-        page.links
-            .iter()
-            .any(|link| link.target.starts_with('#') && link.target.contains('@'))
-    }));
-    assert!(doc.pages.iter().any(|page| {
-        page.links
-            .iter()
-            .any(|link| link.target.starts_with("https://"))
-    }));
-    let hit = doc.find_text_near("Compilation", 0.1).unwrap();
-    let old = Location {
-        document: doc.id.clone(),
-        page: hit.0,
-        offset: [
-            0.,
-            -doc.pages[hit.0].words[hit.1].rect.y / doc.pages[hit.0].width,
-        ],
-        ..Default::default()
-    };
-    let reflowed = Document::open_with_options(
-        &path,
-        EpubOptions {
-            font_size: 17.,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert_ne!(reflowed.id, doc.id);
-    assert!(reflowed.pages.len() > doc.pages.len());
-    let mapped = reflowed.remap_location(&doc, &old);
-    assert_eq!(mapped.document, reflowed.id);
-    assert!(
-        reflowed.pages[mapped.page]
-            .text()
-            .to_lowercase()
-            .contains("compilation")
-    );
-    let renderer = omapdf::raster::Rasterizer::new();
-    renderer.set_quality(1.);
-    let output = renderer
-        .render(std::sync::Arc::new(doc), hit.0, 420, false)
-        .unwrap();
-    assert_eq!(output.size(0).width.0, 420);
-    assert!(
-        output
-            .as_bytes(0)
-            .unwrap()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .any(|pixel| pixel[0] < 128)
-    );
-    assert!(
-        EpubOptions {
-            font_size: f32::NAN,
-            ..Default::default()
-        }
-        .validate()
-        .is_err()
-    );
+fn epub_books_are_refused_with_a_clear_message() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("book.epub");
+    std::fs::write(&path, b"PK\x03\x04").unwrap();
+    let error = Document::open_preview(&path).unwrap_err();
+    assert!(format!("{error:#}").contains("not EPUB"), "{error:#}");
 }
 
 #[test]
@@ -507,7 +433,7 @@ fn preview_shares_lazy_text_and_search_indexes_unvisited_pages() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("lazy.pdf");
     write_pdf_pages(&path, true);
-    let doc = Document::open_preview(&path, Default::default()).unwrap();
+    let doc = Document::open_preview(&path).unwrap();
     let snapshot = doc.clone();
     assert_eq!(doc.pages.len(), 2);
     assert_eq!(doc.indexed_pages(), 1);
@@ -519,8 +445,71 @@ fn preview_shares_lazy_text_and_search_indexes_unvisited_pages() {
     assert_eq!(hits.len(), 2);
     assert!(snapshot.pages[1].words.ready());
     assert_eq!(snapshot.pages[1].words[1].text, "research");
-    assert_eq!(doc.id, Document::open(&path).unwrap().id);
+    let indexed = Document::open(&path).unwrap();
+    assert_eq!(doc.id, indexed.id);
+    assert_eq!(indexed.indexed_pages(), 2);
+    assert_eq!(indexed.pages[1].text(), doc.pages[1].text());
+    let reopened = Document::open_preview(&path).unwrap();
+    assert_eq!(reopened.indexed_pages(), 1);
+    assert_eq!(
+        (reopened.pages[1].width, reopened.pages[1].height),
+        (300., 200.)
+    );
     assert!(doc.ensure_page_text(10).is_err());
+}
+
+#[test]
+fn lazy_pages_never_load_from_a_replacement_pdf() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("paper.pdf");
+    let replacement = directory.path().join("replacement.pdf");
+    write_pdf_pages(&path, true);
+    let doc = Document::open_preview(&path).unwrap();
+    write_pdf_stream(
+        &replacement,
+        true,
+        "BT /F1 18 Tf 30 150 Td (New edition) Tj ET\n",
+    );
+    std::fs::rename(replacement, &path).unwrap();
+    assert!(doc.ensure_page_text(1).is_err());
+    assert!(doc.ensure_all_text().is_err());
+    assert!(!doc.text_ready(1));
+    let new_doc = Document::open(&path).unwrap();
+    assert_ne!(new_doc.id, doc.id);
+    assert_eq!(new_doc.pages[1].text(), "New edition");
+}
+
+#[test]
+fn djvu_opens_lazily_even_with_a_cached_fingerprint() {
+    // Two original bilevel pages with one and two vertical bars, at 100 dpi.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/two-pages.djvu");
+    let first = Document::open_preview(&path).unwrap();
+    let doc = Document::open(&path).unwrap();
+    assert_eq!(doc.id, first.id);
+    assert_eq!(doc.pages.len(), 2);
+    assert_eq!(doc.pages[0].width, 72.);
+    assert_eq!(doc.pages[1].width, 144.);
+    assert_eq!(doc.indexed_pages(), 1);
+    doc.ensure_page_text(1).unwrap();
+    assert!(doc.text_ready(1));
+}
+
+#[test]
+fn old_epub_settings_do_not_affect_reader_preferences() {
+    use omapdf::config::Config;
+    let mut config = Config::default();
+    config
+        .parse_preferences(
+            "epub_serif 1
+         epub_page_width 390
+         epub_font_size obsolete
+         epub_line_height 1.4
+         epub_page_height 580
+         font_size 17",
+        )
+        .unwrap();
+    assert_eq!(config.font_size, 17.);
+    assert_eq!(config.value("epub_font_size"), "obsolete");
 }
 
 #[test]
@@ -621,7 +610,7 @@ fn bookmark_padding_cleanup_preserves_unicode_and_internal_replacement_character
 #[test]
 fn original_pdf_fixture_bookmarks_are_clean_and_keep_their_levels() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/reading-lab.pdf");
-    let document = Document::open_preview(&path, Default::default()).unwrap();
+    let document = Document::open_preview(&path).unwrap();
     assert!(
         document
             .outline
@@ -658,7 +647,7 @@ fn default_raster_matches_native_mupdf_pixels_without_post_processing() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("native.pdf");
     write_pdf(&path);
-    let document = std::sync::Arc::new(Document::open_preview(&path, Default::default()).unwrap());
+    let document = std::sync::Arc::new(Document::open_preview(&path).unwrap());
     let rendered = Rasterizer::new().render(document, 0, 930, false).unwrap();
     let native = mupdf::Document::open(path.to_str().unwrap()).unwrap();
     let list = native.load_page(0).unwrap().to_display_list(true).unwrap();
@@ -704,32 +693,26 @@ fn rounded_corners_and_document_theme_preferences_roundtrip() {
 }
 
 #[test]
-fn document_theme_cache_is_separate_and_reversible_for_pdf_and_epub() {
+fn document_theme_cache_is_separate_and_reversible() {
     use omapdf::raster::Rasterizer;
     let directory = tempfile::tempdir().unwrap();
     let pdf = directory.path().join("native-text.pdf");
     write_pdf(&pdf);
-    for path in [
-        pdf,
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/reading-lab.epub"),
-    ] {
-        let document =
-            std::sync::Arc::new(Document::open_preview(&path, Default::default()).unwrap());
-        let raster = Rasterizer::new();
-        let original = raster.render(document.clone(), 0, 400, false).unwrap();
-        raster.set_theme(Some((0x040816, 0xffcead)));
-        let themed = raster.render(document.clone(), 0, 400, false).unwrap();
-        assert!(!std::sync::Arc::ptr_eq(&original, &themed));
-        assert!(original.as_bytes(0) != themed.as_bytes(0));
-        raster.set_theme(Some((0xfafafa, 0x202020)));
-        let light = raster.render(document.clone(), 0, 400, false).unwrap();
-        assert!(light.as_bytes(0) != themed.as_bytes(0));
-        raster.set_theme(None);
-        assert!(std::sync::Arc::ptr_eq(
-            &original,
-            &raster.render(document, 0, 400, false).unwrap()
-        ));
-    }
+    let document = std::sync::Arc::new(Document::open_preview(&pdf).unwrap());
+    let raster = Rasterizer::new();
+    let original = raster.render(document.clone(), 0, 400, false).unwrap();
+    raster.set_theme(Some((0x040816, 0xffcead)));
+    let themed = raster.render(document.clone(), 0, 400, false).unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&original, &themed));
+    assert!(original.as_bytes(0) != themed.as_bytes(0));
+    raster.set_theme(Some((0xfafafa, 0x202020)));
+    let light = raster.render(document.clone(), 0, 400, false).unwrap();
+    assert!(light.as_bytes(0) != themed.as_bytes(0));
+    raster.set_theme(None);
+    assert!(std::sync::Arc::ptr_eq(
+        &original,
+        &raster.render(document, 0, 400, false).unwrap()
+    ));
 }
 
 #[test]
@@ -751,10 +734,8 @@ fn themed_render_preserves_images_and_antialiases_colored_text_natively() {
             "0.0627451 0.1254902 0.1882353 rg 0 0 300 200 re f\n{image}0.5019608 0.3764706 0.7529412 rg BT /F1 24 Tf 10 170 Td (Blue heading) Tj ET"
         ),
     );
-    let doc =
-        std::sync::Arc::new(Document::open_preview(&original_path, Default::default()).unwrap());
-    let reference =
-        std::sync::Arc::new(Document::open_preview(&reference_path, Default::default()).unwrap());
+    let doc = std::sync::Arc::new(Document::open_preview(&original_path).unwrap());
+    let reference = std::sync::Arc::new(Document::open_preview(&reference_path).unwrap());
     let raster = Rasterizer::new();
     let original = raster.render(doc.clone(), 0, 600, false).unwrap();
     let expected = raster.render(reference, 0, 600, false).unwrap();
@@ -795,7 +776,7 @@ fn visual_ruler_crosses_pages_skips_empty_pages_and_clamps() {
         true,
         "BT /F1 12 Tf 30 160 Td (First line) Tj 0 -20 Td (Second line) Tj 0 -20 Td (Third line) Tj ET\n",
     );
-    let mut doc = Document::open_preview(&path, Default::default()).unwrap();
+    let mut doc = Document::open_preview(&path).unwrap();
     let first = navigate(&doc, None, (0, [30., 40.]), 0).unwrap().unwrap();
     assert_eq!(first.page, 0);
     assert_eq!(first.word, 0);
@@ -843,56 +824,47 @@ fn visual_ruler_crosses_pages_skips_empty_pages_and_clamps() {
     assert!(navigate(&doc, None, (0, [0., 0.]), 10).unwrap().is_none());
 }
 
+/// Threads open, read and draw documents at once, with no lock between them.
 #[test]
-fn concurrent_epub_typography_and_pdf_rasters_match_sequential_results() {
-    use omapdf::{document::EpubOptions, raster::Rasterizer};
+fn concurrent_pdf_opens_and_rasters_match_sequential_results() {
+    use omapdf::raster::Rasterizer;
     use std::sync::{Arc, Barrier};
     let directory = tempfile::tempdir().unwrap();
-    let pdf = directory.path().join("concurrent.pdf");
-    write_pdf(&pdf);
-    let epub = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/reading-lab.epub");
-    let options = [
-        EpubOptions {
-            font_size: 10.,
-            ..Default::default()
-        },
-        EpubOptions {
-            font_size: 20.,
-            ..Default::default()
-        },
+    let pdfs = [
+        directory.path().join("one.pdf"),
+        directory.path().join("two.pdf"),
     ];
+    write_pdf(&pdfs[0]);
+    write_pdf_pages(&pdfs[1], true);
     let signature = |doc: &Document| {
-        (
-            doc.pages.len(),
-            [0, doc.pages.len() / 2, doc.pages.len() - 1].map(|page| {
-                doc.pages[page]
-                    .words
+        doc.pages
+            .iter()
+            .map(|page| {
+                page.words
                     .iter()
                     .map(|word| (word.text.clone(), word.rect))
                     .collect::<Vec<_>>()
-            }),
-        )
+            })
+            .collect::<Vec<_>>()
     };
-    let expected =
-        options.map(|option| signature(&Document::open_with_options(&epub, option).unwrap()));
-    assert_ne!(expected[0].0, expected[1].0);
+    let expected = pdfs
+        .clone()
+        .map(|path| signature(&Document::open(&path).unwrap()));
+    assert_ne!(expected[0], expected[1]);
     let barrier = Arc::new(Barrier::new(4));
     std::thread::scope(|scope| {
         for worker in 0..4 {
             let barrier = barrier.clone();
-            let options = &options;
             let expected = &expected;
-            let epub = &epub;
-            let pdf = &pdf;
+            let pdfs = &pdfs;
             scope.spawn(move || {
                 barrier.wait();
                 for iteration in 0..3 {
                     let index = (worker + iteration) % 2;
-                    let doc = Document::open_with_options(epub, options[index]).unwrap();
+                    let doc = Arc::new(Document::open(&pdfs[index]).unwrap());
                     assert_eq!(signature(&doc), expected[index]);
-                    let pdf = Arc::new(Document::open_preview(pdf, Default::default()).unwrap());
                     let raster = Rasterizer::new();
-                    let image = raster.render(pdf, 0, 300, false).unwrap();
+                    let image = raster.render(doc, 0, 300, false).unwrap();
                     assert_eq!(image.size(0).width.0, 300);
                     raster.shutdown();
                 }
@@ -1126,9 +1098,9 @@ fn native_json_backups_roundtrip_unavailable_documents_and_protect_source_files(
     let active = directory.path().join("library.json");
     library.save(&active).unwrap();
     let export = directory.path().join("backup.json");
-    let issues = interchange::write(&export, &library, Default::default(), &active).unwrap();
+    let issues = interchange::write(&export, &library, &active).unwrap();
     assert_eq!(issues.len(), 1);
-    let report = interchange::read(&export, &Library::default(), Default::default()).unwrap();
+    let report = interchange::read(&export, &Library::default()).unwrap();
     assert_eq!(report.library, library);
     let mut imported = Library::default();
     let counts = interchange::merge(&mut imported, report.library).unwrap();
@@ -1142,7 +1114,7 @@ fn native_json_backups_roundtrip_unavailable_documents_and_protect_source_files(
     let previous = std::fs::read(&export).unwrap();
     library.bookmarks[0].name = "Changed note".into();
     library.bookmarks[0].meta.touch();
-    interchange::write(&export, &library, Default::default(), &active).unwrap();
+    interchange::write(&export, &library, &active).unwrap();
     assert!(
         std::fs::read_dir(directory.path())
             .unwrap()
@@ -1154,24 +1126,24 @@ fn native_json_backups_roundtrip_unavailable_documents_and_protect_source_files(
                 && std::fs::read(entry.path()).unwrap() == previous)
     );
     let active_bytes = std::fs::read(&active).unwrap();
-    assert!(interchange::write(&active, &library, Default::default(), &active).is_err());
+    assert!(interchange::write(&active, &library, &active).is_err());
     assert_eq!(std::fs::read(&active).unwrap(), active_bytes);
     let alias = directory.path().join("library-alias.json");
     std::fs::hard_link(&active, &alias).unwrap();
-    assert!(interchange::write(&alias, &library, Default::default(), &active).is_err());
+    assert!(interchange::write(&alias, &library, &active).is_err());
     let original = std::fs::read(&pdf).unwrap();
-    assert!(interchange::write(&pdf, &library, Default::default(), &active).is_err());
+    assert!(interchange::write(&pdf, &library, &active).is_err());
     assert_eq!(std::fs::read(&pdf).unwrap(), original);
     let invalid = directory.path().join("future.json");
     std::fs::write(&invalid, r#"{"omapdf":{"version":999,"library":{}}}"#).unwrap();
-    assert!(interchange::read(&invalid, &library, Default::default()).is_err());
+    assert!(interchange::read(&invalid, &library).is_err());
     let invalid = directory.path().join("invalid.json");
     std::fs::write(
         &invalid,
         r#"{"documents":{"x":{"offset":[1e30,0] }},"bookmarks":[]}"#,
     )
     .unwrap();
-    assert!(interchange::read(&invalid, &library, Default::default()).is_err());
+    assert!(interchange::read(&invalid, &library).is_err());
 }
 
 #[test]
@@ -1263,8 +1235,7 @@ fn split_sqlite_migration_preserves_identity_coordinates_notes_portals_and_sourc
             .iter()
             .any(|source| source["tables"]["extra metadata"][0]["payload"]["blob_hex"] == "0001ff")
     );
-    let report =
-        interchange::read(directory.path(), &Library::default(), Default::default()).unwrap();
+    let report = interchange::read(directory.path(), &Library::default()).unwrap();
     assert!(report.issues.is_empty(), "{:?}", report.issues);
     let library = &report.library;
     assert_eq!(library.documents.len(), 2);
@@ -1300,7 +1271,7 @@ fn split_sqlite_migration_preserves_identity_coordinates_notes_portals_and_sourc
     assert_eq!(std::fs::read(&shared).unwrap(), before_shared);
     let mut merged = Library::default();
     interchange::merge(&mut merged, report.library).unwrap();
-    let again = interchange::read_paths(&[shared, local], &merged, Default::default()).unwrap();
+    let again = interchange::read_paths(&[shared, local], &merged).unwrap();
     assert_eq!(
         interchange::merge(&mut merged, again.library).unwrap(),
         Default::default()
@@ -1382,13 +1353,7 @@ fn retained_legacy_records_retry_missing_paths_and_reject_mismatched_files() {
     let raw = serde_json::json!({"documents":[{"path":"missing.pdf","checksum":hash,"bookmarks":[{
         "uuid":"retained-bookmark","description":"Retained note — 研究","y_offset":50
     }]}]});
-    let report = interchange::import_legacy(
-        &raw,
-        directory.path(),
-        &Library::default(),
-        Default::default(),
-    )
-    .unwrap();
+    let report = interchange::import_legacy(&raw, directory.path(), &Library::default()).unwrap();
     assert!(report.library.documents.is_empty());
     assert_eq!(report.issues.len(), 1);
     let mut known = report.library;
@@ -1399,11 +1364,11 @@ fn retained_legacy_records_retry_missing_paths_and_reject_mismatched_files() {
         false,
         "BT /F1 18 Tf 30 150 Td (Different document) Tj ET\n",
     );
-    let failed = interchange::retry(&known, Default::default()).unwrap();
+    let failed = interchange::retry(&known).unwrap();
     assert!(failed.library.documents.is_empty());
     assert_eq!(failed.issues.len(), 1);
     std::fs::copy(&template, &missing).unwrap();
-    let recovered = interchange::retry(&known, Default::default()).unwrap();
+    let recovered = interchange::retry(&known).unwrap();
     assert!(recovered.issues.is_empty(), "{:?}", recovered.issues);
     assert_eq!(
         recovered.library.bookmarks[0].meta.uuid,
@@ -1420,7 +1385,7 @@ fn retained_legacy_records_retry_missing_paths_and_reject_mismatched_files() {
     std::fs::remove_file(&missing).unwrap();
     let doc = Document::open(&template).unwrap();
     known.touch(&doc.id, &template);
-    let relocated = interchange::retry(&known, Default::default()).unwrap();
+    let relocated = interchange::retry(&known).unwrap();
     assert!(relocated.issues.is_empty(), "{:?}", relocated.issues);
     assert_eq!(
         relocated.library.bookmarks[0].meta.uuid,
@@ -1444,25 +1409,13 @@ fn original_json_coordinates_and_metadata_survive_compatible_export_import() {
             "creation_time":"2026-10-01 10:20:30","modification_time":"2026-10-02 12:34:56",
             "selection_begin_x":rect.x-150.+0.5,"selection_begin_y":200.+rect.y+rect.height/2.,
             "selection_end_x":rect.x+rect.width-150.-0.5,"selection_end_y":200.+rect.y+rect.height/2.}]}]});
-    let imported = interchange::import_legacy(
-        &raw,
-        directory.path(),
-        &Library::default(),
-        Default::default(),
-    )
-    .unwrap();
+    let imported = interchange::import_legacy(&raw, directory.path(), &Library::default()).unwrap();
     assert!(imported.issues.is_empty(), "{:?}", imported.issues);
-    let (mut exported, issues) =
-        interchange::export_value(&imported.library, Default::default()).unwrap();
+    let (mut exported, issues) = interchange::export_value(&imported.library).unwrap();
     assert!(issues.is_empty(), "{issues:?}");
     exported.as_object_mut().unwrap().remove("omapdf");
-    let again = interchange::import_legacy(
-        &exported,
-        directory.path(),
-        &Library::default(),
-        Default::default(),
-    )
-    .unwrap();
+    let again =
+        interchange::import_legacy(&exported, directory.path(), &Library::default()).unwrap();
     assert!(again.issues.is_empty(), "{:?}", again.issues);
     let original = &imported.library.documents[&doc.id];
     let restored = &again.library.documents[&doc.id];
@@ -1507,7 +1460,7 @@ fn old_combined_sqlite_layout_and_live_wal_are_read_without_modification() {
         .unwrap();
     let before = std::fs::read(&database).unwrap();
     let wal = std::fs::read(database.with_extension("db-wal")).unwrap();
-    let report = interchange::read(&database, &Library::default(), Default::default()).unwrap();
+    let report = interchange::read(&database, &Library::default()).unwrap();
     assert!(report.issues.is_empty(), "{:?}", report.issues);
     assert_eq!(report.library.bookmarks.len(), 1);
     assert_eq!(report.library.bookmarks[0].name, "WAL-only note");
@@ -1688,10 +1641,10 @@ fn deletion_records_survive_old_imports_backups_and_stale_identity_aliases() {
     assert!(library.documents[&doc.id].highlights.is_empty());
     interchange::merge(&mut library, old.clone()).unwrap();
     assert!(library.documents[&doc.id].highlights.is_empty());
-    let (backup, _) = interchange::export_value(&library, Default::default()).unwrap();
+    let (backup, _) = interchange::export_value(&library).unwrap();
     let path = directory.path().join("export.json");
     std::fs::write(&path, serde_json::to_vec(&backup).unwrap()).unwrap();
-    let restored = interchange::read(&path, &Library::default(), Default::default()).unwrap();
+    let restored = interchange::read(&path, &Library::default()).unwrap();
     assert_eq!(
         restored.library.deleted_annotations,
         library.deleted_annotations
@@ -1728,18 +1681,12 @@ fn legacy_highlights_without_uuids_update_comments_without_duplicate_imports() {
         "type":97,"description":"research","text_annot":"first comment","selection_begin_x":rect.x-150.+0.5,
         "selection_begin_y":rect.y+rect.height/2.,"selection_end_x":rect.x+rect.width-150.-0.5,"selection_end_y":rect.y+rect.height/2.
     }]}]});
-    let mut library = interchange::import_legacy(
-        &raw,
-        directory.path(),
-        &Library::default(),
-        Default::default(),
-    )
-    .unwrap()
-    .library;
+    let mut library = interchange::import_legacy(&raw, directory.path(), &Library::default())
+        .unwrap()
+        .library;
     let uuid = library.documents[&doc.id].highlights[0].meta.uuid.clone();
     raw["documents"][0]["highlights"][0]["text_annot"] = serde_json::json!("updated comment");
-    let next =
-        interchange::import_legacy(&raw, directory.path(), &library, Default::default()).unwrap();
+    let next = interchange::import_legacy(&raw, directory.path(), &library).unwrap();
     let counts = interchange::merge(&mut library, next.library).unwrap();
     assert_eq!(counts.highlights, 0);
     assert_eq!(counts.updated, 1);
@@ -1864,13 +1811,7 @@ fn cross_page_highlights_keep_one_identity_through_edits_exports_and_deletion() 
         "selection_begin_x":first.x-150.+0.5,"selection_begin_y":first.y+first.height/2.,
         "selection_end_x":last.x+last.width-150.-0.5,"selection_end_y":200.+last.y+last.height/2.
     }]}]});
-    let imported = interchange::import_legacy(
-        &raw,
-        directory.path(),
-        &Library::default(),
-        Default::default(),
-    )
-    .unwrap();
+    let imported = interchange::import_legacy(&raw, directory.path(), &Library::default()).unwrap();
     assert!(imported.issues.is_empty(), "{:?}", imported.issues);
     let mut library = imported.library;
     let fragments = &library.documents[&doc.id].highlights;
@@ -1911,7 +1852,7 @@ fn cross_page_highlights_keep_one_identity_through_edits_exports_and_deletion() 
             .iter()
             .all(|fragment| fragment.note.as_deref() == Some("Edited — 研究"))
     );
-    let (mut exported, issues) = interchange::export_value(&library, Default::default()).unwrap();
+    let (mut exported, issues) = interchange::export_value(&library).unwrap();
     assert!(issues.is_empty(), "{issues:?}");
     assert_eq!(
         exported["documents"][0]["highlights"]
@@ -1925,14 +1866,9 @@ fn cross_page_highlights_keep_one_identity_through_edits_exports_and_deletion() 
         "spanning-original"
     );
     exported.as_object_mut().unwrap().remove("omapdf");
-    let restored = interchange::import_legacy(
-        &exported,
-        directory.path(),
-        &Library::default(),
-        Default::default(),
-    )
-    .unwrap()
-    .library;
+    let restored = interchange::import_legacy(&exported, directory.path(), &Library::default())
+        .unwrap()
+        .library;
     assert_eq!(
         library.documents[&doc.id].highlights,
         restored.documents[&doc.id].highlights
@@ -1952,15 +1888,9 @@ fn cross_page_highlights_keep_one_identity_through_edits_exports_and_deletion() 
             .aliases
             .insert(format!("external-page-{index}"));
     }
-    let (mut original_json, _) = interchange::export_value(&aliased, Default::default()).unwrap();
+    let (mut original_json, _) = interchange::export_value(&aliased).unwrap();
     original_json.as_object_mut().unwrap().remove("omapdf");
-    let incoming = interchange::import_legacy(
-        &original_json,
-        directory.path(),
-        &aliased,
-        Default::default(),
-    )
-    .unwrap();
+    let incoming = interchange::import_legacy(&original_json, directory.path(), &aliased).unwrap();
     assert_eq!(
         interchange::merge(&mut aliased, incoming.library)
             .unwrap()
@@ -1990,8 +1920,7 @@ fn cross_page_highlights_keep_one_identity_through_edits_exports_and_deletion() 
             .deleted_annotations
             .contains_key("spanning-original")
     );
-    let stale =
-        interchange::import_legacy(&raw, directory.path(), &library, Default::default()).unwrap();
+    let stale = interchange::import_legacy(&raw, directory.path(), &library).unwrap();
     interchange::merge(&mut library, stale.library).unwrap();
     assert!(library.documents[&doc.id].highlights.is_empty());
     // A source PDF with embedded fragments also respects the logical deletion.
@@ -2051,16 +1980,10 @@ fn encrypted_documents_authenticate_every_native_worker_without_persisting_crede
     let bytes = std::fs::read(&encrypted).unwrap();
     let missing = Document::open(&encrypted).unwrap_err();
     assert!(!missing.downcast_ref::<PasswordRequired>().unwrap().rejected);
-    let wrong = Document::unlock_preview(&encrypted, Default::default(), "wrong-secret".into())
-        .unwrap_err();
+    let wrong = Document::unlock_preview(&encrypted, "wrong-secret".into()).unwrap_err();
     assert!(wrong.downcast_ref::<PasswordRequired>().unwrap().rejected);
     assert!(!format!("{wrong:?}").contains("wrong-secret"));
-    let doc = Document::unlock_preview(
-        &encrypted,
-        Default::default(),
-        "private-reader-secret".into(),
-    )
-    .unwrap();
+    let doc = Document::unlock_preview(&encrypted, "private-reader-secret".into()).unwrap();
     assert!(!format!("{doc:?}").contains("private-reader-secret"));
     assert_eq!(doc.pages.len(), 2);
     doc.ensure_page_text(1).unwrap();
@@ -2106,12 +2029,7 @@ fn encrypted_documents_authenticate_every_native_worker_without_persisting_crede
             .is_some(),
         "Credentials must expire with the last document owner"
     );
-    let owner = Document::unlock_preview(
-        &encrypted,
-        Default::default(),
-        "private-owner-secret".into(),
-    )
-    .unwrap();
+    let owner = Document::unlock_preview(&encrypted, "private-owner-secret".into()).unwrap();
     assert!(owner.render(0, 300, directory.path(), false).is_ok());
 }
 
@@ -2144,7 +2062,7 @@ fn native_password_unlocking_covers_pdf_encryption_variants_and_empty_user_passw
             Document::open(&output).unwrap()
         } else {
             assert!(Document::open(&output).is_err());
-            Document::unlock_preview(&output, Default::default(), password.into()).unwrap()
+            Document::unlock_preview(&output, password.into()).unwrap()
         };
         doc.ensure_page_text(0).unwrap();
         assert!(doc.pages[0].text().contains("research"));
@@ -2343,7 +2261,7 @@ fn native_image_regions_match_rotated_cropped_pdf_pixels_and_never_overwrite_fil
 }
 
 #[test]
-fn native_image_regions_support_encrypted_pdf_and_epub_sessions() {
+fn native_image_regions_support_encrypted_pdf_sessions() {
     use mupdf::pdf::{Encryption, PdfDocument, PdfWriteOptions};
     use omapdf::{
         document::Rect,
@@ -2366,46 +2284,38 @@ fn native_image_regions_support_encrypted_pdf_and_epub_sessions() {
             .save_with_options(locked.to_str().unwrap(), options)
             .unwrap();
     }
-    let encrypted =
-        Document::unlock_preview(&locked, Default::default(), "image-secret".into()).unwrap();
-    let epub = Document::open_preview(
-        std::path::Path::new("examples/reading-lab.epub"),
-        Default::default(),
+    let document = Document::unlock_preview(&locked, "image-secret".into()).unwrap();
+    let size = [document.pages[0].width, document.pages[0].height];
+    let pages = [Placement {
+        page: 0,
+        bounds: Rect {
+            x: 0.,
+            y: 0.,
+            width: size[0],
+            height: size[1],
+        },
+        size,
+    }];
+    let region = Region::select(
+        [20., 20.],
+        [120., 120.],
+        Rect {
+            x: 0.,
+            y: 0.,
+            width: size[0],
+            height: size[1],
+        },
+        1.5,
+        0,
+        &pages,
     )
     .unwrap();
-    for document in [encrypted, epub] {
-        let size = [document.pages[0].width, document.pages[0].height];
-        let pages = [Placement {
-            page: 0,
-            bounds: Rect {
-                x: 0.,
-                y: 0.,
-                width: size[0],
-                height: size[1],
-            },
-            size,
-        }];
-        let region = Region::select(
-            [20., 20.],
-            [120., 120.],
-            Rect {
-                x: 0.,
-                y: 0.,
-                width: size[0],
-                height: size[1],
-            },
-            1.5,
-            0,
-            &pages,
-        )
+    let png = region
+        .render(Arc::new(document), &Rasterizer::new(), false)
         .unwrap();
-        let png = region
-            .render(Arc::new(document), &Rasterizer::new(), false)
-            .unwrap();
-        let image = image::load_from_memory(&png).unwrap().to_rgba8();
-        assert_eq!(image.dimensions(), (150, 150));
-        assert!(image.pixels().all(|pixel| pixel[3] == 255));
-    }
+    let image = image::load_from_memory(&png).unwrap().to_rgba8();
+    assert_eq!(image.dimensions(), (150, 150));
+    assert!(image.pixels().all(|pixel| pixel[3] == 255));
 }
 
 #[test]
@@ -2415,7 +2325,7 @@ fn text_spans_load_lazy_pages_copy_in_order_and_create_linked_highlights() {
     let directory = tempfile::tempdir().unwrap();
     let pdf = directory.path().join("two.pdf");
     write_pdf_pages(&pdf, true);
-    let doc = Document::open_preview(&pdf, Default::default()).unwrap();
+    let doc = Document::open_preview(&pdf).unwrap();
     let span = Span {
         anchor: Endpoint { page: 0, word: 1 },
         focus: Endpoint { page: 1, word: 1 },
@@ -2459,8 +2369,7 @@ fn text_spans_load_lazy_pages_copy_in_order_and_create_linked_highlights() {
             .iter()
             .all(|highlight| highlight.note.as_deref() == Some("One comment"))
     );
-    let (exported, issues) =
-        omapdf::interchange::export_value(&library, Default::default()).unwrap();
+    let (exported, issues) = omapdf::interchange::export_value(&library).unwrap();
     assert!(issues.is_empty(), "{issues:?}");
     assert_eq!(
         exported["documents"][0]["highlights"]
@@ -2483,7 +2392,7 @@ fn text_spans_handle_blank_pages_invalid_endpoints_cancel_and_changed_sources() 
     let directory = tempfile::tempdir().unwrap();
     let pdf = directory.path().join("lazy.pdf");
     write_pdf_pages(&pdf, true);
-    let doc = Document::open_preview(&pdf, Default::default()).unwrap();
+    let doc = Document::open_preview(&pdf).unwrap();
     let span = Span {
         anchor: Endpoint { page: 0, word: 1 },
         focus: Endpoint { page: 1, word: 1 },
@@ -2533,114 +2442,4 @@ fn text_spans_handle_blank_pages_invalid_endpoints_cancel_and_changed_sources() 
     );
     assert!(span.extract(&doc, &AtomicBool::new(false)).is_err());
     assert!(!doc.text_ready(1));
-}
-
-#[test]
-fn epub_code_listing_tables_do_not_collapse_into_narrow_right_column() {
-    use omapdf::document::EpubOptions;
-    let dir = tempfile::tempdir().unwrap();
-    let html_path = dir.path().join("code-listing.html");
-    std::fs::write(
-        &html_path,
-        r#"<!DOCTYPE html>
-<html>
-<head>
-<style>
-#sbo-rt-content div { margin: 0 1em; padding: 0; }
-#sbo-rt-content table.processedcode { margin: .7em 0; width: 100%; table-layout: fixed; }
-#sbo-rt-content .codeline, #sbo-rt-content .codeinfo {
-    font-family: monospace; line-height: 1.2; vertical-align: top; white-space: pre-wrap;
-}
-#sbo-rt-content .codeinfo { width: 1.5em; padding-right: .5em; text-align: right; }
-#sbo-rt-content .codeline { font-size: 90%; width: 100%; }
-code { white-space: nowrap; }
-</style>
-</head>
-<body>
-<div id="sbo-rt-content">
-<p>Here is a Python implementation of linear search:</p>
-<table class="processedcode">
-<tr><td class="codeinfo">&nbsp;</td><td class="codeline">        <strong>if</strong> items:</td></tr>
-<tr><td class="codeinfo">&nbsp;</td><td class="codeline">            <strong>return</strong> self.data.pop()</td></tr>
-<tr><td class="codeinfo">&nbsp;</td><td class="codeline">        <strong>else</strong>:</td></tr>
-</table>
-<table class="processedcode">
-  <tr><td class="codeinfo"><span class="codeprefix">&nbsp;</span></td><td class="codeline"><strong>def</strong> <strong>linear_search</strong>(array, search_value):</td></tr>
-  <tr><td class="codeinfo"><span class="codeprefix">&nbsp;</span></td><td class="codeline">    <strong>for</strong> index, element <strong>in</strong> enumerate(array):</td></tr>
-</table>
-<table class="processedcode">
-  <tr><td class="codeinfo"><span class="codeprefix">1:</span></td><td class="codeline"><strong>break</strong></td></tr>
-</table>
-<pre><code>alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon</code></pre>
-</div>
-</body>
-</html>"#,
-    )
-    .unwrap();
-    let narrow = Document::open_with_options(
-        &html_path,
-        EpubOptions {
-            width: 340.,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let position = |text: &str| {
-        narrow.pages[0]
-            .words
-            .iter()
-            .find(|w| w.text == text)
-            .unwrap()
-            .rect
-    };
-    let condition = position("if");
-    let keyword = position("return");
-    let expression = position("self.data.pop()");
-    assert!(keyword.x > condition.x + 12.);
-    assert!((expression.y - keyword.y).abs() < 4.);
-    assert!((10.0..16.0).contains(&(keyword.y - condition.y)));
-    let doc = Document::open_with_options(&html_path, EpubOptions::default()).unwrap();
-    let words = &doc.pages[0].words;
-    let find = |needle: &str| {
-        words
-            .iter()
-            .find(|word| word.text == needle)
-            .unwrap_or_else(|| panic!("missing word {needle:?} in {:?}", words))
-    };
-    let def_word = find("def");
-    let value_word = find("search_value):");
-    // Code must start near the left margin (not pushed past 50% of the 420pt page).
-    assert!(
-        def_word.rect.x < 90.,
-        "expected code column on the left, got x={}",
-        def_word.rect.x
-    );
-    // The full signature line should fit on one line without premature wrapping.
-    assert!(
-        (def_word.rect.y - value_word.rect.y).abs() < 4.,
-        "expected def and search_value): on the same line, got y={} vs y={}",
-        def_word.rect.y,
-        value_word.rect.y
-    );
-    // Even a single-word code table must stay left-aligned rather than splitting 50/50.
-    let break_word = find("break");
-    assert!(
-        break_word.rect.x < 90.,
-        "expected single-word code block on the left, got x={}",
-        break_word.rect.x
-    );
-    // `pre code` must wrap inside the page despite `code { white-space: nowrap }`.
-    let alpha = find("alpha");
-    let upsilon = find("upsilon");
-    assert!(
-        upsilon.rect.y > alpha.rect.y + 8.,
-        "expected long pre>code line to wrap, got alpha y={} upsilon y={}",
-        alpha.rect.y,
-        upsilon.rect.y
-    );
-    assert!(
-        upsilon.rect.x + upsilon.rect.width <= 420.,
-        "expected wrapped pre>code to stay within page width, got right edge {}",
-        upsilon.rect.x + upsilon.rect.width
-    );
 }

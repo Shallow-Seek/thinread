@@ -67,7 +67,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "document_theme",
         title: "Omarchy document colors",
-        description: "Use the active Omarchy paper and text colors in PDFs and EPUBs; preserve colored figures",
+        description: "Use the active Omarchy paper and text colors in documents; preserve colored figures",
         section: "Appearance",
         kind: Kind::Toggle,
     },
@@ -77,39 +77,6 @@ pub const SETTINGS: &[Setting] = &[
         description: "Animate dialogs, page jumps, zoom and menus",
         section: "Appearance",
         kind: Kind::Toggle,
-    },
-    Setting {
-        key: "epub_font_size",
-        title: "Book text size",
-        description: "Reflow EPUB text with a larger or smaller type size",
-        section: "EPUB typography",
-        kind: Kind::Number {
-            min: 8.,
-            max: 28.,
-            step: 1.,
-        },
-    },
-    Setting {
-        key: "epub_page_width",
-        title: "Book page width",
-        description: "Page width in points; changes text wrapping",
-        section: "EPUB typography",
-        kind: Kind::Number {
-            min: 240.,
-            max: 900.,
-            step: 20.,
-        },
-    },
-    Setting {
-        key: "epub_page_height",
-        title: "Book page height",
-        description: "Page height in points; changes pagination",
-        section: "EPUB typography",
-        kind: Kind::Number {
-            min: 320.,
-            max: 1200.,
-            step: 20.,
-        },
     },
     Setting {
         key: "render_sharpness",

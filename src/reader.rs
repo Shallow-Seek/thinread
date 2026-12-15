@@ -555,6 +555,15 @@ pub struct PreparedOpen {
 }
 
 impl PreparedOpen {
+    /// A file replaced during startup needs a fresh open on a worker.
+    fn join(self) -> anyhow::Result<Option<Arc<Document>>> {
+        let doc = self
+            .worker
+            .join()
+            .map_err(|_| anyhow::anyhow!("Initial document worker failed"))??;
+        Ok((omapdf::reload::Revision::read(&self.path).ok() == Some(doc.revision)).then_some(doc))
+    }
+
     pub fn new(
         path: PathBuf,
         page: Option<usize>,
@@ -566,7 +575,7 @@ impl PreparedOpen {
         Self {
             path,
             worker: std::thread::spawn(move || {
-                let doc = Arc::new(Document::open_preview(&source, config.epub)?);
+                let doc = Arc::new(Document::open_preview(&source)?);
                 let library = Library::load(&library_path).unwrap_or_default();
                 let saved = library.documents.get(&doc.id);
                 let target_page = page
@@ -731,7 +740,7 @@ impl Reader {
             page_bounds: BTreeMap::new(),
             generation: 0,
             open_generation: 0,
-            status: "Open a PDF, EPUB or DjVu with Ctrl+O".into(),
+            status: "Open a PDF or DjVu with Ctrl+O".into(),
             prompt: None,
             input: TextBuffer::default(),
             panel: None,
@@ -1152,98 +1161,29 @@ impl Reader {
         let record = !std::mem::take(&mut self.suppress_open_history);
         let restore = self.restore_target.take();
         self.set_status(format!("Opening {}…", path.display()));
-        let options = self.config.epub;
         let pending_path = path.clone();
-        let prepared = self
-            .prepared
-            .take()
-            .filter(|prepared| prepared.path == path && password.is_none());
-        let previous = self.document.clone();
-        // Fast path: if the initial document opened & pre-rasterized while GPUI
-        // initialized Vulkan, install it immediately so Frame 1 paints the page
-        // directly without an empty "Opening..." frame or async round-trip.
-        if previous.is_none()
-            && let Some(prepared) = prepared
+        let mut prepared = self.prepared.take().filter(|prepared| {
+            self.document.is_none() && prepared.path == path && password.is_none()
+        });
+        // Paint the first frame immediately if opening finished during GPU startup.
+        if let Some(ready) = prepared.take_if(|p| p.worker.is_finished())
+            && let Some(result) = ready.join().transpose()
         {
-            if prepared.worker.is_finished() {
-                let immediate = prepared
-                    .worker
-                    .join()
-                    .map_err(|_| anyhow::anyhow!("Initial document worker failed"))
-                    .and_then(|res| res);
-                match immediate {
-                    Ok(doc)
-                        if omapdf::reload::Revision::read(&path).ok() == Some(doc.revision)
-                            && doc.epub_options == options =>
-                    {
-                        self.finish_open(Ok(doc), pending_path, page, restore, record, cx);
-                        cx.notify();
-                        return;
-                    }
-                    Err(error) => {
-                        self.finish_open(Err(error), pending_path, page, restore, record, cx);
-                        cx.notify();
-                        return;
-                    }
-                    Ok(_) => {}
-                }
-            } else {
-                let task = cx.background_executor().spawn(async move {
-                    let result = prepared
-                        .worker
-                        .join()
-                        .map_err(|_| anyhow::anyhow!("Initial document worker failed"))?;
-                    match result {
-                        Ok(doc)
-                            if omapdf::reload::Revision::read(&path).ok() == Some(doc.revision)
-                                && doc.epub_options == options =>
-                        {
-                            Ok(doc)
-                        }
-                        Ok(_) => Ok(Arc::new(Document::open_preview(&path, options)?)),
-                        Err(error) => Err(error),
-                    }
-                });
-                let reader_window = self.window;
-                cx.spawn(async move |this, cx| {
-                    let result = task.await;
-                    let _ = this.update(cx, |this, cx| {
-                        if this.open_generation != generation {
-                            return;
-                        }
-                        this.finish_open(result, pending_path, page, restore, record, cx);
-                        cx.notify();
-                    });
-                    let _ = reader_window.update(cx, |_, window, cx| {
-                        this.update(cx, |this, cx| {
-                            if this.open_generation == generation {
-                                this.run_startup_commands(window, cx);
-                            }
-                        })
-                    });
-                })
-                .detach();
-                cx.notify();
-                return;
-            }
+            self.finish_open(result, pending_path, page, restore, record, cx);
+            cx.notify();
+            return;
         }
         let task = cx.background_executor().spawn(async move {
-            let document = match password {
-                Some(password) => Document::unlock_preview(&path, options, password),
-                None => Document::open_preview(&path, options),
-            }?;
-            // Reflow migration needs text anchors from both versions. Ordinary
-            // EPUB opens remain lazy; perform migration indexing off the UI thread.
-            if let Some(previous) = previous
-                && previous.path == document.path
-                && previous.id != document.id
-                && previous.reflowable
-                && document.reflowable
+            if let Some(prepared) = prepared
+                && let Some(doc) = prepared.join()?
             {
-                previous.ensure_all_text()?;
-                document.ensure_all_text()?;
+                return Ok(doc);
             }
-            Ok::<_, anyhow::Error>(Arc::new(document))
+            match password {
+                Some(password) => Document::unlock_preview(&path, password),
+                None => Document::open_preview(&path),
+            }
+            .map(Arc::new)
         });
         let reader_window = self.window;
         cx.spawn(async move |this, cx| {
@@ -1291,105 +1231,7 @@ impl Reader {
                     && previous.path == doc.path
                     && previous.id != doc.id
                 {
-                    if let Some(mut state) = library.documents.get(&previous.id).cloned() {
-                        let reflow = previous.reflowable && doc.reflowable;
-                        if reflow {
-                            let at = Location {
-                                document: previous.id.clone(),
-                                page: state.page,
-                                zoom: state.zoom,
-                                fit: state.fit,
-                                offset: state.offset,
-                            };
-                            let mapped = doc.remap_location(previous, &at);
-                            state.page = mapped.page;
-                            state.offset = mapped.offset;
-                            state.highlights = state
-                                .highlights
-                                .iter()
-                                .filter_map(|highlight| {
-                                    let (page, start, end) = doc.find_text_near(
-                                        &highlight.text,
-                                        highlight.page as f32 / previous.pages.len() as f32,
-                                    )?;
-                                    let mut mapped = highlight.clone();
-                                    mapped.page = page;
-                                    mapped.rects = doc.pages[page].words[start..end]
-                                        .iter()
-                                        .map(|word| word.rect)
-                                        .collect();
-                                    Some(mapped)
-                                })
-                                .collect();
-                        }
-                        for mark in state.marks.values_mut() {
-                            if mark.document == previous.id {
-                                if reflow {
-                                    *mark = doc.remap_location(previous, mark);
-                                } else {
-                                    mark.document = doc.id.clone();
-                                }
-                            }
-                        }
-                        for portal in &mut state.portals {
-                            if reflow {
-                                let source = doc.remap_location(
-                                    previous,
-                                    &Location {
-                                        document: previous.id.clone(),
-                                        page: portal.source_page,
-                                        offset: portal.source_offset.unwrap_or_default(),
-                                        ..Default::default()
-                                    },
-                                );
-                                portal.source_page = source.page;
-                                portal.source_offset = Some(source.offset);
-                            }
-                            if portal.destination.document == previous.id {
-                                if reflow {
-                                    portal.destination =
-                                        doc.remap_location(previous, &portal.destination);
-                                } else {
-                                    portal.destination.document = doc.id.clone();
-                                }
-                            }
-                        }
-                        library.documents.insert(doc.id.clone(), state);
-                    }
-                    for mark in library.global_marks.values_mut() {
-                        if mark.document == previous.id {
-                            if previous.reflowable && doc.reflowable {
-                                *mark = doc.remap_location(previous, mark);
-                            } else {
-                                mark.document = doc.id.clone();
-                            }
-                        }
-                    }
-                    for bookmark in &mut library.bookmarks {
-                        if bookmark.location.document == previous.id {
-                            if previous.reflowable && doc.reflowable {
-                                bookmark.location =
-                                    doc.remap_location(previous, &bookmark.location);
-                            } else {
-                                bookmark.location.document = doc.id.clone();
-                            }
-                        }
-                    }
-                    for state in library.documents.values_mut() {
-                        for portal in &mut state.portals {
-                            if portal.destination.document == previous.id {
-                                if previous.reflowable && doc.reflowable {
-                                    portal.destination =
-                                        doc.remap_location(previous, &portal.destination);
-                                } else {
-                                    portal.destination.document = doc.id.clone();
-                                    portal.destination.page =
-                                        portal.destination.page.min(doc.pages.len() - 1);
-                                }
-                            }
-                        }
-                    }
-                    library.recent.retain(|id| id != &previous.id);
+                    library.migrate_revision(&previous.id, &doc.id, doc.pages.len());
                 }
                 library.touch(&doc.id, &doc.path);
                 let saved = &library.documents[&doc.id];
@@ -1422,12 +1264,6 @@ impl Reader {
                 };
                 drop(library);
                 if let Some(location) = restore {
-                    let location = self
-                        .document
-                        .as_ref()
-                        .filter(|previous| previous.reflowable && doc.reflowable)
-                        .map(|previous| doc.remap_location(previous, &location))
-                        .unwrap_or(location);
                     self.page = location.page.min(doc.pages.len() - 1);
                     self.zoom = location.zoom.clamp(0.2, 5.);
                     self.fit = location.fit;
@@ -1617,7 +1453,7 @@ impl Reader {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Open PDF, EPUB or DjVu".into()),
+            prompt: Some("Open PDF or DjVu".into()),
         });
         cx.spawn(async move |this, cx| {
             let result = paths.await;
@@ -2867,7 +2703,7 @@ impl Reader {
         let Some(doc) = &self.document else {
             return false;
         };
-        if doc.djvu.is_some() || doc.reflowable || !omapdf::synctex::available(&doc.path) {
+        if doc.djvu.is_some() || !omapdf::synctex::available(&doc.path) {
             return false;
         }
         let Some(point) = self.page_point(page, position) else {
@@ -3297,7 +3133,7 @@ impl Reader {
             let target = if location.document == current.id {
                 current
             } else {
-                Arc::new(Document::open_preview(&target_path, current.epub_options)?)
+                Arc::new(Document::open_preview(&target_path)?)
             };
             location.page = location.page.min(target.pages.len() - 1);
             let width = raster::display_width(&target.pages[location.page], 1200.);
@@ -3616,11 +3452,10 @@ impl Reader {
         self.set_status("Reading library import…".into());
         let known = self.library.snapshot();
         let active_path = self.library_path.clone();
-        let options = self.config.epub;
         let task = cx.background_executor().spawn(async move {
             let mut report = match paths {
-                Some(paths) => omapdf::interchange::read_paths(&paths, &known, options),
-                None => omapdf::interchange::retry(&known, options),
+                Some(paths) => omapdf::interchange::read_paths(&paths, &known),
+                None => omapdf::interchange::retry(&known),
             }?;
             report.library.archive_sources(&active_path)?;
             let backup = known.backup(&active_path)?;
@@ -3656,12 +3491,10 @@ impl Reader {
         self.persist();
         self.annotation_busy += 1;
         let library = self.library.snapshot();
-        let options = self.config.epub;
         let active = self.library_path.clone();
         self.set_status("Exporting library…".into());
         let task = cx.background_executor().spawn(async move {
-            omapdf::interchange::write(&path, &library, options, &active)
-                .map(|issues| (path, issues))
+            omapdf::interchange::write(&path, &library, &active).map(|issues| (path, issues))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -4914,8 +4747,11 @@ impl Reader {
         let mut rows: Vec<(String, Option<Location>)> = vec![];
         let title = match panel {
             Panel::Recent => {
-                for id in &self.library.read().recent {
-                    if let Some(state) = self.library.read().documents.get(id) {
+                let library = self.library.read();
+                for id in &library.recent {
+                    if let Some(state) = library.documents.get(id)
+                        && !omapdf::document::is_epub(&state.path)
+                    {
                         rows.push((
                             state.path.display().to_string(),
                             Some(Location {
@@ -5045,8 +4881,8 @@ impl Reader {
             }
             Panel::Help => {
                 for text in [
-                    "Ctrl+O  Open PDF",
-                    "o  Enter PDF path",
+                    "Ctrl+O  Open PDF or DjVu",
+                    "o  Enter document path",
                     "O  Recent documents",
                     "j / k  Scroll · Ctrl+PageDown/Up  Page",
                     "123gg  Go to page 123",
@@ -5102,19 +4938,8 @@ impl Reader {
         (title, rows)
     }
 
-    fn reflow_book(&mut self, cx: &mut Context<Self>) {
-        if let Some(doc) = &self.document
-            && doc.reflowable
-            && doc.epub_options != self.config.epub
-        {
-            let path = doc.path.clone();
-            self.suppress_open_history = true;
-            self.open(path, None, cx);
-        }
-    }
     fn apply_loaded_config(&mut self, cx: &mut Context<Self>) {
         cx.emit(TabChanged);
-        self.reflow_book(cx);
         if self
             .geometry
             .as_ref()
@@ -5217,7 +5042,6 @@ impl Reader {
                     self.raster_tasks.clear();
                 }
                 self.settings_message = "Saved".into();
-                self.reflow_book(cx);
             }
             Err(error) => {
                 self.settings_message = format!("{error:#}");
@@ -5805,7 +5629,7 @@ impl Reader {
         let (path, page) = target.rsplit_once('#').unwrap_or((target, ""));
         let page = page.parse::<usize>().ok().map(|p| p.saturating_sub(1));
         let lower = path.to_lowercase();
-        if [".pdf", ".epub", ".djvu", ".djv"]
+        if [".pdf", ".djvu", ".djv"]
             .iter()
             .any(|extension| lower.ends_with(extension))
         {
@@ -5817,7 +5641,9 @@ impl Reader {
                     .join(path);
                 self.open(path, page, cx);
             }
-        } else if let Some(page) = page {
+        } else if let Some(page) = page
+            && !omapdf::document::is_epub(std::path::Path::new(path))
+        {
             self.goto(page, true, cx);
         } else {
             self.set_status("Unsupported link target".into());
@@ -8163,7 +7989,7 @@ impl Render for Reader {
                 )
                 .child(self.tool(
                     "welcome-open",
-                    "Open PDF, EPUB or DjVu",
+                    "Open PDF or DjVu",
                     "open_document",
                     false,
                     cx,
@@ -8371,7 +8197,7 @@ impl Render for Reader {
                         ))
                         .child(self.tool(
                             "open-button",
-                            "Open PDF, EPUB or DjVu · Ctrl+O",
+                            "Open PDF or DjVu · Ctrl+O",
                             "open_document",
                             false,
                             cx,

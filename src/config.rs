@@ -8,7 +8,6 @@ use std::{
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub layout: crate::layout::LayoutMode,
-    pub epub: crate::document::EpubOptions,
     pub bindings: BTreeMap<Vec<String>, String>,
     pub values: BTreeMap<String, String>,
     pub directory: Option<PathBuf>,
@@ -58,7 +57,6 @@ impl Default for Config {
     fn default() -> Self {
         let mut config = Self {
             layout: crate::layout::LayoutMode::Single,
-            epub: crate::document::EpubOptions::default(),
             bindings: BTreeMap::new(),
             values: BTreeMap::new(),
             directory: None,
@@ -173,12 +171,6 @@ impl Config {
             }
         };
         match key {
-            "epub_font_size" => self.epub.font_size = numeric(8., 28.)?,
-            // Retired: EPUB typeface and line spacing are fixed so pages can be
-            // drawn in parallel. Older preference files still name them.
-            "epub_serif" | "epub_line_height" => {}
-            "epub_page_width" => self.epub.width = numeric(240., 900.)?,
-            "epub_page_height" => self.epub.height = numeric(320., 1200.)?,
             "horizontal_tabs" => self.horizontal_tabs = boolean()?,
             "page_layout" => self.layout = crate::layout::LayoutMode::parse(value)?,
             "dark_mode" | "default_dark_mode" => self.dark = boolean()?,

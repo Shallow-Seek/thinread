@@ -90,8 +90,7 @@ def main():
     binaries = {label: Path(path).resolve() for label, path in
                 (item.split('=', 1) for item in args.binary)}
     documents = [None] + [path.resolve() for path in (args.document or [
-        ROOT / 'examples/reading-lab.pdf', ROOT / 'examples/large-reading-lab.pdf',
-        ROOT / 'examples/reading-lab.epub'])]
+        ROOT / 'examples/reading-lab.pdf', ROOT / 'examples/large-reading-lab.pdf'])]
     prior = json.loads(hypr('activewindow', '-j')).get('address')
     cursor = json.loads(hypr('cursorpos', '-j'))
     report = {'runs': args.runs, 'binaries': {k: str(v) for k, v in binaries.items()},

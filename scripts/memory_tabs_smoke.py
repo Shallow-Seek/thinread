@@ -6,7 +6,7 @@ process (integrated GPUs keep these in system RAM, outside RSS). Runs on
 niri, using an isolated library, settings and cache; restores focus.
 
     scripts/memory_tabs_smoke.py --binary target/release/thinread \
-        vector.pdf scan.pdf book.djvu book.epub
+        vector.pdf scan.pdf book.djvu
 
 The first document stays open; the rest are paged through and closed.
 """

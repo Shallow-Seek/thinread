@@ -59,6 +59,8 @@ jobs:
             xkb-data desktop-file-utils squashfs-tools mesa-vulkan-drivers=25.0.7~kisak4~j libgl1-mesa-dri=25.0.7~kisak4~j \
             xvfb xauth xdotool x11-apps libseccomp2 libxcb1-dev libx11-xcb-dev
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: true
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.98.1
@@ -81,12 +83,12 @@ jobs:
       - name: Verify portable executable
         run: |
           python3 scripts/portable_runtime_smoke.py --gpu --max-glibc 2.35
-          dist/omapdf --version
-          PATH=/nonexistent dist/omapdf --inspect examples/reading-lab.pdf
-          PATH=/nonexistent dist/omapdf --inspect examples/reading-lab.epub
-          desktop-file-validate assets/io.omapdf.desktop
+          dist/thinread --version
+          PATH=/nonexistent dist/thinread --inspect examples/reading-lab.pdf
+          PATH=/nonexistent dist/thinread --inspect tests/two-pages.djvu
+          desktop-file-validate assets/io.thinread.desktop
       - name: Verify offline X11 window startup
-        run: xvfb-run -a python3 scripts/x11_startup_smoke.py --binary dist/omapdf
+        run: xvfb-run -a python3 scripts/x11_startup_smoke.py --binary dist/thinread
       - name: Build AppImage
         env:
           ARCH: ${{ matrix.arch }}
@@ -103,33 +105,33 @@ jobs:
           chmod +x "$tool"
           python3 scripts/build_appimage.py --appimagetool "$tool"
           APPIMAGE_EXTRACT_AND_RUN=1 python3 scripts/portable_runtime_smoke.py \
-            --binary dist/Omapdf-*-${ARCH}.AppImage --software-renderer --max-glibc 2.35
-          APPIMAGE_EXTRACT_AND_RUN=1 dist/Omapdf-*-${ARCH}.AppImage --version
-          APPIMAGE_EXTRACT_AND_RUN=1 dist/Omapdf-*-${ARCH}.AppImage --inspect examples/reading-lab.pdf
+            --binary dist/Thinread-*-${ARCH}.AppImage --software-renderer --max-glibc 2.35
+          APPIMAGE_EXTRACT_AND_RUN=1 dist/Thinread-*-${ARCH}.AppImage --version
+          APPIMAGE_EXTRACT_AND_RUN=1 dist/Thinread-*-${ARCH}.AppImage --inspect examples/reading-lab.pdf
       - name: Verify offline AppImage window startup
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
-        run: xvfb-run -a python3 scripts/x11_startup_smoke.py --binary dist/Omapdf-*-${{ matrix.arch }}.AppImage
+        run: xvfb-run -a python3 scripts/x11_startup_smoke.py --binary dist/Thinread-*-${{ matrix.arch }}.AppImage
       - name: Verify bundled CPU fallback
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
           VK_ICD_FILENAMES: /nonexistent/omapdf-no-host-driver.json
           VK_DRIVER_FILES: /nonexistent/omapdf-no-host-driver.json
-        run: xvfb-run -a python3 scripts/x11_startup_smoke.py --expect-software-renderer --binary dist/Omapdf-*-${{ matrix.arch }}.AppImage
+        run: xvfb-run -a python3 scripts/x11_startup_smoke.py --expect-software-renderer --binary dist/Thinread-*-${{ matrix.arch }}.AppImage
       - name: Prepare download
         env:
           ARCH: ${{ matrix.arch }}
         run: |
           mkdir -p artifacts
-          cp dist/omapdf "artifacts/omapdf-linux-${ARCH}"
-          cp dist/Omapdf-*-${ARCH}.AppImage artifacts/
+          cp dist/thinread "artifacts/thinread-linux-${ARCH}"
+          cp dist/Thinread-*-${ARCH}.AppImage artifacts/
           cd artifacts
-          for asset in omapdf-linux-* *.AppImage; do
+          for asset in thinread-linux-* *.AppImage; do
             sha256sum "$asset" > "$asset.sha256"
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: omapdf-linux-${{ matrix.arch }}
+          name: thinread-linux-${{ matrix.arch }}
           path: artifacts/*
           if-no-files-found: error
 
@@ -145,7 +147,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends xvfb xauth xdotool x11-apps libseccomp2
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: omapdf-linux-x86_64
+          name: thinread-linux-x86_64
           path: runtime-artifacts
       - name: Verify downloaded runtime and offline windows
         env:
@@ -153,9 +155,9 @@ jobs:
           VK_ICD_FILENAMES: /nonexistent/omapdf-no-host-driver.json
           VK_DRIVER_FILES: /nonexistent/omapdf-no-host-driver.json
         run: |
-          chmod +x runtime-artifacts/omapdf-linux-x86_64 runtime-artifacts/*.AppImage
-          python3 scripts/portable_runtime_smoke.py --binary runtime-artifacts/omapdf-linux-x86_64 --max-glibc 2.35
-          PATH=/nonexistent runtime-artifacts/omapdf-linux-x86_64 --inspect examples/reading-lab.pdf
+          chmod +x runtime-artifacts/thinread-linux-x86_64 runtime-artifacts/*.AppImage
+          python3 scripts/portable_runtime_smoke.py --binary runtime-artifacts/thinread-linux-x86_64 --max-glibc 2.35
+          PATH=/nonexistent runtime-artifacts/thinread-linux-x86_64 --inspect examples/reading-lab.pdf
           python3 scripts/portable_runtime_smoke.py --binary runtime-artifacts/*.AppImage --software-renderer --max-glibc 2.35
           xvfb-run -a python3 scripts/x11_startup_smoke.py --expect-software-renderer --binary runtime-artifacts/*.AppImage
 
@@ -181,9 +183,9 @@ jobs:
           if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" artifacts/* --clobber
-            gh release edit "$RELEASE_TAG" --draft=false --title "Omapdf ${RELEASE_TAG#v}" "${flags[@]}"
+            gh release edit "$RELEASE_TAG" --draft=false --title "Thinread ${RELEASE_TAG#v}" "${flags[@]}"
           else
             gh release create "$RELEASE_TAG" artifacts/* \
-              --verify-tag --title "Omapdf ${RELEASE_TAG#v}" \
+              --verify-tag --title "Thinread ${RELEASE_TAG#v}" \
               --generate-notes "${flags[@]}"
           fi

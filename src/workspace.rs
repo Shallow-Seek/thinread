@@ -57,7 +57,7 @@ impl Session {
             session
                 .paths
                 .into_iter()
-                .map(|path| path.is_file().then_some(path)),
+                .map(|path| (!omapdf::document::is_epub(&path) && path.is_file()).then_some(path)),
             session.active,
         )
     }
@@ -780,11 +780,37 @@ mod tests {
     }
 
     #[test]
+    fn restore_skips_old_epub_tabs_without_losing_the_active_pdf() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("tabs.json");
+        let paths = ["first.djvu", "book.EpUb", "last.pdf"].map(|name| directory.path().join(name));
+        for file in &paths {
+            fs::write(file, []).unwrap();
+        }
+        Session {
+            paths: paths.to_vec(),
+            active: 2,
+        }
+        .save(&path)
+        .unwrap();
+        let restored = Session::restore(&path);
+        assert_eq!(restored.paths, [paths[0].clone(), paths[2].clone()]);
+        assert_eq!(restored.active, 1);
+        Session {
+            paths: paths.to_vec(),
+            active: 1,
+        }
+        .save(&path)
+        .unwrap();
+        assert_eq!(Session::restore(&path).active, 0);
+    }
+
+    #[test]
     fn session_preserves_tab_order_and_selection_and_skips_missing_documents() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("library.json.tabs.json");
         let first = directory.path().join("first.pdf");
-        let second = directory.path().join("second.epub");
+        let second = directory.path().join("second.djvu");
         fs::write(&first, []).unwrap();
         fs::write(&second, []).unwrap();
         let session = Session::from_tabs(

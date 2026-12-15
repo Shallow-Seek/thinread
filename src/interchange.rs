@@ -1,6 +1,6 @@
 //! Lossless reader backups and legacy JSON/SQLite annotation migration.
 use crate::{
-    document::{Document, EpubOptions},
+    document::Document,
     reload::Revision,
     state::{AnnotationMeta, Bookmark, Highlight, Library, Location, Portal},
 };
@@ -154,7 +154,6 @@ fn absolute(doc: &Geometry, location: &Location) -> Result<(f32, f32)> {
 struct Resolver<'a> {
     known: &'a Library,
     base: PathBuf,
-    options: EpubOptions,
     hashes: BTreeMap<PathBuf, (Revision, String)>,
     documents: BTreeMap<PathBuf, Arc<Document>>,
 }
@@ -219,7 +218,7 @@ impl Resolver<'_> {
                 {
                     return Ok(doc.clone());
                 }
-                let doc = Arc::new(Document::open_preview(&path, self.options)?);
+                let doc = Arc::new(Document::open_preview(&path)?);
                 ensure!(doc.revision == revision, "Document changed while loading");
                 self.documents.clear();
                 self.documents.insert(path, doc.clone());
@@ -360,12 +359,7 @@ fn legacy_highlights(native: &Document, doc: &Geometry, record: &Value) -> Resul
     Ok(highlights)
 }
 
-pub fn import_legacy(
-    value: &Value,
-    base: &Path,
-    known: &Library,
-    options: EpubOptions,
-) -> Result<Report> {
+pub fn import_legacy(value: &Value, base: &Path, known: &Library) -> Result<Report> {
     let records = value
         .get("documents")
         .and_then(Value::as_array)
@@ -374,7 +368,6 @@ pub fn import_legacy(
     let mut resolver = Resolver {
         known,
         base: base.into(),
-        options,
         hashes: BTreeMap::new(),
         documents: BTreeMap::new(),
     };
@@ -625,7 +618,7 @@ pub fn validate(library: &Library) -> Result<()> {
 }
 
 /// Resolve retained original records after missing/moved documents become available.
-pub fn retry(known: &Library, options: EpubOptions) -> Result<Report> {
+pub fn retry(known: &Library) -> Result<Report> {
     let mut result = Report::default();
     for source in known.retained_sources() {
         let source = source?;
@@ -634,7 +627,7 @@ pub fn retry(known: &Library, options: EpubOptions) -> Result<Report> {
             .and_then(Value::as_str)
             .map(Path::new)
             .unwrap_or(Path::new("."));
-        match import_legacy(&source, base, known, options) {
+        match import_legacy(&source, base, known) {
             Ok(mut report) => {
                 report.library.source_imports.clear();
                 merge(&mut result.library, report.library)?;
@@ -646,21 +639,16 @@ pub fn retry(known: &Library, options: EpubOptions) -> Result<Report> {
     Ok(result)
 }
 
-pub fn read_paths(paths: &[PathBuf], known: &Library, options: EpubOptions) -> Result<Report> {
+pub fn read_paths(paths: &[PathBuf], known: &Library) -> Result<Report> {
     ensure!(!paths.is_empty(), "Choose an import file");
     if paths.len() == 1 {
-        return read(&paths[0], known, options);
+        return read(&paths[0], known);
     }
     let value = crate::legacy_sqlite::read_paths(paths)?;
-    import_legacy(
-        &value,
-        paths[0].parent().unwrap_or(Path::new(".")),
-        known,
-        options,
-    )
+    import_legacy(&value, paths[0].parent().unwrap_or(Path::new(".")), known)
 }
 
-pub fn read(path: &Path, known: &Library, options: EpubOptions) -> Result<Report> {
+pub fn read(path: &Path, known: &Library) -> Result<Report> {
     let sqlite = if path.is_dir() {
         true
     } else {
@@ -677,7 +665,7 @@ pub fn read(path: &Path, known: &Library, options: EpubOptions) -> Result<Report
         } else {
             path.parent().unwrap_or(Path::new("."))
         };
-        return import_legacy(&value, base, known, options);
+        return import_legacy(&value, base, known);
     }
     let value: Value = serde_json::from_slice(&std::fs::read(path)?)?;
     let native = if let Some(native) = value.get("omapdf") {
@@ -707,12 +695,7 @@ pub fn read(path: &Path, known: &Library, options: EpubOptions) -> Result<Report
             issues: Vec::new(),
         });
     }
-    import_legacy(
-        &value,
-        path.parent().unwrap_or(Path::new(".")),
-        known,
-        options,
-    )
+    import_legacy(&value, path.parent().unwrap_or(Path::new(".")), known)
 }
 
 /// Add annotations by stable identity, updating newer imported revisions without
@@ -932,7 +915,7 @@ fn add_meta(mut value: Value, meta: &AnnotationMeta) -> Value {
 
 /// The `documents` array is consumable by legacy. The versioned Omapdf
 /// section retains every native field and unavailable-document record losslessly.
-pub fn export_value(library: &Library, options: EpubOptions) -> Result<(Value, Vec<String>)> {
+pub fn export_value(library: &Library) -> Result<(Value, Vec<String>)> {
     validate(library)?;
     let mut library = library.clone();
     library.restore_sources()?;
@@ -942,10 +925,10 @@ pub fn export_value(library: &Library, options: EpubOptions) -> Result<(Value, V
     let mut issues = Vec::new();
     for (id, state) in &library.documents {
         let result = (|| -> Result<(Geometry, String)> {
-            let doc = Arc::new(Document::open_preview(&state.path, options)?);
+            let doc = Document::open_preview(&state.path)?;
             ensure!(
                 doc.id == *id,
-                "Saved document revision/layout no longer matches the file"
+                "Saved document revision no longer matches the file"
             );
             Ok((Geometry::new(&doc), checksum(&state.path)?))
         })();
@@ -1107,17 +1090,12 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 /// Atomically write an export, backing up a previous JSON export before replacing
 /// it. An existing non-JSON file (including a PDF/database) is never overwritten.
-pub fn write(
-    path: &Path,
-    library: &Library,
-    options: EpubOptions,
-    active_library: &Path,
-) -> Result<Vec<String>> {
+pub fn write(path: &Path, library: &Library, active_library: &Path) -> Result<Vec<String>> {
     ensure!(
         !same_file(path, active_library),
         "Export cannot replace the active reader library"
     );
-    let (value, issues) = export_value(library, options)?;
+    let (value, issues) = export_value(library)?;
     let parent = path
         .parent()
         .filter(|path| !path.as_os_str().is_empty())

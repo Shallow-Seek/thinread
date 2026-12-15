@@ -5,7 +5,7 @@ fn main() -> anyhow::Result<()> {
     let path = std::env::args_os()
         .nth(1)
         .map(PathBuf::from)
-        .expect("PDF or EPUB path required");
+        .expect("PDF or DjVu path required");
     let start = Instant::now();
     let doc = Arc::new(Document::open(&path)?);
     println!(

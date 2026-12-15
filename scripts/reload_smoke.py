@@ -129,7 +129,10 @@ with tempfile.TemporaryDirectory(prefix='omapdf-reload-') as temporary:
         key('Return')
         wait(lambda:any(b['name']=='description-check' for b in state()['bookmarks']))
         # Edit and clear a highlight's comment through the actual prompt.
-        remote('search Delta;close;edit_selected_highlight')
+        # The search completes asynchronously. Wait for the command after
+        # the prompt opens before sending the first character.
+        remote('search Delta;close;edit_selected_highlight;add_bookmark note-ready')
+        wait(lambda:any(b['name']=='note-ready' for b in state()['bookmarks']))
         for char in 'edited-note':key('minus' if char=='-' else char)
         key('Return')
         wait(lambda:document()['highlights'][0].get('note')=='edited-note')

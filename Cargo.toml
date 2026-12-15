@@ -3,7 +3,7 @@ name = "thinread"
 version = "0.0.16"
 edition = "2024"
 license = "GPL-3.0-or-later"
-description = "A minimal Wayland PDF, EPUB and DjVu reader with word-precise SyncTeX"
+description = "A minimal Wayland PDF and DjVu reader with word-precise SyncTeX"
 
 # The library keeps the name of Omapdf, the project Thinread forked from, so
 # upstream changes keep merging cleanly into code that says `omapdf::`.
@@ -26,7 +26,7 @@ dirs = "6"
 clap = { version = "4", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 fast_image_resize = "6.1"
-mupdf = { version = "=0.8.0", default-features = false, features = ["epub", "html", "svg", "base14-fonts", "bundled-fonts-droid"] }
+mupdf = { version = "=0.8.0", default-features = false, features = ["base14-fonts", "bundled-fonts-droid"] }
 md-5 = "=0.10.6"
 parking_lot = "=0.12.5"
 rusqlite = { version = "=0.32.1", features = ["bundled"] }

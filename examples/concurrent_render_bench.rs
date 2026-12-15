@@ -52,8 +52,8 @@ fn main() -> anyhow::Result<()> {
         screens(&doc, per_screen, width)?
     );
 
-    // A fresh copy opened the way the reader does, with no text indexed yet.
-    let doc = Arc::new(Document::open_preview(&path, Default::default())?);
+    // A fresh copy opened the way the reader does, with only the first page indexed.
+    let doc = Arc::new(Document::open_preview(&path)?);
     let indexing = {
         let doc = doc.clone();
         std::thread::spawn(move || {

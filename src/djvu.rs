@@ -5,18 +5,16 @@ use crate::document::{Outline, Rect, Word};
 use crate::document_theme::DocumentTheme;
 use anyhow::{Context, Result};
 use djvu_rs::{DjVuDocument, DjVuPage, Rotation, TextZone, TextZoneKind};
-use std::{io::Read, path::Path, sync::Arc};
+use std::{os::unix::fs::FileExt, path::Path, sync::Arc};
 
 /// Decoded layers kept per document (IW44 wavelets, JB2 masks). Pages outside
 /// the current one are released first once the budget is reached.
 const DECODE_CACHE_BYTES: usize = 96 * 1024 * 1024;
 
 /// Every DjVu file, bundled or indirect, starts with `AT&TFORM`.
-pub fn is_djvu(path: &Path) -> bool {
+pub(crate) fn is_djvu(file: &std::fs::File) -> bool {
     let mut magic = [0u8; 8];
-    std::fs::File::open(path)
-        .and_then(|mut file| file.read_exact(&mut magic))
-        .is_ok_and(|()| &magic == b"AT&TFORM")
+    file.read_exact_at(&mut magic, 0).is_ok() && &magic == b"AT&TFORM"
 }
 
 /// A parsed DjVu document shared by the reader and the raster worker.

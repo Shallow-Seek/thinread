@@ -542,6 +542,35 @@ impl Library {
         Ok(path)
     }
 
+    /// Carry annotations to a new revision of the same file. Keep the old
+    /// state for any other copy whose content still matches the old id.
+    pub fn migrate_revision(&mut self, old: &str, new: &str, page_count: usize) {
+        let last = page_count.saturating_sub(1);
+        let update = |location: &mut Location| {
+            if location.document == old {
+                location.document = new.to_owned();
+                location.page = location.page.min(last);
+            }
+        };
+        if let Some(mut state) = self.documents.get(old).cloned() {
+            state.page = state.page.min(last);
+            state.marks.values_mut().for_each(update);
+            self.documents.insert(new.to_owned(), state);
+        }
+        self.global_marks.values_mut().for_each(update);
+        for bookmark in &mut self.bookmarks {
+            update(&mut bookmark.location);
+        }
+        // Include the copied state here so self-links and links from other
+        // documents get the same page limit.
+        for state in self.documents.values_mut() {
+            for portal in &mut state.portals {
+                update(&mut portal.destination);
+            }
+        }
+        self.recent.retain(|id| id != old);
+    }
+
     pub fn touch(&mut self, id: &str, path: &Path) {
         self.documents.entry(id.into()).or_default().path = path.into();
         if crate::live::hide_from_recent(path) {
@@ -964,6 +993,57 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shorter_revisions_clamp_marks_bookmarks_and_portal_destinations() {
+        let mut library = Library::default();
+        let target = Location {
+            document: "old".into(),
+            page: 9,
+            offset: [0., -0.2],
+            ..Default::default()
+        };
+        let portal = Portal {
+            meta: Default::default(),
+            source_page: 0,
+            source_offset: None,
+            destination: target.clone(),
+        };
+        for id in ["old", "other"] {
+            library.touch(id, Path::new(id));
+            library
+                .documents
+                .get_mut(id)
+                .unwrap()
+                .portals
+                .push(portal.clone());
+        }
+        library
+            .documents
+            .get_mut("old")
+            .unwrap()
+            .marks
+            .insert('a', target.clone());
+        library.global_marks.insert('A', target.clone());
+        library.bookmarks.push(Bookmark {
+            meta: Default::default(),
+            name: "end".into(),
+            location: target.clone(),
+        });
+        library.migrate_revision("old", "new", 3);
+        let expected = Location {
+            document: "new".into(),
+            page: 2,
+            ..target.clone()
+        };
+        assert_eq!(library.documents["old"].marks[&'a'], target);
+        assert_eq!(library.documents["new"].marks[&'a'], expected);
+        assert_eq!(library.global_marks[&'A'], expected);
+        assert_eq!(library.bookmarks[0].location, expected);
+        assert_eq!(library.documents["new"].portals[0].destination, expected);
+        assert_eq!(library.documents["other"].portals[0].destination, expected);
+        assert_eq!(library.recent, ["other"]);
+    }
 
     #[test]
     fn old_imports_move_to_verified_sidecars_and_backups_are_portable() {
