@@ -52,6 +52,12 @@ This README has two parts:
   bottom-right corner); several tabs show as thin coloured marks on the left
   edge; `t` opens a sidebar with the table of contents or page thumbnails; `W`
   fits the width with the page's empty margins cropped, minimal and adjustable search window.
+- **Fast start with many tabs.** Restoring your last tabs is as quick as
+  opening one PDF: the tab you were reading opens and draws its page while
+  the window starts, and the window opens at its last size, so the first
+  frame already shows that page. The other tabs are prepared in the
+  background afterwards, one at a time, so switching to one shows its page
+  at once.
 
 
 ## Install
@@ -519,6 +525,12 @@ Launch Thinread without a file to restore the main window’s tabs and active
 document. Launching with file arguments starts with those documents. Tabs
 opened in separate windows are outside the saved tab session.
 
+Restoring opens only the active tab at startup. Half a second later the other
+tabs are opened one at a time, each with the page you last read drawn ahead;
+a tab's search index is built when you first show it. The window opens at the
+size it had last time, so a tiling compositor such as niri does not resize it
+after the first frame.
+
 ## Configuration and library
 
 Thinread uses the XDG directories:
@@ -529,6 +541,7 @@ Thinread uses the XDG directories:
 | Reading history and annotations | `~/.local/share/thinread/library.json` |
 | Retained import originals | `~/.local/share/thinread/library.json.imports/` |
 | Tab session | `~/.local/share/thinread/library.json.tabs.json` |
+| Last window size | `~/.cache/thinread/viewport-v1.json` |
 | Portable runtime | `~/.cache/thinread/runtime/` |
 
 Preferences load from `prefs.config`, then `prefs_user.config`; keybindings load
