@@ -1,9 +1,28 @@
-# Thinread
+<p align="center">
+  <img src="assets/icons/logo.png" alt="Thinread icon" width="128">
+</p>
 
-A minimal PDF, EPUB and DjVu reader for Linux Wayland, built in Rust with GPUI
-and MuPDF, made for reading papers and writing LaTeX. It stays out of the way
-like Zathura, jumps between Neovim or Zed and the PDF to the exact word, and
-can redraw a LaTeX document while you type, before you save.
+<h1 align="center">Thinread</h1>
+
+<p align="center">
+  <b>A minimal PDF, EPUB and DjVu reader for Wayland, made for writing LaTeX.</b><br>
+  Rust, GPUI and MuPDF, with no toolbar in the way.<br>
+  Word-precise SyncTeX with Neovim and Zed, and a preview that redraws as you type.
+</p>
+
+<p align="center">
+  <img alt="version" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FShallow-Seek%2Fthinread%2Fmain%2FCargo.toml&query=%24.package.version&prefix=v&label=version&color=1f6feb">
+  <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-dea584?logo=rust&logoColor=white">
+  <img alt="Wayland native" src="https://img.shields.io/badge/Wayland-native-ffbc00?logo=wayland&logoColor=white">
+  <img alt="Reads PDF, EPUB and DjVu" src="https://img.shields.io/badge/reads-PDF%20%C2%B7%20EPUB%20%C2%B7%20DjVu-6f42c1">
+  <img alt="LaTeX live preview and SyncTeX" src="https://img.shields.io/badge/LaTeX-live%20preview%20%C2%B7%20SyncTeX-008080">
+  <a href="https://github.com/qwlp/omapdf"><img alt="Fork of Omapdf" src="https://img.shields.io/badge/fork%20of-Omapdf-555555"></a>
+  <img alt="License GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-3da639">
+</p>
+
+<p align="center">
+  <img src="docs/images/thinread.webp" width="480" alt="Thinread in dark mode searching the PGF/TikZ manual: matches highlighted on the page and listed with their page numbers above the search box">
+</p>
 
 Thinread is a fork of [Omapdf](https://github.com/qwlp/omapdf) by qwlp, which
 began as a rewrite of Sioyek. Almost all of the reader comes from Omapdf, and
@@ -16,8 +35,6 @@ This README has two parts:
 2. **[Omapdf's README](#part-2-omapdfs-readme)**: the reader it is built on
    (reading, search, annotations, EPUB, keys, configuration, building),
    kept from the original with the names changed to Thinread.
-
-![Thinread in dark mode searching the PGF/TikZ manual: matches highlighted on the page and listed with their page numbers above the search box](docs/images/thinread.webp)
 
 ## What Thinread adds
 
