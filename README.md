@@ -51,12 +51,6 @@ This README has two parts:
   bottom-right corner); several tabs show as thin coloured marks on the left
   edge; `t` opens a sidebar with the table of contents or page thumbnails; `W`
   fits the width with the page's empty margins cropped, minimal and adjustable search window.
-- **Fast start with many tabs.** Restoring your last tabs is as quick as
-  opening one PDF: the tab you were reading opens and draws its page while
-  the window starts, and the window opens at its last size, so the first
-  frame already shows that page. The other tabs are prepared in the
-  background afterwards, one at a time, so switching to one shows its page
-  at once.
 
 
 ## Install
@@ -82,16 +76,6 @@ not in the AUR, so `paru -Syu` does not update it.
 Without pacman, `make portable && sudo make install` installs under
 `/usr/local`, and `sudo make uninstall` removes it. Building needs a Rust
 toolchain and the libraries listed in [Build and run](#build-and-run).
-
-On first start, Thinread copies your settings and reading history from an
-earlier Omapdf (`~/.config/omapdf`, `~/.local/share/omapdf`) into its own
-folders, leaving the originals untouched.
-
-To make Thinread your default PDF reader:
-
-```sh
-xdg-mime default io.thinread.desktop application/pdf
-```
 
 ## Live LaTeX preview
 
