@@ -1,5 +1,6 @@
-//! Persistent, statically linked MuPDF worker. Native objects stay on their creating thread;
-//! only immutable BGRA images cross into GPUI. No subprocess, PNG, or disk round trip.
+//! Persistent, statically linked MuPDF workers drawing pages in parallel. Native objects
+//! stay on their creating thread; only immutable BGRA images cross into GPUI. No
+//! subprocess, PNG, or disk round trip.
 use crate::{
     document::{Document, Page},
     document_theme::DocumentTheme,
@@ -159,12 +160,245 @@ struct Queue {
     thumbnails: VecDeque<Work>,
     prefetch: VecDeque<Work>,
     stop: bool,
-    released: std::collections::HashSet<String>,
+    /// Documents closed since each worker last looked, by worker.
+    released: Vec<std::collections::HashSet<String>>,
+    /// Pages being drawn now.
+    running: Vec<Key>,
+    /// Workers busy with thumbnails or prefetching.
+    background: usize,
+}
+
+/// How many threads draw pages. MuPDF's internal locks limit how much
+/// threads help: measured on text and scanned PDFs, two drew a screen of
+/// pages faster than one, and four slower than two. Each also holds its own
+/// open document.
+const WORKERS: usize = 2;
+
+impl Queue {
+    /// The next job for a worker, and whether it is background work. A page
+    /// another worker is drawing waits for that image instead of drawing it
+    /// twice, and background work never takes the last free worker, so a page
+    /// the reader asks for starts at once. Only the first worker draws
+    /// reflowable books: opening one lays out the whole book, which is slower
+    /// than drawing its few text pages, so more workers would only repeat it.
+    fn next(&mut self, worker: usize, workers: usize) -> Option<(Job, bool)> {
+        let wanted = |work: &Work| work.replies.iter().any(|r| r.owner.strong_count() > 0);
+        let mine = |document: &Document| worker == 0 || !document.reflowable;
+        self.foreground.retain(wanted);
+        if let Some(index) = self
+            .foreground
+            .iter()
+            .position(|work| mine(&work.document) && !self.running.contains(&work.key))
+        {
+            let work = self.foreground.remove(index)?;
+            self.running.push(work.key.clone());
+            return Some((Job::Page(work), false));
+        }
+        self.spans.retain(|job| job.owner.strong_count() > 0);
+        if let Some(index) = self.spans.iter().position(|job| mine(&job.document)) {
+            return Some((Job::Spans(self.spans.remove(index)?), false));
+        }
+        if self.background + 1 >= workers {
+            return None;
+        }
+        self.thumbnails.retain(wanted);
+        let free = |work: &Work| mine(&work.document) && !self.running.contains(&work.key);
+        let work = if let Some(index) = self.thumbnails.iter().position(free) {
+            self.thumbnails.remove(index)?
+        } else {
+            let index = self.prefetch.iter().position(free)?;
+            self.prefetch.remove(index)?
+        };
+        self.running.push(work.key.clone());
+        self.background += 1;
+        Some((Job::Page(work), true))
+    }
+}
+
+/// One page-drawing thread. MuPDF objects stay on the thread that made them.
+struct Worker {
+    queue: Arc<(FastMutex<Queue>, Condvar)>,
+    cache: Arc<FastMutex<Cache>>,
+    thumbnails: Arc<FastMutex<Cache>>,
+    stop: Arc<AtomicBool>,
+    index: usize,
+    count: usize,
+}
+impl Worker {
+    fn run(self) {
+        let mut active: Option<(String, NativeDocument)> = None;
+        let mut resizer = fast_image_resize::Resizer::new();
+        let (lock, condvar) = &*self.queue;
+        loop {
+            let (job, background) = {
+                let mut state = lock.lock();
+                loop {
+                    if state.stop || self.stop.load(Ordering::Acquire) {
+                        return;
+                    }
+                    let released = std::mem::take(&mut state.released[self.index]);
+                    if active.as_ref().is_some_and(|(key, _)| {
+                        released.iter().any(|id| key.starts_with(&format!("{id}@")))
+                    }) {
+                        active = None;
+                        resizer.reset_internal_buffers();
+                    }
+                    if let Some(job) = state.next(self.index, self.count) {
+                        break job;
+                    }
+                    condvar.wait(&mut state);
+                }
+            };
+            let running = match job {
+                Job::Spans(job) => {
+                    self.spans(&mut active, job);
+                    None
+                }
+                Job::Page(work) => {
+                    let key = work.key.clone();
+                    self.page(&mut active, &mut resizer, work);
+                    Some(key)
+                }
+            };
+            {
+                let mut state = lock.lock();
+                if background {
+                    state.background -= 1;
+                }
+                if let Some(key) = running {
+                    state.running.retain(|other| *other != key);
+                }
+            }
+            // Wake workers waiting for this page or for a free slot.
+            condvar.notify_all();
+        }
+    }
+
+    fn spans(&self, active: &mut Option<(String, NativeDocument)>, job: SpanWork) {
+        let result = (|| {
+            let key = native_key(&job.document);
+            if active.as_ref().is_none_or(|(active, _)| *active != key) {
+                *active = Some((key, NativeDocument::open(&job.document)?));
+            }
+            let native = &mut active.as_mut().unwrap().1;
+            // Plain colours: dark mode is applied after drawing, and
+            // a document theme would only blur paper and ink.
+            Ok(job
+                .pages
+                .iter()
+                .map(|&page| {
+                    native
+                        .render(page, crate::margins::SAMPLE_WIDTH, None, None)
+                        .ok()
+                        .and_then(|image| crate::margins::ink_span(&image))
+                })
+                .collect())
+        })();
+        let _ = job.sender.send(result);
+    }
+
+    fn page(
+        &self,
+        active: &mut Option<(String, NativeDocument)>,
+        resizer: &mut fast_image_resize::Resizer,
+        work: Work,
+    ) {
+        let target = if work.thumbnail {
+            &self.thumbnails
+        } else {
+            &self.cache
+        };
+        let result = (|| {
+            if let Some(image) = target.lock().get(&work.key) {
+                return Ok(image);
+            }
+            let key = native_key(&work.document);
+            if active.as_ref().is_none_or(|(active, _)| *active != key) {
+                *active = Some((key, NativeDocument::open(&work.document)?));
+            }
+            let page = work
+                .document
+                .pages
+                .get(work.key.page)
+                .context("Page out of range")?;
+            let final_height =
+                (work.key.width as f64 * page.height as f64 / page.width as f64).ceil() as u32;
+            anyhow::ensure!(
+                (1..=8192).contains(&work.key.width)
+                    && (1..=16_384).contains(&final_height)
+                    && final_height as u64 * work.key.width as u64 <= 64_000_000,
+                "Page raster exceeds memory limit"
+            );
+            let max_width = max_sample_width(page);
+            let sample_width = ((work.key.width as f32 * work.key.quality as f32 / 100.).ceil()
+                as u32)
+                .min(max_width)
+                .max(1);
+            let source = active.as_mut().unwrap().1.render(
+                work.key.page,
+                sample_width,
+                work.key.theme,
+                work.key.overlay.as_ref(),
+            )?;
+            // The worker already has the unlocked, laid-out document open.
+            if !work.thumbnail
+                && !work.replies.is_empty()
+                && !work.document.text_ready(work.key.page)
+            {
+                active
+                    .as_ref()
+                    .unwrap()
+                    .1
+                    .extract_text(&work.document, work.key.page, page);
+            }
+            let mut pixels = if source.width() == work.key.width
+                && (work.key.quality == 100 || source.height() == final_height)
+            {
+                source
+            } else {
+                use fast_image_resize::{
+                    FilterType, PixelType, ResizeAlg, ResizeOptions, images::Image,
+                };
+                let input = Image::from_vec_u8(
+                    source.width(),
+                    source.height(),
+                    source.into_raw(),
+                    PixelType::U8x4,
+                )?;
+                let mut output = Image::new(work.key.width, final_height, PixelType::U8x4);
+                // Pages are painted onto opaque white; alpha multiplication is unnecessary.
+                let options = ResizeOptions::new()
+                    .resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3))
+                    .use_alpha(false);
+                resizer.resize(&input, &mut output, &options)?;
+                image::RgbaImage::from_raw(work.key.width, final_height, output.into_vec())
+                    .context("Invalid resized page")?
+            };
+            sharpen(&mut pixels, work.key.sharpness);
+            if work.key.theme.is_none() && work.key.dark {
+                darken(pixels.as_mut(), work.key.contrast);
+            }
+            let image = Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]));
+            target.lock().insert(work.key, image.clone());
+            Ok(image)
+        })();
+        if resizer.size_of_internal_buffers() > 32 * 1024 * 1024 {
+            resizer.reset_internal_buffers();
+        }
+        for reply in work.replies {
+            let _ = reply.sender.send(
+                result
+                    .as_ref()
+                    .cloned()
+                    .map_err(|e| anyhow::anyhow!("{e:#}")),
+            );
+        }
+    }
 }
 
 pub struct Rasterizer {
     stop: Arc<AtomicBool>,
-    worker: Mutex<Option<std::thread::JoinHandle<()>>>,
+    workers: Mutex<Vec<std::thread::JoinHandle<()>>>,
     contrast: AtomicU8,
     quality: AtomicU16,
     sharpness: AtomicU8,
@@ -183,198 +417,30 @@ impl Rasterizer {
 
     pub fn new() -> Self {
         let queue = Arc::new((FastMutex::new(Queue::default()), Condvar::new()));
-        let worker_queue = queue.clone();
         let cache = Arc::new(FastMutex::new(Cache::with_budget(Self::CACHE_BYTES)));
-        let worker_cache = cache.clone();
         let thumbnail_cache = Arc::new(FastMutex::new(Cache::with_budget(32 * 1024 * 1024)));
-        let worker_thumbnails = thumbnail_cache.clone();
         let stop = Arc::new(AtomicBool::new(false));
-        let worker_stop = stop.clone();
-        let worker = std::thread::Builder::new()
-            .name("pdf-raster".into())
-            .spawn(move || {
-                let mut active: Option<(String, NativeDocument)> = None;
-                let mut resizer = fast_image_resize::Resizer::new();
-                let (lock, condvar) = &*worker_queue;
-                loop {
-                    let job = {
-                        let mut state = lock.lock();
-                        loop {
-                            if state.stop || worker_stop.load(Ordering::Acquire) {
-                                return;
-                            }
-                            if !state.released.is_empty() {
-                                if active.as_ref().is_some_and(|(key, _)| {
-                                    state
-                                        .released
-                                        .iter()
-                                        .any(|id| key.starts_with(&format!("{id}@")))
-                                }) {
-                                    active = None;
-                                    resizer.reset_internal_buffers();
-                                }
-                                for cache in [&worker_cache, &worker_thumbnails] {
-                                    let mut cache = cache.lock();
-                                    cache
-                                        .entries
-                                        .retain(|e| !state.released.contains(&e.key.document));
-                                    cache.bytes = cache.entries.iter().map(|e| e.bytes).sum();
-                                }
-                                state.released.clear();
-                            }
-                            if let Some(work) = state.foreground.pop_front() {
-                                if work.replies.iter().any(|r| r.owner.strong_count() > 0) {
-                                    break Job::Page(work);
-                                }
-                                continue;
-                            }
-                            if let Some(job) = state.spans.pop_front() {
-                                if job.owner.strong_count() > 0 {
-                                    break Job::Spans(job);
-                                }
-                                continue;
-                            }
-                            if let Some(work) = state.thumbnails.pop_front() {
-                                if work.replies.iter().any(|r| r.owner.strong_count() > 0) {
-                                    break Job::Page(work);
-                                }
-                                continue;
-                            }
-                            if let Some(work) = state.prefetch.pop_front() {
-                                break Job::Page(work);
-                            }
-                            condvar.wait(&mut state);
-                        }
-                    };
-                    let work = match job {
-                        Job::Page(work) => work,
-                        Job::Spans(job) => {
-                            let result = (|| {
-                                let key = native_key(&job.document);
-                                if active.as_ref().is_none_or(|(active, _)| *active != key) {
-                                    active = Some((key, NativeDocument::open(&job.document)?));
-                                }
-                                let native = &mut active.as_mut().unwrap().1;
-                                // Plain colours: dark mode is applied after drawing, and
-                                // a document theme would only blur paper and ink.
-                                Ok(job
-                                    .pages
-                                    .iter()
-                                    .map(|&page| {
-                                        native
-                                            .render(page, crate::margins::SAMPLE_WIDTH, None, None)
-                                            .ok()
-                                            .and_then(|image| crate::margins::ink_span(&image))
-                                    })
-                                    .collect())
-                            })();
-                            let _ = job.sender.send(result);
-                            continue;
-                        }
-                    };
-                    let target = if work.thumbnail {
-                        &worker_thumbnails
-                    } else {
-                        &worker_cache
-                    };
-                    let result = (|| {
-                        if let Some(image) = target.lock().get(&work.key) {
-                            return Ok(image);
-                        }
-                        let key = native_key(&work.document);
-                        if active.as_ref().is_none_or(|(active, _)| *active != key) {
-                            active = Some((key, NativeDocument::open(&work.document)?));
-                        }
-                        let page = work
-                            .document
-                            .pages
-                            .get(work.key.page)
-                            .context("Page out of range")?;
-                        let final_height = (work.key.width as f64 * page.height as f64
-                            / page.width as f64)
-                            .ceil() as u32;
-                        anyhow::ensure!(
-                            (1..=8192).contains(&work.key.width)
-                                && (1..=16_384).contains(&final_height)
-                                && final_height as u64 * work.key.width as u64 <= 64_000_000,
-                            "Page raster exceeds memory limit"
-                        );
-                        let max_width = max_sample_width(page);
-                        let sample_width =
-                            ((work.key.width as f32 * work.key.quality as f32 / 100.).ceil()
-                                as u32)
-                                .min(max_width)
-                                .max(1);
-                        let source = active.as_mut().unwrap().1.render(
-                            work.key.page,
-                            sample_width,
-                            work.key.theme,
-                            work.key.overlay.as_ref(),
-                        )?;
-                        // The worker already has the unlocked, laid-out document open.
-                        if !work.thumbnail
-                            && !work.replies.is_empty()
-                            && !work.document.text_ready(work.key.page)
-                        {
-                            active.as_ref().unwrap().1.extract_text(
-                                &work.document,
-                                work.key.page,
-                                page,
-                            );
-                        }
-                        let mut pixels = if source.width() == work.key.width
-                            && (work.key.quality == 100 || source.height() == final_height)
-                        {
-                            source
-                        } else {
-                            use fast_image_resize::{
-                                FilterType, PixelType, ResizeAlg, ResizeOptions, images::Image,
-                            };
-                            let input = Image::from_vec_u8(
-                                source.width(),
-                                source.height(),
-                                source.into_raw(),
-                                PixelType::U8x4,
-                            )?;
-                            let mut output =
-                                Image::new(work.key.width, final_height, PixelType::U8x4);
-                            // Pages are painted onto opaque white; alpha multiplication is unnecessary.
-                            let options = ResizeOptions::new()
-                                .resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3))
-                                .use_alpha(false);
-                            resizer.resize(&input, &mut output, &options)?;
-                            image::RgbaImage::from_raw(
-                                work.key.width,
-                                final_height,
-                                output.into_vec(),
-                            )
-                            .context("Invalid resized page")?
-                        };
-                        sharpen(&mut pixels, work.key.sharpness);
-                        if work.key.theme.is_none() && work.key.dark {
-                            darken(pixels.as_mut(), work.key.contrast);
-                        }
-                        let image = Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]));
-                        target.lock().insert(work.key, image.clone());
-                        Ok(image)
-                    })();
-                    if resizer.size_of_internal_buffers() > 32 * 1024 * 1024 {
-                        resizer.reset_internal_buffers();
-                    }
-                    for reply in work.replies {
-                        let _ = reply.sender.send(
-                            result
-                                .as_ref()
-                                .cloned()
-                                .map_err(|e| anyhow::anyhow!("{e:#}")),
-                        );
-                    }
-                }
+        let count = WORKERS;
+        queue.0.lock().released = vec![Default::default(); count];
+        let workers = (0..count)
+            .map(|index| {
+                let worker = Worker {
+                    queue: queue.clone(),
+                    cache: cache.clone(),
+                    thumbnails: thumbnail_cache.clone(),
+                    stop: stop.clone(),
+                    index,
+                    count,
+                };
+                std::thread::Builder::new()
+                    .name(format!("pdf-raster-{index}"))
+                    .spawn(move || worker.run())
+                    .expect("Cannot start PDF renderer")
             })
-            .expect("Cannot start PDF renderer");
+            .collect();
         Self {
             stop,
-            worker: Mutex::new(Some(worker)),
+            workers: Mutex::new(workers),
             contrast: AtomicU8::new(255),
             quality: AtomicU16::new(100),
             sharpness: AtomicU8::new(0),
@@ -386,11 +452,20 @@ impl Rasterizer {
     }
     pub fn release_document(&self, id: &str) {
         let (lock, cv) = &*self.queue;
-        let mut queue = lock.lock();
-        queue.prefetch.retain(|work| work.key.document != id);
-        queue.thumbnails.retain(|work| work.key.document != id);
-        queue.released.insert(id.into());
-        cv.notify_one();
+        {
+            let mut queue = lock.lock();
+            queue.prefetch.retain(|work| work.key.document != id);
+            queue.thumbnails.retain(|work| work.key.document != id);
+            for released in &mut queue.released {
+                released.insert(id.into());
+            }
+        }
+        for cache in [&self.cache, &self.thumbnail_cache] {
+            let mut cache = cache.lock();
+            cache.entries.retain(|e| e.key.document != id);
+            cache.bytes = cache.entries.iter().map(|e| e.bytes).sum();
+        }
+        cv.notify_all();
     }
     pub fn shutdown(&self) {
         self.stop.store(true, Ordering::Release);
@@ -404,11 +479,12 @@ impl Rasterizer {
             state.prefetch.clear();
             condvar.notify_all();
         }
-        // Native page rendering cannot be interrupted mid-call. The worker owns
-        // its documents, cache and stop flag, so let it finish the current call
-        // without blocking the UI on tab close or application quit. Dropping the
-        // handle detaches it; the stop flag prevents the next queued render.
-        drop(self.worker.lock().unwrap().take());
+        // Native page rendering cannot be interrupted mid-call. Each worker owns
+        // its documents and shares the caches and stop flag, so let it finish the
+        // current call without blocking the UI on tab close or application quit.
+        // Dropping the handles detaches them; the stop flag prevents the next
+        // queued render.
+        self.workers.lock().unwrap().clear();
     }
     pub fn set_theme(&self, palette: Option<(u32, u32)>) {
         self.set_palette(palette.map(|(bg, fg)| DocumentTheme::new(bg, fg, fg)));
@@ -527,7 +603,7 @@ impl Rasterizer {
                     thumbnail: false,
                 });
             }
-            condvar.notify_one();
+            condvar.notify_all();
         }
         result.recv().context("PDF worker stopped")?
     }
@@ -578,7 +654,7 @@ impl Rasterizer {
                     thumbnail: true,
                 });
             }
-            condvar.notify_one();
+            condvar.notify_all();
         }
         result.recv().context("PDF worker stopped")?
     }
@@ -604,7 +680,7 @@ impl Rasterizer {
                 sender,
                 owner,
             });
-            condvar.notify_one();
+            condvar.notify_all();
         }
         result.recv().context("PDF worker stopped")?
     }
@@ -619,6 +695,7 @@ impl Rasterizer {
         let (lock, condvar) = &*self.queue;
         let mut state = lock.lock();
         if state.stop
+            || state.running.contains(&key)
             || state
                 .prefetch
                 .iter()
@@ -636,7 +713,7 @@ impl Rasterizer {
             replies: vec![],
             thumbnail: false,
         });
-        condvar.notify_one();
+        condvar.notify_all();
     }
 }
 
@@ -679,9 +756,7 @@ impl NativeDocument {
     fn extract_text(&self, document: &Document, index: usize, page: &crate::document::Page) {
         match self {
             Self::Mupdf(native) => {
-                if let Ok(_access) = crate::document::native_access(document.epub_options) {
-                    let _ = Document::extract_page(&native.document, index, page);
-                }
+                let _ = Document::extract_page(&native.document, index, page);
             }
             Self::Djvu(_) => {
                 let _ = document.ensure_page_text(index);
@@ -732,7 +807,8 @@ impl MupdfDocument {
         } else {
             let page = self.document.load_page(index as i32)?;
             self.lists.push_front((index, page.to_display_list(true)?));
-            self.lists.truncate(12);
+            // Kept per worker: with several workers, fewer each.
+            self.lists.truncate(6);
         }
         let mut combined = None;
         if let Some(overlay_page) = overlay_page {

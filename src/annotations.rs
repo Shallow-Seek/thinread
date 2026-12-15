@@ -290,7 +290,6 @@ pub fn read(doc: &Document, colors: &[u32; 26]) -> Result<Imported> {
     let _access = crate::document::native_access(doc.epub_options)?;
     let mut native = PdfDocument::open(doc.path.to_str().context("PDF path must be UTF-8")?)?;
     doc.authenticate_native(&mut native)?;
-    drop(_access);
     let imported = read_native(doc, &native, colors, true)?;
     ensure!(
         crate::reload::Revision::read(&doc.path)? == doc.revision,
@@ -417,7 +416,6 @@ pub fn embed(
     let _access = crate::document::native_access(doc.epub_options)?;
     let mut native = PdfDocument::open(doc.path.to_str().context("PDF path must be UTF-8")?)?;
     doc.authenticate_native(&mut native)?;
-    drop(_access);
     // Remove deleted annotations in the output document's memory only.
     // The original PDF and unrelated embedded annotations remain unchanged.
     if !library.deleted_annotations.is_empty() {
@@ -674,7 +672,6 @@ pub fn embed(
         "Document changed while saving annotations; retry after reload"
     );
     drop(native);
-    drop(_access);
     temporary.as_file().sync_all()?;
     temporary
         .persist_noclobber(destination)

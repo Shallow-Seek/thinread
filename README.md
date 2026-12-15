@@ -408,12 +408,11 @@ Omapdf's own releases and AUR package.
 ### EPUB books
 
 - Native pagination with chapter structure, images, code and basic publisher styling.
-- Sans-serif body text by default. Enable **Serif book text** in EPUB typography
-  or set `epub_serif 1` to switch to serif.
+- Sans-serif body text with fixed line spacing, the same for every book, so
+  pages can be drawn on several threads at once.
 - EPUB code uses the Omarchy monospace font selected at startup. Restart Thinread
   after changing that font to refresh code layout.
-- Narrow pages use smaller side margins and more compact code listings.
-- Adjustable text size, line spacing, page width and page height.
+- Adjustable text size, page width and page height.
 - Background reflow with text anchors that relocate reading positions, bookmarks,
   marks and matching highlights.
 - The same search, annotations, layouts and reading history used for PDFs.

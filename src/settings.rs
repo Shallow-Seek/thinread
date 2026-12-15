@@ -79,13 +79,6 @@ pub const SETTINGS: &[Setting] = &[
         kind: Kind::Toggle,
     },
     Setting {
-        key: "epub_serif",
-        title: "Serif book text",
-        description: "Use a serif typeface for EPUB body text",
-        section: "EPUB typography",
-        kind: Kind::Toggle,
-    },
-    Setting {
         key: "epub_font_size",
         title: "Book text size",
         description: "Reflow EPUB text with a larger or smaller type size",
@@ -94,17 +87,6 @@ pub const SETTINGS: &[Setting] = &[
             min: 8.,
             max: 28.,
             step: 1.,
-        },
-    },
-    Setting {
-        key: "epub_line_height",
-        title: "Book line spacing",
-        description: "Line height as a multiple of text size",
-        section: "EPUB typography",
-        kind: Kind::Number {
-            min: 1.,
-            max: 2.,
-            step: 0.1,
         },
     },
     Setting {

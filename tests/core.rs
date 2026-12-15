@@ -853,11 +853,11 @@ fn concurrent_epub_typography_and_pdf_rasters_match_sequential_results() {
     let epub = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/reading-lab.epub");
     let options = [
         EpubOptions {
-            line_height: 1.1,
+            font_size: 10.,
             ..Default::default()
         },
         EpubOptions {
-            line_height: 1.9,
+            font_size: 20.,
             ..Default::default()
         },
     ];

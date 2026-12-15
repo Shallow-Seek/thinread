@@ -173,9 +173,10 @@ impl Config {
             }
         };
         match key {
-            "epub_serif" => self.epub.serif = boolean()?,
             "epub_font_size" => self.epub.font_size = numeric(8., 28.)?,
-            "epub_line_height" => self.epub.line_height = numeric(1., 2.)?,
+            // Retired: EPUB typeface and line spacing are fixed so pages can be
+            // drawn in parallel. Older preference files still name them.
+            "epub_serif" | "epub_line_height" => {}
             "epub_page_width" => self.epub.width = numeric(240., 900.)?,
             "epub_page_height" => self.epub.height = numeric(320., 1200.)?,
             "horizontal_tabs" => self.horizontal_tabs = boolean()?,

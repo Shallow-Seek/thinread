@@ -306,24 +306,36 @@ pub struct Document {
 }
 
 /// EPUB pagination is independent of screen zoom, so annotations have stable coordinates.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+/// Typeface and line spacing are fixed (see [`epub_user_css`]); only these
+/// per-document layout values vary.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 pub struct EpubOptions {
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub serif: bool,
     pub font_size: f32,
-    pub line_height: f32,
     pub width: f32,
     pub height: f32,
 }
 impl Default for EpubOptions {
     fn default() -> Self {
         Self {
-            serif: false,
             font_size: 12.,
-            line_height: 1.45,
             width: 420.,
             height: 595.,
         }
+    }
+}
+/// The line spacing every EPUB is set with.
+const EPUB_LINE_HEIGHT: f32 = 1.45;
+/// EPUB ids hash this form, so it keeps the line height it carried when
+/// that was a setting: books read at the default keep their ids.
+impl Serialize for EpubOptions {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut options = serializer.serialize_struct("EpubOptions", 4)?;
+        options.serialize_field("font_size", &self.font_size)?;
+        options.serialize_field("line_height", &EPUB_LINE_HEIGHT)?;
+        options.serialize_field("width", &self.width)?;
+        options.serialize_field("height", &self.height)?;
+        options.end()
     }
 }
 impl EpubOptions {
@@ -331,8 +343,6 @@ impl EpubOptions {
         anyhow::ensure!(
             self.font_size.is_finite()
                 && (8.0..=28.).contains(&self.font_size)
-                && self.line_height.is_finite()
-                && (1.0..=2.).contains(&self.line_height)
                 && self.width.is_finite()
                 && (240.0..=900.).contains(&self.width)
                 && self.height.is_finite()
@@ -343,15 +353,8 @@ impl EpubOptions {
     }
 }
 
-// MuPDF clones share the style context, including the mutable user CSS pointer.
-// Concurrent set_user_css calls can double-free it; chapter parsing can also read
-// freed CSS or another book's typography. Hold this guard through native access,
-// and reapply each document's options before accessing its lazy EPUB chapters.
-// A background indexer releases this lock between pages. Fair handoff prevents
-// it immediately reacquiring the lock and starving foreground opens/renders.
-static NATIVE_ACCESS: parking_lot::FairMutex<Option<EpubOptions>> =
-    parking_lot::FairMutex::new(None);
-type NativeAccess<'a> = parking_lot::FairMutexGuard<'a, Option<EpubOptions>>;
+/// Proof that this thread's MuPDF context is ready: see [`native_access`].
+pub(crate) struct NativeAccess(());
 
 // Pin one set of font files for lazy chapter layout and subsequent raster workers.
 // File descriptors also keep arbitrary host paths out of the CSS parser.
@@ -397,26 +400,20 @@ fn load_code_fonts() -> (String, Vec<std::fs::File>) {
 // instead of available table width, causing code-listing tables (e.g. PragProg's
 // `table.processedcode` with `td.codeline { width: 100% }` or Pygments' `highlighttable`)
 // to divide space equally across columns and push code halfway across the page.
-fn epub_user_css(options: EpubOptions) -> String {
-    let EpubOptions {
-        width,
-        line_height,
-        serif,
-        ..
-    } = options;
+//
+// The style sheet is the same for every book: MuPDF clones share one, and
+// changing it while another thread lays out a chapter would free CSS in use.
+fn epub_user_css() -> String {
     let code_css = epub_code_css();
-    let family = if serif { "serif" } else { "sans-serif" };
-    // Reclaim space on narrow pages while keeping code proportional to the reader's text size.
-    let margin = (width * 0.04).min(24.);
-    let code_size = (width / 4.).clamp(78., 90.);
+    let line_height = EPUB_LINE_HEIGHT;
     format!(
         "{code_css}
-         body {{ font-family: {family}; line-height: {line_height}; margin: 18pt {margin}pt; }}
+         body {{ font-family: sans-serif; line-height: {line_height}; margin: 18pt 16.8pt; }}
          p {{ line-height: {line_height} !important; }}
          img, svg {{ max-width: 100%; }}
          pre, pre code, td.codeline {{ white-space: pre-wrap !important; text-align: left; }}
          pre, pre code {{ overflow-wrap: break-word; }}
-         pre, td.codeline {{ font-size: {code_size}% !important; line-height: 1.25 !important; }}
+         pre, td.codeline {{ font-size: 90% !important; line-height: 1.25 !important; }}
          pre code, td.codeline code {{ font-size: 100% !important; }}
          table.processedcode, .processedcode, table.highlighttable {{ width: auto !important; border-spacing: 0 !important; }}
          table.processedcode td {{ padding-top: 0 !important; padding-bottom: 0 !important; }}
@@ -424,23 +421,36 @@ fn epub_user_css(options: EpubOptions) -> String {
     )
 }
 
-pub(crate) fn native_access(options: EpubOptions) -> Result<NativeAccess<'static>> {
-    let mut guard = NATIVE_ACCESS.lock();
+/// Ready this thread's MuPDF context, and the shared EPUB style sheet once.
+/// Each thread has its own context and its own documents, so threads draw and
+/// extract pages in parallel.
+pub(crate) fn native_access(options: EpubOptions) -> Result<NativeAccess> {
     options.validate()?;
-    if *guard != Some(options) {
+    static STYLE: OnceLock<Result<(), String>> = OnceLock::new();
+    STYLE
+        .get_or_init(|| {
+            mupdf::Context::get()
+                .set_user_css(&epub_user_css())
+                .map_err(|error| error.to_string())
+        })
+        .clone()
+        .map_err(anyhow::Error::msg)?;
+    thread_local! {
+        static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if !READY.get() {
         let mut context = mupdf::Context::get();
         context.set_text_aa_level(8);
         context.set_graphics_aa_level(8);
-        context.set_user_css(&epub_user_css(options))?;
-        *guard = Some(options);
+        READY.set(true);
     }
-    Ok(guard)
+    Ok(NativeAccess(()))
 }
 
 fn open_native(
     path: &Path,
     options: EpubOptions,
-    _access: &NativeAccess<'_>,
+    _access: &NativeAccess,
     password: Option<&Password>,
 ) -> Result<mupdf::Document> {
     let mut document = mupdf::Document::open(path)?;
@@ -475,7 +485,7 @@ impl Document {
             Some(Arc::new(Password(password.into_bytes()))),
         )
     }
-    pub(crate) fn reopen_native(&self, access: &NativeAccess<'_>) -> Result<mupdf::Document> {
+    pub(crate) fn reopen_native(&self, access: &NativeAccess) -> Result<mupdf::Document> {
         anyhow::ensure!(self.djvu.is_none(), "Not available for DjVu documents");
         open_native(
             &self.path,
@@ -824,7 +834,6 @@ impl Document {
                 break;
             }
             if !self.text_ready(index) {
-                let _access = native_access(self.epub_options)?;
                 Self::extract_page(&native, index, page)?;
             }
         }
@@ -1196,6 +1205,24 @@ pub fn parse_bbox(xml: &str) -> Result<Vec<Page>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// EPUB ids hash these bytes: a change would orphan the positions and
+    /// highlights saved for every EPUB already in the library.
+    #[test]
+    fn epub_options_serialize_as_before() {
+        assert_eq!(
+            serde_json::to_string(&EpubOptions::default()).unwrap(),
+            r#"{"font_size":12.0,"line_height":1.45,"width":420.0,"height":595.0}"#
+        );
+        let larger = EpubOptions {
+            font_size: 14.,
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&larger).unwrap(),
+            r#"{"font_size":14.0,"line_height":1.45,"width":420.0,"height":595.0}"#
+        );
+    }
 
     fn line(text: &str) -> Vec<Word> {
         // One unit of width per character, so rects show which characters a word holds.

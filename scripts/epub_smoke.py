@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory(prefix='omapdf-context-') as temporary:
         assert 'Compilation' in document()['highlights'][0]['text']
         assert document()['page']>old_page
         resized_id=state()['recent'][0]
-        remote('set_preference epub_serif 1')
+        remote('set_preference epub_page_width 500')
         wait_for(lambda:state()['recent'][0]!=resized_id)
         wait_for(lambda:bool(document()['highlights']))
         assert 'Compilation' in document()['highlights'][0]['text']
