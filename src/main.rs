@@ -48,39 +48,6 @@ struct Arguments {
     lsp: bool,
 }
 
-/// Thinread was Omapdf: on the first start, copy the named settings or
-/// library files from `base/omapdf` to `base/thinread`. The originals stay, so
-/// an installed Omapdf keeps working.
-fn adopt_omapdf_files(base: &std::path::Path, names: &[&str]) {
-    let (old, new) = (base.join("omapdf"), base.join("thinread"));
-    if new.exists() || !old.is_dir() {
-        return;
-    }
-    fn copy(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-        if from.is_dir() {
-            std::fs::create_dir_all(to)?;
-            for entry in std::fs::read_dir(from)? {
-                let entry = entry?;
-                copy(&entry.path(), &to.join(entry.file_name()))?;
-            }
-            Ok(())
-        } else {
-            std::fs::copy(from, to).map(|_| ())
-        }
-    }
-    let result = std::fs::create_dir_all(&new).and_then(|()| {
-        names
-            .iter()
-            .map(|name| old.join(name))
-            .filter(|from| from.exists())
-            .try_for_each(|from| copy(&from, &new.join(from.file_name().unwrap())))
-    });
-    match result {
-        Ok(()) => eprintln!("Thinread: copied Omapdf files from {}", old.display()),
-        Err(error) => eprintln!("Thinread: could not copy {}: {error}", old.display()),
-    }
-}
-
 fn main() -> anyhow::Result<()> {
     let mut arguments = Arguments::parse();
     if arguments.lsp {
@@ -111,14 +78,6 @@ fn main() -> anyhow::Result<()> {
     }
     let library = arguments.library.unwrap_or_else(|| {
         let data = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-        adopt_omapdf_files(
-            &data,
-            &[
-                "library.json",
-                "library.json.tabs.json",
-                "library.json.imports",
-            ],
-        );
         data.join("thinread/library.json")
     });
     let mut commands = arguments.commands.clone();
@@ -182,7 +141,6 @@ fn main() -> anyhow::Result<()> {
 
     let config_path = arguments.config.unwrap_or_else(|| {
         let config = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-        adopt_omapdf_files(&config, &["prefs_user.config", "keys_user.config"]);
         config.join("thinread")
     });
     let config = omapdf::config::Config::load(&config_path)?;
@@ -366,43 +324,4 @@ fn main() -> anyhow::Result<()> {
         });
     persistence::flush();
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::adopt_omapdf_files;
-
-    #[test]
-    fn first_start_copies_omapdf_files_once_and_keeps_originals() {
-        let base = tempfile::tempdir().unwrap();
-        let old = base.path().join("omapdf");
-        std::fs::create_dir_all(old.join("library.json.imports")).unwrap();
-        std::fs::write(old.join("library.json"), "{}").unwrap();
-        std::fs::write(old.join("library.json.imports/a.pdf"), "pdf").unwrap();
-        std::fs::write(old.join("library.lock"), "").unwrap();
-        let names = [
-            "library.json",
-            "library.json.tabs.json",
-            "library.json.imports",
-        ];
-        adopt_omapdf_files(base.path(), &names);
-        let new = base.path().join("thinread");
-        assert_eq!(
-            std::fs::read_to_string(new.join("library.json")).unwrap(),
-            "{}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(new.join("library.json.imports/a.pdf")).unwrap(),
-            "pdf"
-        );
-        assert!(!new.join("library.lock").exists());
-        assert!(old.join("library.json").exists());
-        // Once Thinread has its own folder, later Omapdf changes stay separate.
-        std::fs::write(old.join("library.json"), "{\"later\":1}").unwrap();
-        adopt_omapdf_files(base.path(), &names);
-        assert_eq!(
-            std::fs::read_to_string(new.join("library.json")).unwrap(),
-            "{}"
-        );
-    }
 }

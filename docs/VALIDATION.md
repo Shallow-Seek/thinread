@@ -280,7 +280,6 @@ Fixture smoke logs: `/tmp/omapdf-cc0-{multidoc,large,quality,theme}.log`.
 - Desktop entry: `$HOME/.local/share/applications/io.omapdf.desktop`, with absolute, unquoted executable paths.
 - Desktop validation and database refresh: passed.
 - Both `xdg-mime` and `gio mime` report `io.omapdf.desktop` as the default PDF handler.
-- Existing settings and library copied to `~/.config/omapdf/` and `~/.local/share/omapdf/`; original directories retained. The copied library reflects the migration snapshot.
 - Former binary, desktop entry, icons, settings and library snapshot backed up under `$HOME/.local/state/omapdf/backups/20261114T030540843660Z`.
 - Running reader processes were left untouched. Reopening uses the new executable; an already-running old session continues using its original data directory.
 
