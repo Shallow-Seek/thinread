@@ -306,6 +306,23 @@ impl Workspace {
         // showing it and leaves the keyboard with the editor; a closed tab
         // stays closed until the preview is shown again.
         if let Some(file) = request.file.clone()
+            && request
+                .commands
+                .iter()
+                .any(|command| command == "live_close")
+        {
+            // The preview was stopped: its tab would only show an old layout.
+            if let Some(index) = self
+                .tabs
+                .iter()
+                .position(|(reader, _)| reader.read(cx).tab_path() == Some(&file))
+            {
+                self.close(index, window, cx);
+            }
+            cx.notify();
+            return;
+        }
+        if let Some(file) = request.file.clone()
             && let Some(index) = request
                 .commands
                 .iter()

@@ -79,13 +79,16 @@ new release, update `pkgver`, the checksums and the patch together.
 
 `thinread --lsp` (`src/lsp.rs`, `src/live.rs`) is a language server that
 editors run beside texlab. It never compiles a project until the user runs
-its code action "Thinread: start live preview" (documents can run Lua);
-started projects are listed in `live-projects.json` beside the library and
-restart when one of their files opens. Editor view keys
+its code action "Thinread: start live preview" (documents can run Lua).
+Nothing is remembered between editor sessions: opening a file never starts a
+preview (the user chose this on 2026-12-14; an old `live-projects.json`
+beside the library is no longer read). Editor view keys
 (VimTeX's `\lv`, the Zed task) only forward-search: they must never start the
 preview, which the user turns on and off with the code actions. A forward
 search goes to the live tab while it shows the source, otherwise to the
-compiled PDF. The LSP process hosts the realtime-tex
+compiled PDF. A session that ends removes its source map, so its tab stops
+counting as live; the stop code action also closes the tab (`live_close`),
+while an editor that quits leaves it open. The LSP process hosts the realtime-tex
 session (a pinned submodule, `third_party/realtime-tex`: run
 `git submodule update --init` after cloning), builds into
 `~/.cache/thinread/live/`, and tells the reader to show or reload the layout

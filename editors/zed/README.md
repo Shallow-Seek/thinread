@@ -41,8 +41,9 @@ Then restart Zed. "Thinread Live" appears in the Extensions page
 1. Open a `.tex` file. The Thinread Live server starts but compiles nothing.
 2. Open code actions (`Ctrl+.`) and choose **Thinread: start live preview**.
    Thinread opens the document in a live tab and redraws it as you type.
-3. The project is remembered: the preview restarts when you open one of its
-   files again. **Thinread: stop live preview** turns it off.
+3. **Thinread: show live preview** brings the tab back at the cursor if you
+   closed it; **Thinread: stop live preview** turns it off and closes its tab. The preview is
+   not remembered: start it again after you reopen Zed.
 
 If nothing happens, `zed: open log` shows the server's errors.
 

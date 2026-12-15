@@ -163,11 +163,12 @@ Open a `.tex` file and check that the server is attached with
    file in the same folder or one folder up that includes this one.
 2. Run the code action **Thinread: start live preview**. The first pass loads
    the preamble and can take a few seconds; then the preview opens in a live
-   tab and follows your typing.
-3. The project is remembered: the preview starts again whenever you open one
-   of its files. **Thinread: stop live preview** turns it off and forgets the
-   project. While it runs, **Thinread: show live preview** brings the tab back
-   if you closed it.
+   tab at your cursor, the word highlighted, and follows your typing.
+3. While it runs, **Thinread: show live preview** brings the tab back if you
+   closed it, again at your cursor, and **Thinread: stop live preview** turns
+   it off and closes its tab. Quitting the editor also ends the preview but
+   leaves the tab open as an ordinary PDF; forward search then goes to the
+   compiled PDF. Nothing is remembered: start the preview again next time.
 
 Forward and inverse search work in the live tab too. A forward search
 (VimTeX's `\lv`, or the Zed task in [SyncTeX](#synctex-with-neovim-and-zed))
@@ -231,8 +232,7 @@ These come from realtime-tex ([details](https://github.com/HenryXiaoYang/realtim
   LuaLaTeX; build it once with `lualatex` to see the error.
 - **Updates are slow.** See [Faster updates](#faster-updates).
 
-Started projects are listed in `~/.local/share/thinread/live-projects.json`;
-live builds go to `~/.cache/thinread/live/` and can be deleted at any time.
+Live builds go to `~/.cache/thinread/live/` and can be deleted at any time.
 
 ## SyncTeX with Neovim and Zed
 

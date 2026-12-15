@@ -285,13 +285,14 @@ fn main() -> anyhow::Result<()> {
                             })
                             .unwrap_or(false);
                         if needs_window {
-                            // A live layout reloads an open preview; without a
-                            // window only "show the preview" opens one.
-                            if request
-                                .commands
-                                .iter()
-                                .any(|c| c == "live_reload" || c.starts_with("live_overlay "))
-                            {
+                            // A live layout reloads an open preview and a stopped
+                            // one closes it; without a window only "show the
+                            // preview" opens one.
+                            if request.commands.iter().any(|c| {
+                                c == "live_reload"
+                                    || c == "live_close"
+                                    || c.starts_with("live_overlay ")
+                            }) {
                                 continue;
                             }
                             request.commands.retain(|c| c != "live_open");

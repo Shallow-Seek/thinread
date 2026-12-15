@@ -37,8 +37,9 @@ pub fn build_dir(main: &Path) -> Result<PathBuf> {
 
 /// The PDF of the latest layout, as rtex keeps it in its build directory.
 pub fn layout_pdf(build_dir: &Path, main: &Path) -> PathBuf {
-    let stem = main.file_stem().unwrap_or_default();
-    build_dir.join("bg").join(stem).with_extension("pdf")
+    // Replace only the last extension: `paper.v2.tex` builds `paper.v2.pdf`.
+    let name = main.file_name().unwrap_or_default();
+    build_dir.join("bg").join(name).with_extension("pdf")
 }
 
 /// Where each part of the source sits in a live layout, written by the LSP
@@ -240,43 +241,24 @@ pub fn main_file(file: &Path, text: &str) -> PathBuf {
     file.to_path_buf()
 }
 
-/// Projects whose preview the user started, by main file, so reopening one of
-/// their files starts it again: `live-projects.json` beside the library.
-pub struct Projects {
-    path: Option<PathBuf>,
-    mains: Vec<PathBuf>,
-}
-
-impl Projects {
-    pub fn load(library: &Path) -> Self {
-        let path = Some(library.with_file_name("live-projects.json"));
-        let mains = path
-            .as_ref()
-            .and_then(|path| std::fs::read(path).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        Self { path, mains }
-    }
-    pub fn contains(&self, main: &Path) -> bool {
-        self.mains.iter().any(|known| known == main)
-    }
-    pub fn set(&mut self, main: &Path, enabled: bool) -> Result<()> {
-        self.mains.retain(|known| known != main);
-        if enabled {
-            self.mains.push(main.to_path_buf());
-        }
-        let path = self.path.as_ref().context("No data directory")?;
-        std::fs::create_dir_all(path.parent().unwrap())?;
-        let staging = path.with_extension("json.tmp");
-        std::fs::write(&staging, serde_json::to_vec_pretty(&self.mains)?)?;
-        std::fs::rename(staging, path)?;
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_the_layout_pdf_after_the_main_file() {
+        let build = Path::new("/cache/live/paper-0123");
+        assert_eq!(
+            layout_pdf(build, Path::new("/doc/paper.tex")),
+            Path::new("/cache/live/paper-0123/bg/paper.pdf")
+        );
+        let pdf = layout_pdf(build, Path::new("/doc/paper.v2.tex"));
+        assert_eq!(pdf, Path::new("/cache/live/paper-0123/bg/paper.v2.pdf"));
+        assert_eq!(
+            source_map_path(&pdf),
+            Path::new("/cache/live/paper-0123/bg/paper.v2.thinread-map.json")
+        );
+    }
 
     #[test]
     fn finds_the_main_file() {
