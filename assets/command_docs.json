@@ -132,5 +132,8 @@
   "retry_imports": "Resolve retained import records after missing or moved documents become available.",
   "toggle_smooth_scroll_mode": "Toggle smooth scroll mode. In this mode, scrolling is done smoothly.",
   "toggle_visual_scroll": "Toggle visual scroll mode. In visual scroll mode, mouse wheel moves the ruler (the visual mark) instead of scrolling the document.",
-  "toggle_window_configuration": "Toggle between one window/two window configuration settings."
+  "toggle_window_configuration": "Toggle between one window/two window configuration settings.",
+  "ai_chats": "List AI chats and choose the one this book's ask_ai questions go to.",
+  "ask_ai": "Ask an AI assistant about the selected area, the selected text or the current page; the question goes to this book's chat (ai_command, DeepSeek Harness by default) and the answer appears there. An argument is the question.",
+  "ask_ai_new": "Like ask_ai, but start a new chat, which becomes this book's chat."
 }

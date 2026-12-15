@@ -37,6 +37,8 @@ enum Prompt {
     ExportLibrary,
     Password,
     ExportImage,
+    Ask,
+    AskNew,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum SidebarMode {
@@ -55,6 +57,7 @@ enum Panel {
     Commands,
     Settings,
     ImportReport,
+    AiChats,
 }
 
 struct PageJump {
@@ -63,6 +66,35 @@ struct PageJump {
     bounds: Bounds<Pixels>,
     fade: Transition,
     created: std::time::Instant,
+}
+
+/// What an `ask_ai` question is about, taken when the prompt opens so that
+/// typing the question cannot change it.
+#[derive(Clone)]
+enum AskSubject {
+    Text(omapdf::selection::Span),
+    Area(omapdf::region::Region),
+    Page(usize),
+}
+
+#[derive(Clone)]
+struct AskDraft {
+    document: String,
+    subject: AskSubject,
+    new_chat: bool,
+}
+
+/// How a chat is listed by `ai_chats`: an arrow marks the book's current
+/// chat, a dot other chats that had questions about this book.
+fn ai_chat_label(chat: &omapdf::ask::Chat) -> String {
+    let mark = if chat.current {
+        "→"
+    } else if chat.book {
+        "·"
+    } else {
+        " "
+    };
+    format!("{mark} {:<8} {}", chat.ago, chat.title)
 }
 
 #[derive(Clone, Default)]
@@ -204,6 +236,8 @@ pub struct Reader {
     region_mode: bool,
     region_drag: Option<([f32; 2], [f32; 2])>,
     region_selection: Option<(String, omapdf::region::Region)>,
+    ask_draft: Option<AskDraft>,
+    ai_chats: Vec<omapdf::ask::Chat>,
     region_action: RegionAction,
     context_menu: Option<MenuState>,
     context_scroll: ScrollHandle,
@@ -743,6 +777,8 @@ impl Reader {
             region_mode: false,
             region_drag: None,
             region_selection: None,
+            ask_draft: None,
+            ai_chats: Vec::new(),
             region_action: RegionAction::Select,
             context_menu: None,
             context_scroll: ScrollHandle::new(),
@@ -3062,6 +3098,189 @@ impl Reader {
         .detach();
     }
 
+    /// `ask_ai`: take what the question is about now (a selected area, the
+    /// selected text, else the current page), then ask for the question,
+    /// unless the command came with one.
+    fn begin_ask(&mut self, new_chat: bool, question: &str, cx: &mut Context<Self>) {
+        let Some(doc) = self.document.as_ref() else {
+            self.set_status("Open a document first".into());
+            return;
+        };
+        let subject = if let Some((_, region)) = self
+            .region_selection
+            .clone()
+            .filter(|(id, _)| *id == doc.id)
+        {
+            AskSubject::Area(region)
+        } else if let Some(span) = self.text_span() {
+            AskSubject::Text(span)
+        } else {
+            AskSubject::Page(self.page)
+        };
+        self.ask_draft = Some(AskDraft {
+            document: doc.id.clone(),
+            subject,
+            new_chat,
+        });
+        if question.trim().is_empty() {
+            self.prompt(
+                if new_chat {
+                    Prompt::AskNew
+                } else {
+                    Prompt::Ask
+                },
+                cx,
+            );
+        } else {
+            self.send_ask(question.to_string(), cx);
+        }
+    }
+
+    /// Gather the text (and image) of the question's subject in the
+    /// background and hand it to `ai_command`.
+    fn send_ask(&mut self, question: String, cx: &mut Context<Self>) {
+        let Some(draft) = self.ask_draft.take() else {
+            return;
+        };
+        let Some(doc) = self.document.clone().filter(|doc| doc.id == draft.document) else {
+            self.set_status("The document changed; ask again".into());
+            return;
+        };
+        let question = match question.trim() {
+            "" if matches!(draft.subject, AskSubject::Page(_)) => "Explain this page.".to_string(),
+            "" => "Explain this.".to_string(),
+            question => question.to_string(),
+        };
+        let template = self.config.value("ai_command");
+        let renderer = self.rasterizer.clone();
+        let cancel = self.index_cancel.clone();
+        let new_chat = draft.new_chat;
+        self.set_status("Asking AI…".into());
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            let (first, last, selection, image) = match draft.subject {
+                AskSubject::Text(span) => {
+                    let fragments = span.extract(&doc, &cancel)?;
+                    let first = fragments.first().map_or(0, |fragment| fragment.page);
+                    let last = fragments.last().map_or(first, |fragment| fragment.page);
+                    let text = omapdf::selection::text(&fragments);
+                    (first, last, Some(text), None)
+                }
+                AskSubject::Area(region) => {
+                    let pages = region.slices.iter().map(|slice| slice.page);
+                    let first = pages.clone().min().unwrap_or(0);
+                    let last = pages.max().unwrap_or(first);
+                    let text = omapdf::ask::region_text(&doc, &region, &cancel)?;
+                    let png = region.render(doc.clone(), &renderer, false)?;
+                    (
+                        first,
+                        last,
+                        Some(text).filter(|text| !text.trim().is_empty()),
+                        Some(png),
+                    )
+                }
+                AskSubject::Page(page) => (page, page, None, None),
+            };
+            let context = omapdf::ask::page_text(&doc, first, &cancel)?;
+            // A scanned page with no text layer goes as a picture.
+            let image = match image {
+                None if selection.is_none() && context.trim().is_empty() => {
+                    Some(omapdf::ask::page_region(&doc, first, 1600)?.render(
+                        doc.clone(),
+                        &renderer,
+                        false,
+                    )?)
+                }
+                image => image,
+            };
+            let request = omapdf::ask::Request {
+                version: 1,
+                file: std::path::absolute(&doc.path).unwrap_or_else(|_| doc.path.clone()),
+                page: first + 1,
+                last_page: (last != first).then_some(last + 1),
+                question,
+                new_chat,
+                selection,
+                context: Some(context).filter(|context| !context.trim().is_empty()),
+                image: None,
+            };
+            omapdf::ask::send(&template, request, image)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.set_status(match result {
+                    Ok(message) if !message.is_empty() => message,
+                    Ok(_) => "Question sent".into(),
+                    Err(error) => format!("Ask AI: {error:#}"),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `ai_chats`: list the chats this book's questions can go to.
+    fn load_ai_chats(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.document.as_ref() else {
+            self.set_status("Open a document first".into());
+            return;
+        };
+        let path = std::path::absolute(&doc.path).unwrap_or_else(|_| doc.path.clone());
+        let template = self.config.value("ai_command");
+        self.set_status("Loading AI chats…".into());
+        let task = cx
+            .background_executor()
+            .spawn(async move { omapdf::ask::list(&template, &path) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(chats) if chats.is_empty() => {
+                        this.set_status("No AI chats yet: ask_ai starts one".into())
+                    }
+                    Ok(chats) => {
+                        this.ai_chats = chats;
+                        this.set_status(String::new());
+                        this.show_panel(Panel::AiChats, cx);
+                    }
+                    Err(error) => this.set_status(format!("AI chats: {error:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn pin_ai_chat(&mut self, label: &str, cx: &mut Context<Self>) {
+        let (Some(chat), Some(doc)) = (
+            self.ai_chats
+                .iter()
+                .find(|chat| ai_chat_label(chat) == label)
+                .cloned(),
+            self.document.as_ref(),
+        ) else {
+            return;
+        };
+        let path = std::path::absolute(&doc.path).unwrap_or_else(|_| doc.path.clone());
+        let template = self.config.value("ai_command");
+        let task = cx
+            .background_executor()
+            .spawn(async move { omapdf::ask::pin(&template, &path, &chat.id) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.set_status(match result {
+                    Ok(message) if !message.is_empty() => message,
+                    Ok(_) => "Chat chosen".into(),
+                    Err(error) => format!("AI chats: {error:#}"),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn text_span(&self) -> Option<omapdf::selection::Span> {
         let (a, b) = self.selection?;
         let page = self.selection_page.unwrap_or(self.page);
@@ -3673,6 +3892,8 @@ impl Reader {
             "previous_tab" => window.dispatch_action(Box::new(crate::workspace::PreviousTab), cx),
             "close_tab" => window.dispatch_action(Box::new(crate::workspace::CloseTab), cx),
             "select_rect" => self.begin_region(RegionAction::Select, cx),
+            "ask_ai" | "ask_ai_new" => self.begin_ask(name == "ask_ai_new", argument, cx),
+            "ai_chats" => self.load_ai_chats(cx),
             "copy_image" | "copy_screenshot_to_clipboard" => {
                 self.capture_region(RegionAction::Copy, cx)
             }
@@ -4588,6 +4809,7 @@ impl Reader {
                     Prompt::Open => self.open_ordered(PathBuf::from(input), cx),
                     Prompt::EmbedAnnotations => self.embed_annotations(PathBuf::from(input), cx),
                     Prompt::HighlightNote => self.save_highlight_note(&input, cx),
+                    Prompt::Ask | Prompt::AskNew => self.send_ask(input, cx),
                     Prompt::ImportLibrary => {
                         self.finish_file_prompt();
                         self.import_argument(&input, cx);
@@ -4747,6 +4969,10 @@ impl Reader {
         } else if self.panel == Some(Panel::Commands) {
             self.panel = None;
             self.execute(&label, window, cx);
+        } else if self.panel == Some(Panel::AiChats) {
+            self.panel = None;
+            self.prompt = None;
+            self.pin_ai_chat(&label, cx);
         }
         cx.notify();
     }
@@ -4908,6 +5134,12 @@ impl Reader {
                     rows.push((issue.clone(), None));
                 }
                 "Library import / export report"
+            }
+            Panel::AiChats => {
+                for chat in &self.ai_chats {
+                    rows.push((ai_chat_label(chat), None));
+                }
+                "AI chats · Enter: ask this book's questions there"
             }
             Panel::Commands => {
                 for command in omapdf::commands::COMMANDS {
@@ -8120,6 +8352,8 @@ impl Render for Reader {
                 Prompt::Password => "Password (Enter unlock · Esc cancel): ",
                 Prompt::EmbedAnnotations => "New annotated PDF: ",
                 Prompt::HighlightNote => "Highlight note: ",
+                Prompt::Ask => "Ask AI (Enter: explain this): ",
+                Prompt::AskNew => "Ask AI in a new chat (Enter: explain this): ",
                 Prompt::ImportLibrary => "Import library: ",
                 Prompt::ExportLibrary => "Export library: ",
                 Prompt::Bookmark => "Bookmark: ",

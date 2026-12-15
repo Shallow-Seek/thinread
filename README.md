@@ -328,6 +328,29 @@ and in `keymap.json`, with vim mode, VimTeX's `\lv`:
   "bindings": { "\\ l v": ["task::Spawn", { "task_name": "Thinread: show here" }] } }
 ```
 
+## Ask AI about what you read
+
+Thinread has no chat window. `af` (`ask_ai`) sends a question about what you
+are reading to an AI assistant, and you read the answer and keep talking in the
+assistant's own window. It sends one of these:
+
+- the area you selected with `select_rect`, as a PNG image, with any text inside it;
+- otherwise the text you selected;
+- otherwise the current page's text. A scanned page with no text layer goes as an image.
+
+It always adds the file's path and the page number. Type the question at the
+`Ask AI` prompt; Enter alone asks "Explain this." Each book has one chat, and
+`af` keeps asking there. `aa` (`ask_ai_new`) starts a new chat for the book,
+and `al` (`ai_chats`) lists chats so you can move the book to another one.
+
+By default the question goes to DeepSeek Harness
+running as `dsh web` with the `dsh-acp-server` plugin. The answer shows in its
+browser tab. The bundled helper `thinread-dsh-ask` needs Node.js. It reads the
+token from `~/.dsh/acp-token` or `DSH_ACP_TOKEN`, and the address from
+`DSH_ACP_URL` (default `http://127.0.0.1:3080`). For another assistant, set
+`ai_command` to a program that handles `send REQUEST.json`, `list BOOK` and
+`pin BOOK ID` the same way. `src/ask.rs` describes the request.
+
 ## Interface
 
 With several documents open, each tab appears as a coloured mark on the left

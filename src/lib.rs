@@ -1,5 +1,6 @@
 pub mod annotations;
 pub mod appearance;
+pub mod ask;
 pub mod commands;
 pub mod completion;
 pub mod config;
