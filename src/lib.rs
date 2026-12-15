@@ -17,6 +17,7 @@ pub mod live;
 pub mod live_overlay;
 pub mod lsp;
 pub mod margins;
+pub mod memory;
 pub mod outline;
 pub mod raster;
 pub mod region;

@@ -82,6 +82,7 @@ fn adopt_omapdf_files(base: &std::path::Path, names: &[&str]) {
 }
 
 fn main() -> anyhow::Result<()> {
+    omapdf::memory::configure();
     let mut arguments = Arguments::parse();
     if arguments.lsp {
         // rtex reads its support folder from the environment. Set it now,

@@ -229,6 +229,8 @@ impl Worker {
         let mut active: Option<(String, NativeDocument)> = None;
         let mut resizer = fast_image_resize::Resizer::new();
         let (lock, condvar) = &*self.queue;
+        // Whether memory may have been freed since the last trim.
+        let mut untrimmed = false;
         loop {
             let (job, background) = {
                 let mut state = lock.lock();
@@ -237,6 +239,7 @@ impl Worker {
                         return;
                     }
                     let released = std::mem::take(&mut state.released[self.index]);
+                    untrimmed |= !released.is_empty();
                     if active.as_ref().is_some_and(|(key, _)| {
                         released.iter().any(|id| key.starts_with(&format!("{id}@")))
                     }) {
@@ -246,9 +249,20 @@ impl Worker {
                     if let Some(job) = state.next(self.index, self.count) {
                         break job;
                     }
-                    condvar.wait(&mut state);
+                    if !untrimmed {
+                        condvar.wait(&mut state);
+                    } else if condvar
+                        .wait_for(&mut state, std::time::Duration::from_secs(1))
+                        .timed_out()
+                    {
+                        // Idle for a second: decoded scans and closed
+                        // documents left free memory in malloc's arenas.
+                        untrimmed = false;
+                        parking_lot::MutexGuard::unlocked(&mut state, crate::memory::trim);
+                    }
                 }
             };
+            untrimmed = true;
             let running = match job {
                 Job::Spans(job) => {
                     self.spans(&mut active, job);
