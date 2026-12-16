@@ -1,7 +1,7 @@
 use crate::{
     Capslock, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels,
-    PlatformInput, ScrollDelta, ScrollWheelEvent, TouchPhase,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, PinchEvent,
+    Pixels, PlatformInput, ScrollDelta, ScrollWheelEvent, TouchPhase,
     platform::mac::{
         LMGetKbdType, NSStringExt, TISCopyCurrentKeyboardLayoutInputSource,
         TISGetInputSourceProperty, UCKeyTranslate, kTISPropertyUnicodeKeyLayoutData,
@@ -213,6 +213,30 @@ impl PlatformInput {
                         _ => None,
                     }
                 }
+                // A touchpad pinch. Magnification is the change since the
+                // previous event, so 1 + it is the relative scale.
+                NSEventType::NSEventTypeMagnify => window_height.map(|window_height| {
+                    let phase =
+                        match native_event.phase() {
+                            NSEventPhase::NSEventPhaseMayBegin
+                            | NSEventPhase::NSEventPhaseBegan => TouchPhase::Started,
+                            NSEventPhase::NSEventPhaseEnded
+                            | NSEventPhase::NSEventPhaseCancelled => TouchPhase::Ended,
+                            _ => TouchPhase::Moved,
+                        };
+                    let scale = match phase {
+                        TouchPhase::Moved => (1. + native_event.magnification() as f32).max(0.01),
+                        _ => 1.,
+                    };
+                    Self::Pinch(PinchEvent {
+                        position: point(
+                            px(native_event.locationInWindow().x as f32),
+                            window_height - px(native_event.locationInWindow().y as f32),
+                        ),
+                        scale,
+                        phase,
+                    })
+                }),
                 NSEventType::NSScrollWheel => window_height.map(|window_height| {
                     let phase = match native_event.phase() {
                         NSEventPhase::NSEventPhaseMayBegin | NSEventPhase::NSEventPhaseBegan => {
