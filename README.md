@@ -432,7 +432,7 @@ Omapdf's own releases and AUR package.
 ### Desktop and appearance
 
 - Native Wayland windows and GPU rendering through GPUI.
-- A built-in dark palette and the system monospace font (fontconfig), followed live.
+- A built-in dark palette and the bundled Noto Sans interface font.
 - Optional document colors that draw pages in the reader's paper and ink colors
   while preserving embedded images and colored figures.
 - Compact icon toolbar, tooltips, rounded-corner preference and optional UI animations.

@@ -112,7 +112,7 @@ if args.with_software_renderer:
                 soname=pathlib.Path(words[0]).name if '=>' in words else path.name
                 if not abi_library(soname):
                     files['software-vulkan/lib/'+soname]=path.resolve();queue.append(path)
-for path in [root/'LICENSE',root/'THIRD_PARTY.md',root/'assets/AGPL-3.0.txt',root/'assets/icons/LICENSE',root/'assets/fonts/OFL.txt',root/'assets/fonts/Droid-NOTICE',root/'assets/fonts/Noto-OFL.txt']:
+for path in [root/'LICENSE',root/'THIRD_PARTY.md',root/'assets/AGPL-3.0.txt',root/'assets/icons/LICENSE',root/'assets/fonts/Droid-NOTICE',root/'assets/fonts/Noto-OFL.txt']:
     name=path.name if path.parent==root else str(path.relative_to(root)).replace('/','-')
     files['licenses/'+name]=path
 files['licenses/realtime-tex/LICENSE']=root/'third_party/realtime-tex/LICENSE'
@@ -156,7 +156,6 @@ for directory in [pathlib.Path('/usr/share/X11/xkb'),pathlib.Path('/usr/share/X1
     if directory.exists():
         for path in directory.rglob('*'):
             if path.is_file():files['share/X11/'+directory.name+'/'+str(path.relative_to(directory))]=path
-files['fonts/ReaderMono.ttf']=root/'assets/fonts/ReaderMono.ttf'
 for weight in ['Regular','Medium','Bold']:
     files['fonts/ReaderSans-'+weight+'.ttf']=root/('assets/fonts/ReaderSans-'+weight+'.ttf')
 # Host rules may require a newer parser than the bundled Fontconfig (#3).
@@ -172,7 +171,6 @@ fonts=b'''<?xml version="1.0"?>
   <cachedir>/var/cache/fontconfig</cachedir>
   <cachedir prefix="xdg">fontconfig</cachedir>
   <alias><family>sans-serif</family><prefer><family>Noto Sans</family></prefer></alias>
-  <alias><family>monospace</family><prefer><family>JetBrainsMono NF</family></prefer></alias>
 </fontconfig>
 '''
 records={name:path.read_bytes() for name,path in files.items()};records['fonts.conf']=fonts

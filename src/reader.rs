@@ -94,7 +94,7 @@ fn ai_chat_label(chat: &omapdf::ask::Chat) -> String {
     } else {
         " "
     };
-    format!("{mark} {:<8} {}", chat.ago, chat.title)
+    format!("{mark} {} · {}", chat.ago, chat.title)
 }
 
 #[derive(Clone, Default)]
@@ -992,13 +992,11 @@ impl Reader {
                     continue;
                 }
                 tick = 0;
-                let Ok((appearance, directory)) = this.update(cx, |this, _| {
-                    (this.appearance.clone(), this.config.directory.clone())
-                }) else {
+                let Ok(directory) = this.update(cx, |this, _| this.config.directory.clone()) else {
                     break;
                 };
                 let previous_stamp = config_stamp;
-                let (appearance, next_stamp, shared_preferences) = executor
+                let (next_stamp, shared_preferences) = executor
                     .spawn(async move {
                         let next_stamp = directory.as_deref().map(Config::stamp);
                         let preferences = if next_stamp != previous_stamp {
@@ -1008,7 +1006,7 @@ impl Reader {
                         } else {
                             Ok(None)
                         };
-                        (appearance.refresh(false), next_stamp, preferences)
+                        (next_stamp, preferences)
                     })
                     .await;
                 let (shared_preferences, new_error) = match shared_preferences {
@@ -1039,20 +1037,6 @@ impl Reader {
                 let _ = this.update(cx, |this, cx| {
                     if let Some(error) = new_error {
                         this.set_status(error);
-                        cx.notify();
-                    }
-                    // Only the font can change here (fontconfig's monospace
-                    // choice); the palette is built in.
-                    if this.appearance != appearance {
-                        this.appearance = appearance;
-                        cx.emit(TabChanged);
-                        if let Some(helper) = this.helper {
-                            let theme = this.appearance.clone();
-                            let _ = helper.update(cx, |helper, _, cx| {
-                                helper.appearance = theme;
-                                cx.notify();
-                            });
-                        }
                         cx.notify();
                     }
                     if let Some(shared) = shared_preferences
@@ -5198,7 +5182,7 @@ impl Reader {
                         rows.push((
                             format!(
                                 "{}{} · p{}",
-                                "  ".repeat(if self.config.flat_toc { 0 } else { entry.depth }),
+                                "    ".repeat(if self.config.flat_toc { 0 } else { entry.depth }),
                                 entry.title,
                                 entry.page + 1
                             ),

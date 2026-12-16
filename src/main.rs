@@ -144,12 +144,6 @@ fn main() -> anyhow::Result<()> {
         config.join("thinread")
     });
     let config = omapdf::config::Config::load(&config_path)?;
-    let prepared_host_font = std::thread::spawn(|| {
-        let appearance = omapdf::appearance::Appearance::load();
-        appearance
-            .font_file()
-            .and_then(|path| std::fs::read(path).ok())
-    });
     let rasterizer = Arc::new(omapdf::raster::Rasterizer::new());
     rasterizer.set_contrast(config.dark_contrast);
     rasterizer.set_quality(config.render_scale);
@@ -181,10 +175,7 @@ fn main() -> anyhow::Result<()> {
     Application::new()
         .with_assets(omapdf::appearance::Icons)
         .run(move |cx: &mut App| {
-            let mut startup_fonts = vec![
-                std::borrow::Cow::Borrowed(
-                    include_bytes!("../assets/fonts/ReaderMono.ttf").as_slice(),
-                ),
+            let startup_fonts = vec![
                 std::borrow::Cow::Borrowed(
                     include_bytes!("../assets/fonts/ReaderSans-Regular.ttf").as_slice(),
                 ),
@@ -195,9 +186,6 @@ fn main() -> anyhow::Result<()> {
                     include_bytes!("../assets/fonts/ReaderSans-Bold.ttf").as_slice(),
                 ),
             ];
-            if let Ok(Some(bytes)) = prepared_host_font.join() {
-                startup_fonts.push(std::borrow::Cow::Owned(bytes));
-            }
             cx.text_system()
                 .add_fonts(startup_fonts)
                 .expect("Cannot load bundled UI font");

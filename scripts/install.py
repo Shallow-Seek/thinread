@@ -41,7 +41,6 @@ files = [
         ('THIRD_PARTY.md', 'THIRD_PARTY.md'),
         ('assets/icons/LICENSE', 'LUCIDE-LICENSE'),
         ('assets/AGPL-3.0.txt', 'MUPDF-AGPL-3.0'),
-        ('assets/fonts/OFL.txt', 'FONT-OFL'),
         ('assets/fonts/Noto-OFL.txt', 'NOTO-OFL'),
         ('assets/fonts/Droid-NOTICE', 'DROID-NOTICE'),
     ]

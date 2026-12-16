@@ -259,7 +259,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "font_size",
         title: "Interface font size",
-        description: "Uses the system monospace font (fontconfig)",
+        description: "Uses the bundled Noto Sans",
         section: "Appearance",
         kind: Kind::Number {
             min: 10.,

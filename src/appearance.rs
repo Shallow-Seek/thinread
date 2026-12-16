@@ -1,24 +1,8 @@
-//! The interface palette and the system monospace font.
+//! The interface palette and font. The font is the bundled Noto Sans
+//! (`assets/fonts/ReaderSans-*.ttf`, loaded at startup), so the interface
+//! looks the same everywhere; characters it lacks come from fontconfig's
+//! fallback in GPUI's text system.
 use gpui::{AssetSource, SharedString};
-use std::{path::PathBuf, sync::OnceLock, time::SystemTime};
-
-// Query host fontconfig even when running inside the portable runtime.
-pub(crate) fn host_font(pattern: &str) -> Option<(String, PathBuf)> {
-    let output = std::process::Command::new("fc-match")
-        .env_remove("FONTCONFIG_FILE")
-        .env_remove("FONTCONFIG_PATH")
-        .env_remove("FONTCONFIG_SYSROOT")
-        .args([pattern, "-f", "%{family}\n%{file}"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let stdout = String::from_utf8(output.stdout).ok()?;
-    let (families, file) = stdout.split_once('\n')?;
-    let family = families.split(',').next()?.trim();
-    (!family.is_empty() && !file.is_empty()).then(|| (family.to_owned(), file.into()))
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Appearance {
@@ -31,8 +15,6 @@ pub struct Appearance {
     pub selection: u32,
     pub border: u32,
     pub font: String,
-    font_file: Option<PathBuf>,
-    font_stamp: Option<SystemTime>,
 }
 impl Default for Appearance {
     fn default() -> Self {
@@ -45,39 +27,13 @@ impl Default for Appearance {
             accent: 0x7aa2f7,
             selection: 0x292e42,
             border: 0x292e42,
-            font: "JetBrainsMono NF".into(),
-            font_file: None,
-            font_stamp: None,
+            font: "Noto Sans".into(),
         }
     }
 }
 impl Appearance {
-    pub fn font_file(&self) -> Option<&std::path::Path> {
-        self.font_file.as_deref()
-    }
     pub fn load() -> Self {
-        // Resolve the host font once per process. The main thread starts this
-        // during platform initialization; additional tabs only check for changes.
-        static INITIAL: OnceLock<Appearance> = OnceLock::new();
-        INITIAL
-            .get_or_init(|| Self::default().refresh(true))
-            .refresh(false)
-    }
-    pub fn refresh(&self, force_font: bool) -> Self {
-        let mut next = self.clone();
-        let home = dirs::home_dir().unwrap_or_default();
-        let stamp = dirs::config_dir()
-            .unwrap_or_else(|| home.join(".config"))
-            .join("fontconfig/fonts.conf");
-        let stamp = std::fs::metadata(stamp).and_then(|m| m.modified()).ok();
-        if force_font || stamp != self.font_stamp {
-            if let Some((family, file)) = host_font("monospace") {
-                next.font = family;
-                next.font_file = Some(file);
-            }
-            next.font_stamp = stamp;
-        }
-        next
+        Self::default()
     }
 }
 
