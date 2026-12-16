@@ -3952,6 +3952,21 @@ impl Reader {
             "select_rect" => self.begin_region(RegionAction::Select, cx),
             "ask_ai" | "ask_ai_new" => self.begin_ask(name == "ask_ai_new", argument, cx),
             "ai_chats" => self.load_ai_chats(cx),
+            "reveal_in_file_manager" => {
+                if let Some(doc) = &self.document {
+                    reveal_in_file_manager(&doc.path);
+                    self.set_status("Showing the file in the file manager".into());
+                }
+            }
+            "copy_file_path" => {
+                if let Some(doc) = &self.document {
+                    let path = std::path::absolute(&doc.path).unwrap_or_else(|_| doc.path.clone());
+                    cx.write_to_clipboard(ClipboardItem::new_string(
+                        path.to_string_lossy().into_owned(),
+                    ));
+                    self.set_status("File path copied".into());
+                }
+            }
             "copy_image" | "copy_screenshot_to_clipboard" => {
                 self.capture_region(RegionAction::Copy, cx)
             }
@@ -6061,21 +6076,8 @@ impl Reader {
             MenuAction::AskAi => self.begin_ask(false, "", cx),
             MenuAction::AskAiNew => self.begin_ask(true, "", cx),
             MenuAction::AiChats => self.load_ai_chats(cx),
-            MenuAction::RevealFile => {
-                if let Some(doc) = &self.document {
-                    reveal_in_file_manager(&doc.path);
-                    self.set_status("Showing the file in the file manager".into());
-                }
-            }
-            MenuAction::CopyPath => {
-                if let Some(doc) = &self.document {
-                    let path = std::path::absolute(&doc.path).unwrap_or_else(|_| doc.path.clone());
-                    cx.write_to_clipboard(ClipboardItem::new_string(
-                        path.to_string_lossy().into_owned(),
-                    ));
-                    self.set_status("File path copied".into());
-                }
-            }
+            MenuAction::RevealFile => self.execute("reveal_in_file_manager", window, cx),
+            MenuAction::CopyPath => self.execute("copy_file_path", window, cx),
             MenuAction::Settings => self.execute("settings", window, cx),
         }
         cx.notify();

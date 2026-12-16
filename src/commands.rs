@@ -18,6 +18,7 @@ pub const COMMANDS: &[&str] = &[
     "command",
     "context_menu",
     "copy",
+    "copy_file_path",
     "copy_image",
     "copy_import_report",
     "copy_screenshot_to_clipboard",
@@ -110,6 +111,7 @@ pub const COMMANDS: &[&str] = &[
     "reload_config",
     "reset_preferences",
     "retry_imports",
+    "reveal_in_file_manager",
     "screen_down",
     "screen_up",
     "search",
@@ -168,6 +170,7 @@ pub fn description(command: &str) -> &'static str {
         "command" => "Open a list of all Thinread commands.",
         "context_menu" => "Open actions for the selected text or current page.",
         "copy" => "Copy the selected text into clipboard.",
+        "copy_file_path" => "Copy the full path of the open document file.",
         "copy_image" => "Copy the selected document area as a PNG image, or drag an area.",
         "copy_import_report" => "Copy the latest library import/export report to the clipboard.",
         "copy_screenshot_to_clipboard" => {
@@ -289,6 +292,7 @@ pub fn description(command: &str) -> &'static str {
         "reload" => "Reload the current document.",
         "reload_config" => "Reload preferences and keybindings from configuration files.",
         "reset_preferences" => "Reset supported preferences while preserving unrelated settings.",
+        "reveal_in_file_manager" => "Show the open document file in the file manager.",
         "retry_imports" => {
             "Resolve retained import records after missing or moved documents become available."
         }
