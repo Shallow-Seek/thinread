@@ -11,7 +11,7 @@ use omapdf::{
     transition::Transition,
 };
 use omapdf::{
-    config::{Binding, Config, ctrl_held},
+    config::{Binding, Config, ctrl_held, keys},
     document::Document,
     state::{Bookmark, Highlight, History, Library, Location, Portal},
 };
@@ -992,7 +992,7 @@ impl Reader {
             page_bounds: BTreeMap::new(),
             generation: 0,
             open_generation: 0,
-            status: "Open a PDF or DjVu with Ctrl+O".into(),
+            status: keys("Open a PDF or DjVu with Ctrl+O"),
             prompt: None,
             input: TextBuffer::default(),
             panel: None,
@@ -3331,9 +3331,9 @@ impl Reader {
                 self.region_drag = None;
                 let action = std::mem::take(&mut self.region_action);
                 if matches!(action, RegionAction::Select) {
-                    self.set_status(
-                        "Area selected · Ctrl+C copies an image · Escape clears".into(),
-                    );
+                    self.set_status(keys(
+                        "Area selected · Ctrl+C copies an image · Escape clears",
+                    ));
                 } else {
                     self.capture_region(action, cx);
                 }
@@ -5601,7 +5601,7 @@ impl Reader {
                     ":  Command · F11  Fullscreen",
                     "Escape  Close panels / cancel",
                 ] {
-                    rows.push((text.into(), None));
+                    rows.push((keys(text), None));
                 }
                 "Keyboard reference"
             }
@@ -9261,7 +9261,7 @@ impl Render for Reader {
                     div()
                         .text_xs()
                         .text_color(rgb(self.appearance.muted))
-                        .child("Ctrl+O"),
+                        .child(keys("Ctrl+O")),
                 )
                 .child(self.tool("welcome-recent", "Recent documents", "recent", false, cx))
                 .into_any_element();
@@ -9463,7 +9463,11 @@ impl Render for Reader {
                         ))
                         .child(self.tool(
                             "open-button",
-                            "Open PDF or DjVu · Ctrl+O",
+                            if cfg!(target_os = "macos") {
+                                "Open PDF or DjVu · ⌘O"
+                            } else {
+                                "Open PDF or DjVu · Ctrl+O"
+                            },
                             "open_document",
                             false,
                             cx,
@@ -9565,7 +9569,11 @@ impl Render for Reader {
                         ))
                         .child(self.tool(
                             "settings-button",
-                            "Settings · Ctrl+,",
+                            if cfg!(target_os = "macos") {
+                                "Settings · ⌘,"
+                            } else {
+                                "Settings · Ctrl+,"
+                            },
                             "settings",
                             self.panel == Some(Panel::Settings),
                             cx,

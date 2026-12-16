@@ -402,12 +402,17 @@ mod tests {
     fn key_hints_read_like_keys() {
         let hint =
             |keys: &[&str]| key_hint(&keys.iter().map(|k| k.to_string()).collect::<Vec<_>>());
-        assert_eq!(hint(&["ctrl-c"]), "Ctrl+C");
-        assert_eq!(hint(&["ctrl-,"]), "Ctrl+,");
+        let ctrl = if cfg!(target_os = "macos") {
+            "⌘"
+        } else {
+            "Ctrl+"
+        };
+        assert_eq!(hint(&["ctrl-c"]), format!("{ctrl}C"));
+        assert_eq!(hint(&["ctrl-,"]), format!("{ctrl},"));
         assert_eq!(hint(&["f8"]), "F8");
         assert_eq!(hint(&["g", "f"]), "gf");
         assert_eq!(hint(&["-"]), "-");
-        assert_eq!(hint(&["ctrl--"]), "Ctrl+-");
+        assert_eq!(hint(&["ctrl--"]), format!("{ctrl}-"));
         assert_eq!(hint(&[" "]), "Space");
     }
 }

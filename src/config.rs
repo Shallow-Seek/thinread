@@ -353,6 +353,16 @@ pub fn ctrl_held(modifiers: &gpui::Modifiers) -> bool {
     modifiers.control || (cfg!(target_os = "macos") && modifiers.platform)
 }
 
+/// `text` with each `Ctrl+` shown as `⌘` on macOS, where Cmd sends the
+/// `<C-…>` bindings (see [`ctrl_held`]).
+pub fn keys(text: &str) -> String {
+    if cfg!(target_os = "macos") {
+        text.replace("Ctrl+", "⌘")
+    } else {
+        text.to_string()
+    }
+}
+
 /// Normalize Omapdf's nested modifier notation (`<C-<pagedown>>`).
 pub fn parse_sequence(text: &str) -> Result<Vec<String>> {
     let mut keys = vec![];
