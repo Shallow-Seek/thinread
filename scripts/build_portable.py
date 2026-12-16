@@ -2,7 +2,7 @@
 """Build one static launcher containing the native reader and its user-space runtime.
 Host glibc/ELF loader, GCC runtime, Wayland libraries, Vulkan loader, GPU drivers and portals remain external.
 """
-import argparse,gzip,hashlib,os,pathlib,platform,struct,subprocess
+import argparse,gzip,hashlib,os,pathlib,platform,shutil,struct,subprocess
 # Ubuntu 22.04 ships Python 3.10; use its packaged TOML backport.
 try:
     import tomllib
@@ -183,7 +183,9 @@ with gzip.GzipFile(filename=str(payload),mode='wb',mtime=0,compresslevel=9) as a
         encoded=name.encode();archive.write(struct.pack('<I',len(encoded)));archive.write(encoded);archive.write(struct.pack('<Q',len(data)));archive.write(data)
     archive.write(struct.pack('<I',0))
 version=hashlib.sha256(payload.read_bytes()).hexdigest()[:20]
-env=os.environ.copy();env.update(OMAPDF_PORTABLE_PAYLOAD=str(payload),OMAPDF_PORTABLE_VERSION=version,RUSTFLAGS='-C target-feature=+crt-static')
+# These RUSTFLAGS replace any from cargo's config, so keep its mold linker when mold is installed.
+rustflags='-C target-feature=+crt-static'+(' -C link-arg=-fuse-ld=mold' if shutil.which('mold') else '')
+env=os.environ.copy();env.update(OMAPDF_PORTABLE_PAYLOAD=str(payload),OMAPDF_PORTABLE_VERSION=version,RUSTFLAGS=rustflags)
 subprocess.run(['cargo','build','--release','--locked','--offline','--manifest-path',str(root/'packaging/launcher/Cargo.toml'),'--target',target],env=env,check=True)
 launcher=root/'packaging/launcher/target'/target/'release/thinread-portable-launcher'
 artifact=output/('thinread-appimage' if args.with_software_renderer else 'thinread');artifact.write_bytes(launcher.read_bytes());artifact.chmod(0o755)
