@@ -192,8 +192,8 @@ fn availability(name: &str, situation: Situation) -> Option<bool> {
         "search_selected_text" | "add_highlight_with_current_type" | "add_highlight" => {
             situation.selected.then_some(true)
         }
-        "copy" => Some(situation.selected || situation.region),
-        "copy_image" | "export_image" => Some(situation.region),
+        "copy" => (situation.selected || situation.region).then_some(true),
+        "copy_image" | "export_image" => situation.region.then_some(true),
         "previous_page" => Some(situation.previous),
         "next_page" => Some(situation.next),
         _ => Some(true),
@@ -364,7 +364,9 @@ mod tests {
         let names = commands(&items);
         assert!(!names.contains(&"search_selected_text".into()));
         assert!(!names.contains(&"add_highlight_with_current_type".into()));
-        assert!(names.contains(&"copy".into()));
+        assert!(!names.contains(&"copy".into()));
+        assert!(!names.contains(&"copy_image".into()));
+        assert!(names.contains(&"select_rect".into()));
         assert!(!has(&items, &Action::OpenLink));
     }
     #[test]
