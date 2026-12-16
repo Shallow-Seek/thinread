@@ -355,9 +355,20 @@ By default the question goes to DeepSeek Harness
 running as `dsh web` with the `dsh-acp-server` plugin. The answer shows in its
 browser tab. The bundled helper `thinread-dsh-ask` needs Node.js. It reads the
 token from `~/.dsh/acp-token` or `DSH_ACP_TOKEN`, and the address from
-`DSH_ACP_URL` (default `http://127.0.0.1:3080`). For another assistant, set
-`ai_command` to a program that handles `send REQUEST.json`, `list BOOK` and
-`pin BOOK ID` the same way. `src/ask.rs` describes the request.
+`DSH_ACP_URL` (default `http://127.0.0.1:3080`).
+
+For any other assistant, set `ai_command` in `prefs_user.config`. The bundled
+`thinread-ask-clipboard` (needs Python 3 and wl-clipboard) copies the question
+and passage as one prompt to paste into any web chat or terminal assistant,
+and can open the chat page too:
+
+```text
+ai_command thinread-ask-clipboard --open https://chat.example.com/
+```
+
+A helper of your own is a program that handles `send REQUEST.json`,
+`list BOOK` and `pin BOOK ID`; [docs/ASK_AI_HELPERS.md](docs/ASK_AI_HELPERS.md)
+describes the protocol and has a ten-line example.
 
 ## Interface
 

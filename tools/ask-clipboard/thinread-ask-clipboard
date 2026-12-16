@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""thinread-ask-clipboard: an ask_ai helper for any chat assistant.
+
+Thinread runs it as `ai_command` (see docs/ASK_AI_HELPERS.md). It writes the
+question, the passage and the page reference as one prompt, copies it to the
+clipboard and, with --open, opens a chat page in the browser. Paste it there.
+No account, token or running server is needed, so it works with any web chat
+or terminal assistant; the price is the paste.
+
+    ai_command thinread-ask-clipboard
+    ai_command thinread-ask-clipboard --open https://chat.example.com/
+
+    thinread-ask-clipboard [OPTIONS] send REQUEST.json
+    thinread-ask-clipboard [OPTIONS] list BOOK       (always [])
+    thinread-ask-clipboard [OPTIONS] pin BOOK ID     (there are no chats)
+
+Options:
+    --open URL        open URL with xdg-open after copying
+    --copy COMMAND    copy with COMMAND (prompt on stdin) instead of the first
+                      of wl-copy, xclip, xsel and pbcopy that is installed
+    --print           write the prompt to stdout instead of copying it
+
+A selected area arrives as a PNG that Thinread deletes when `send` returns, so
+it is kept in ~/.cache/thinread/ask/ (for a week) and the prompt names it: a
+terminal assistant can open the file; in a web chat, drop the file in.
+"""
+
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+MAX_SELECTION = 12000
+MAX_CONTEXT = 6000
+CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "thinread" / "ask"
+
+
+class Failure(Exception):
+    """An error shown to the user as one line in Thinread's status bar."""
+
+
+def cut(text, limit):
+    text = text.strip()
+    return text if len(text) <= limit else text[:limit].rstrip() + " […]"
+
+
+def quote(text):
+    return "\n".join("> " + line for line in text.splitlines())
+
+
+def keep_image(image):
+    """Copy the request's PNG somewhere that outlives `send`; prune old ones."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    week = time.time() - 7 * 24 * 3600
+    for old in CACHE.glob("clipboard-*.png"):
+        try:
+            if old.stat().st_mtime < week:
+                old.unlink()
+        except OSError:
+            pass
+    kept = CACHE / f"clipboard-{int(time.time() * 1000)}.png"
+    shutil.copyfile(image, kept)
+    return kept
+
+
+def prompt_text(request, image):
+    """The whole question as one message. Each new paste is a fresh message,
+    so instructions go with every one: the helper cannot know which chat it
+    ends up in."""
+    parts = []
+    instructions = (request.get("instructions") or "").strip()
+    if instructions:
+        parts += [instructions, "---"]
+    parts.append(request["question"].strip())
+    page, last = request["page"], request.get("last_page")
+    pages = f"pages {page}–{last}" if last and last != page else f"page {page}"
+    parts.append(f'I am reading "{request["file"]}", {pages} of the file.')
+    selection = (request.get("selection") or "").strip()
+    context = (request.get("context") or "").strip()
+    if image:
+        # An area, or a whole page that has no text layer.
+        parts.append(f"The image {image} shows what I mean on {pages}.")
+        if selection:
+            parts.append("Text layer inside that area:\n\n" + quote(cut(selection, MAX_SELECTION)))
+    elif selection:
+        parts.append(f"Passage from {pages}:\n\n" + quote(cut(selection, MAX_SELECTION)))
+    if context and context != selection:
+        if image or selection:
+            parts.append("Surrounding text on this page, for context:\n\n" + quote(cut(context, MAX_CONTEXT)))
+        else:
+            parts.append("The page I'm on, from its text layer:\n\n" + quote(cut(context, MAX_CONTEXT)))
+    return "\n\n".join(parts) + "\n"
+
+
+def copier(command):
+    if command:
+        return shlex.split(command)
+    wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
+    candidates = [["wl-copy"]] if wayland else []
+    candidates += [["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"], ["pbcopy"]]
+    for words in candidates:
+        if shutil.which(words[0]):
+            return words
+    raise Failure("No clipboard program: install wl-clipboard (or xclip), or pass --copy")
+
+
+def send(request_file, options):
+    try:
+        request = json.loads(Path(request_file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise Failure(f"Cannot read the request: {error}")
+    if not request.get("file") or not request.get("question"):
+        raise Failure("The request names no file or question")
+    image = keep_image(request["image"]) if request.get("image") else None
+    text = prompt_text(request, image)
+    if options["print"]:
+        sys.stdout.write(text)
+        print("Prompt printed")
+        return
+    words = copier(options["copy"])
+    try:
+        # wl-copy and xclip stay behind to serve the clipboard: don't wait
+        # for their output, or this would never return.
+        subprocess.run(words, input=text.encode(), check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise Failure(f"Copying with {words[0]} failed: {error}")
+    if options["open"]:
+        try:
+            subprocess.Popen(["xdg-open", options["open"]], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        except OSError as error:
+            raise Failure(f"Copied, but cannot open {options['open']}: {error}")
+    where = "paste it in the chat" if options["open"] else "paste it in your assistant"
+    note = f" (image: {image})" if image else ""
+    print(f"Prompt copied: {where}{note}")
+
+
+def main(argv):
+    options = {"open": None, "copy": None, "print": False}
+    args = list(argv)
+    while args and args[0].startswith("--"):
+        flag = args.pop(0)
+        if flag == "--print":
+            options["print"] = True
+        elif flag in ("--open", "--copy") and args:
+            options[flag[2:]] = args.pop(0)
+        else:
+            raise Failure(f"Unknown option {flag}")
+    command, rest = (args[0], args[1:]) if args else (None, [])
+    if command == "send" and len(rest) == 1:
+        send(rest[0], options)
+    elif command == "list" and len(rest) == 1:
+        print("[]")  # every question is a new paste: there are no chats to pick
+    elif command == "pin" and len(rest) == 2:
+        raise Failure("This helper keeps no chats: each question is a new paste")
+    else:
+        raise Failure("usage: thinread-ask-clipboard [--open URL] [--copy CMD] [--print] "
+                      "send REQUEST.json | list BOOK | pin BOOK ID")
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except Failure as error:
+        print(error, file=sys.stderr)
+        sys.exit(1)

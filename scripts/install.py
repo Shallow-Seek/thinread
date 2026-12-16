@@ -29,6 +29,7 @@ desktop = desktop.replace('TryExec=thinread', f'TryExec={executable}')
 files = [
     (root / 'dist/thinread', 'bin/thinread', 0o755, None),
     (root / 'tools/dsh-ask/thinread-dsh-ask.mjs', 'bin/thinread-dsh-ask', 0o755, None),
+    (root / 'tools/ask-clipboard/thinread-ask-clipboard', 'bin/thinread-ask-clipboard', 0o755, None),
     (None, 'share/applications/io.thinread.desktop', 0o644, desktop.encode()),
     (root / 'assets/icons/logo.svg', 'share/icons/hicolor/scalable/apps/io.thinread.svg', 0o644, None),
     (root / 'assets/icons/logo.png', 'share/icons/hicolor/512x512/apps/io.thinread.png', 0o644, None),

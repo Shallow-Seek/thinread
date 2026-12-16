@@ -16,7 +16,9 @@ license=('GPL-3.0-or-later' 'AGPL-3.0-only')
 depends=('glibc>=2.35' 'gcc-libs' 'libxcb' 'wayland' 'vulkan-icd-loader' 'fontconfig')
 optdepends=('xdg-desktop-portal: desktop file chooser integration'
             'texlive-luatex: live LaTeX preview (thinread --lsp)'
-            'nodejs: ask_ai through DeepSeek Harness (thinread-dsh-ask)')
+            'nodejs: ask_ai through DeepSeek Harness (thinread-dsh-ask)'
+            'python: ask_ai through the clipboard (thinread-ask-clipboard)'
+            'wl-clipboard: ask_ai through the clipboard (thinread-ask-clipboard)')
 # The portable executable carries its runtime as an embedded payload.
 options=('!strip' '!debug')
 
@@ -39,6 +41,7 @@ package() {
   fi
   install -Dm755 dist/thinread "$pkgdir/usr/bin/thinread"
   install -Dm755 tools/dsh-ask/thinread-dsh-ask.mjs "$pkgdir/usr/bin/thinread-dsh-ask"
+  install -Dm755 tools/ask-clipboard/thinread-ask-clipboard "$pkgdir/usr/bin/thinread-ask-clipboard"
   install -Dm644 assets/io.thinread.desktop "$pkgdir/usr/share/applications/io.thinread.desktop"
   sed -i 's|^Exec=thinread %F$|Exec=/usr/bin/thinread %F|; s|^TryExec=thinread$|TryExec=/usr/bin/thinread|' \
     "$pkgdir/usr/share/applications/io.thinread.desktop"
