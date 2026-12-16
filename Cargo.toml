@@ -12,7 +12,6 @@ name = "omapdf"
 path = "src/lib.rs"
 
 [dependencies]
-ash = "0.38"
 anyhow = "1"
 log = "0.4"
 gpui = { version = "=0.2.2", default-features = false, features = ["wayland", "x11", "font-kit"] }
@@ -38,6 +37,10 @@ shlex = "1.3"
 # Real-time LuaLaTeX (live preview), pinned as the third_party/realtime-tex submodule.
 rtex-core = { path = "third_party/realtime-tex/crates/rtex-core" }
 rtex-dl = { path = "third_party/realtime-tex/crates/rtex-dl" }
+
+# The Vulkan probe in src/software_renderer.rs only runs on Linux.
+[target.'cfg(target_os = "linux")'.dependencies]
+ash = "0.38"
 
 [patch.crates-io]
 gpui = { path = "vendor/gpui" }

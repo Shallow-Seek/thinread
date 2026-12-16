@@ -1,6 +1,7 @@
 mod helper;
 mod persistence;
 mod reader;
+#[cfg(target_os = "linux")]
 mod software_renderer;
 mod workspace;
 
@@ -120,6 +121,7 @@ fn main() -> anyhow::Result<()> {
         page: arguments.page.map(|p| p.saturating_sub(1)),
         commands,
     };
+    #[cfg(target_os = "linux")]
     if let Some(mut command) = software_renderer::fallback_command(&library)? {
         use std::os::unix::process::CommandExt;
         // Restart before acquiring the primary-instance lock or accepting IPC.

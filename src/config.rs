@@ -346,6 +346,13 @@ impl Config {
     }
 }
 
+/// Whether a key or pointer event holds the modifier that `<C-…>` bindings
+/// mean. That is Ctrl everywhere; on macOS Cmd counts as well, so Cmd+O
+/// opens a document while Ctrl keeps working for Vim-style keys.
+pub fn ctrl_held(modifiers: &gpui::Modifiers) -> bool {
+    modifiers.control || (cfg!(target_os = "macos") && modifiers.platform)
+}
+
 /// Normalize Omapdf's nested modifier notation (`<C-<pagedown>>`).
 pub fn parse_sequence(text: &str) -> Result<Vec<String>> {
     let mut keys = vec![];

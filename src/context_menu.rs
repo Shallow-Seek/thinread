@@ -268,6 +268,8 @@ pub fn key_hint(sequence: &[String]) -> String {
             parts
                 .iter()
                 .map(|modifier| match *modifier {
+                    // On macOS Cmd also sends `<C-…>` bindings (config::ctrl_held).
+                    "ctrl" if cfg!(target_os = "macos") => "⌘",
                     "ctrl" => "Ctrl+",
                     "alt" => "Alt+",
                     "shift" => "Shift+",

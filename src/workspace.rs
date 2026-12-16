@@ -718,7 +718,7 @@ impl Workspace {
                 }
             }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.modifiers.control {
+                if omapdf::config::ctrl_held(&event.keystroke.modifiers) {
                     match event.keystroke.key.as_str() {
                         "tab" => this.cycle(event.keystroke.modifiers.shift, window, cx),
                         "w" => this.close(this.active, window, cx),

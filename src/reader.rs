@@ -11,7 +11,7 @@ use omapdf::{
     transition::Transition,
 };
 use omapdf::{
-    config::{Binding, Config},
+    config::{Binding, Config, ctrl_held},
     document::Document,
     state::{Bookmark, Highlight, History, Library, Location, Portal},
 };
@@ -667,34 +667,48 @@ fn open_with_default_application(path: &std::path::Path) {
                 .status()
                 .is_ok_and(|status| status.success())
         };
-        if !launch("gio", &["open".as_ref(), path.as_os_str()]) {
+        if cfg!(target_os = "macos") {
+            launch("open", &[path.as_os_str()]);
+        } else if !launch("gio", &["open".as_ref(), path.as_os_str()]) {
             launch("xdg-open", &[path.as_os_str()]);
         }
     });
 }
 
-/// Shows `path` selected in the file manager, through the freedesktop
+/// Shows `path` selected in the file manager: Finder on macOS, elsewhere the freedesktop
 /// FileManager1 D-Bus service that file managers such as Nautilus, Dolphin
 /// and Bennu provide. Without one, opens the folder that holds it.
 fn reveal_in_file_manager(path: &std::path::Path) {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     std::thread::spawn(move || {
-        let shown = std::process::Command::new("dbus-send")
-            .args([
-                "--session",
-                "--print-reply",
-                "--dest=org.freedesktop.FileManager1",
-                "--type=method_call",
-                "/org/freedesktop/FileManager1",
-                "org.freedesktop.FileManager1.ShowItems",
-            ])
-            .arg(format!("array:string:{}", file_uri(&path)))
-            .arg("string:")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
+        // Finder selects the file itself.
+        let shown = if cfg!(target_os = "macos") {
+            std::process::Command::new("open")
+                .arg("-R")
+                .arg(&path)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        } else {
+            std::process::Command::new("dbus-send")
+                .args([
+                    "--session",
+                    "--print-reply",
+                    "--dest=org.freedesktop.FileManager1",
+                    "--type=method_call",
+                    "/org/freedesktop/FileManager1",
+                    "org.freedesktop.FileManager1.ShowItems",
+                ])
+                .arg(format!("array:string:{}", file_uri(&path)))
+                .arg("string:")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        };
         if !shown && let Some(folder) = path.parent() {
             open_with_default_application(folder);
         }
@@ -2575,7 +2589,7 @@ impl Reader {
         }
         self.context_menu = None;
         let delta = event.delta.pixel_delta(px(20.));
-        if event.modifiers.control {
+        if ctrl_held(&event.modifiers) {
             if delta.y != px(0.) {
                 let exponent = if event.delta.precise() {
                     (f32::from(delta.y) / 100.).clamp(-1., 1.)
@@ -5086,7 +5100,7 @@ impl Reader {
             return;
         }
         if key.key == "f3"
-            || (self.panel == Some(Panel::Search) && key.modifiers.control && key.key == "g")
+            || (self.panel == Some(Panel::Search) && ctrl_held(&key.modifiers) && key.key == "g")
         {
             self.execute(
                 if key.modifiers.shift {
@@ -5125,13 +5139,13 @@ impl Reader {
                 cx.notify();
                 return;
             }
-            if prompt == Prompt::Search && key.modifiers.control && key.key == "f" {
+            if prompt == Prompt::Search && ctrl_held(&key.modifiers) && key.key == "f" {
                 self.input.select_all();
                 cx.stop_propagation();
                 cx.notify();
                 return;
             }
-            if key.modifiers.control && key.key == "v" {
+            if ctrl_held(&key.modifiers) && key.key == "v" {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                     self.input.replace(None, &text, false);
                 }
@@ -5291,9 +5305,9 @@ impl Reader {
             } else if matches!(key.key.as_str(), "home" | "end") {
                 self.input
                     .line_edge(key.key == "end", key.modifiers.control, key.modifiers.shift);
-            } else if key.modifiers.control && key.key == "a" {
+            } else if ctrl_held(&key.modifiers) && key.key == "a" {
                 self.input.select_all();
-            } else if key.modifiers.control
+            } else if ctrl_held(&key.modifiers)
                 && matches!(key.key.as_str(), "c" | "x")
                 && prompt != Prompt::Password
             {
@@ -5327,7 +5341,7 @@ impl Reader {
         if key.modifiers.alt {
             modifiers.push("alt");
         }
-        if key.modifiers.control {
+        if ctrl_held(&key.modifiers) {
             modifiers.push("ctrl");
         }
         let text = if text == "space" { " " } else { text };
@@ -6859,7 +6873,8 @@ impl Reader {
                     this.selection_end_page = None;
                     this.region_selection = None;
                     let word = this.word_at(page_index, event.position);
-                    if event.modifiers.control {
+                    // On macOS Ctrl+click is a right click, so Cmd+click does this.
+                    if ctrl_held(&event.modifiers) {
                         // SyncTeX inverse search when the PDF has SyncTeX data, else smart jump.
                         if !this.synctex_inverse(page_index, event.position, cx)
                             && let Some((page, word)) = word.and_then(|word| {
