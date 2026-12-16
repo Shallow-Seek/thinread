@@ -194,144 +194,206 @@ fn main() -> anyhow::Result<()> {
             rasterizer.clone(),
         )
     });
-    Application::new()
-        .with_assets(omapdf::appearance::Icons)
-        .run(move |cx: &mut App| {
-            let startup_fonts = vec![
-                std::borrow::Cow::Borrowed(
-                    include_bytes!("../assets/fonts/ReaderSans-Regular.ttf").as_slice(),
-                ),
-                std::borrow::Cow::Borrowed(
-                    include_bytes!("../assets/fonts/ReaderSans-Medium.ttf").as_slice(),
-                ),
-                std::borrow::Cow::Borrowed(
-                    include_bytes!("../assets/fonts/ReaderSans-Bold.ttf").as_slice(),
-                ),
-            ];
-            cx.text_system()
-                .add_fonts(startup_fonts)
-                .expect("Cannot load bundled UI font");
-            cx.on_window_closed(move |cx| {
-                if !daemon && cx.windows().is_empty() {
-                    cx.quit();
-                }
-            })
-            .detach();
-            let initial_library = prepared_library.join().expect("Loading initial workspace");
-            let mut initial_handle: Option<WindowHandle<workspace::Workspace>> = None;
-            if !daemon || has_initial {
-                let mut initial = vec![request];
-                for path in arguments.files.into_iter().skip(1) {
-                    initial.push(omapdf::ipc::Request {
-                        file: Some(path),
+    let application = Application::new().with_assets(omapdf::appearance::Icons);
+    // Finder (double-click, Open With, dropping on the Dock icon) hands files to
+    // the app as URLs instead of arguments. Send each one through the control
+    // socket, which delivers it like `thinread FILE` from a second process.
+    #[cfg(target_os = "macos")]
+    {
+        let library = library.clone();
+        application.on_open_urls(move |urls| {
+            let library = library.clone();
+            std::thread::spawn(move || {
+                for file in urls.iter().filter_map(|url| file_url_path(url)) {
+                    let request = omapdf::ipc::Request {
+                        file: Some(file),
                         ..Default::default()
+                    };
+                    let _ = omapdf::ipc::forward(&library, &request);
+                }
+            });
+        });
+    }
+    application.run(move |cx: &mut App| {
+        let startup_fonts = vec![
+            std::borrow::Cow::Borrowed(
+                include_bytes!("../assets/fonts/ReaderSans-Regular.ttf").as_slice(),
+            ),
+            std::borrow::Cow::Borrowed(
+                include_bytes!("../assets/fonts/ReaderSans-Medium.ttf").as_slice(),
+            ),
+            std::borrow::Cow::Borrowed(
+                include_bytes!("../assets/fonts/ReaderSans-Bold.ttf").as_slice(),
+            ),
+        ];
+        cx.text_system()
+            .add_fonts(startup_fonts)
+            .expect("Cannot load bundled UI font");
+        cx.on_window_closed(move |cx| {
+            if !daemon && cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let initial_library = prepared_library.join().expect("Loading initial workspace");
+        let mut initial_handle: Option<WindowHandle<workspace::Workspace>> = None;
+        if !daemon || has_initial {
+            let mut initial = vec![request];
+            for path in arguments.files.into_iter().skip(1) {
+                initial.push(omapdf::ipc::Request {
+                    file: Some(path),
+                    ..Default::default()
+                });
+            }
+            initial_handle = Some(workspace::open_window_prepared(
+                library.clone(),
+                config_path.clone(),
+                config.clone(),
+                initial_library,
+                rasterizer.clone(),
+                initial,
+                prepared,
+                cx,
+            ));
+        }
+        let ipc_library = library.clone();
+        let ipc_config_path = config_path.clone();
+        let ipc_rasterizer = rasterizer.clone();
+        cx.spawn(async move |cx| {
+            while let Some(request) = requests.recv_async().await {
+                let mut pending = vec![request];
+                pending.extend(requests.try_iter());
+                for mut request in pending {
+                    let needs_window = cx
+                        .update(|cx| {
+                            !cx.windows()
+                                .into_iter()
+                                .any(|w| w.downcast::<workspace::Workspace>().is_some())
+                        })
+                        .unwrap_or(false);
+                    if needs_window {
+                        // A live layout reloads an open preview and a stopped
+                        // one closes it; without a window only "show the
+                        // preview" opens one.
+                        if request.commands.iter().any(|c| {
+                            c == "live_reload"
+                                || c == "live_close"
+                                || c.starts_with("live_overlay ")
+                        }) {
+                            continue;
+                        }
+                        request.commands.retain(|c| c != "live_open");
+                    }
+                    let mut prepared = None;
+                    if needs_window {
+                        let path = ipc_library.clone();
+                        let config = ipc_config_path.clone();
+                        let restore = request.file.is_none();
+                        prepared = Some(
+                            cx.background_executor()
+                                .spawn(async move {
+                                    persistence::flush();
+                                    (
+                                        workspace::PreparedWorkspace::load(&path, restore),
+                                        omapdf::config::Config::load(&config).unwrap_or_default(),
+                                    )
+                                })
+                                .await,
+                        );
+                    }
+                    let _ = cx.update(|cx| {
+                        let target = cx
+                            .active_window()
+                            .and_then(|w| w.downcast::<workspace::Workspace>())
+                            .or_else(|| {
+                                cx.windows()
+                                    .into_iter()
+                                    .find_map(|w| w.downcast::<workspace::Workspace>())
+                            })
+                            .or(initial_handle);
+                        let delivered = target.is_some_and(|handle| {
+                            handle
+                                .update(cx, |workspace, window, cx| {
+                                    workspace.receive(request.clone(), window, cx)
+                                })
+                                .is_ok()
+                        });
+                        if !delivered {
+                            if request.file.is_none()
+                                && request.commands.iter().any(|c| {
+                                    c.split(';').any(|part| matches!(part.trim(), "q" | "quit"))
+                                })
+                            {
+                                cx.quit();
+                                return;
+                            }
+                            let Some((initial, fresh_config)) = prepared else {
+                                return;
+                            };
+                            let handle = workspace::open_window_prepared(
+                                ipc_library.clone(),
+                                ipc_config_path.clone(),
+                                fresh_config,
+                                initial,
+                                ipc_rasterizer.clone(),
+                                vec![request],
+                                None,
+                                cx,
+                            );
+                            initial_handle = Some(handle);
+                        }
                     });
                 }
-                initial_handle = Some(workspace::open_window_prepared(
-                    library.clone(),
-                    config_path.clone(),
-                    config.clone(),
-                    initial_library,
-                    rasterizer.clone(),
-                    initial,
-                    prepared,
-                    cx,
-                ));
             }
-            let ipc_library = library.clone();
-            let ipc_config_path = config_path.clone();
-            let ipc_rasterizer = rasterizer.clone();
-            cx.spawn(async move |cx| {
-                while let Some(request) = requests.recv_async().await {
-                    let mut pending = vec![request];
-                    pending.extend(requests.try_iter());
-                    for mut request in pending {
-                        let needs_window = cx
-                            .update(|cx| {
-                                !cx.windows()
-                                    .into_iter()
-                                    .any(|w| w.downcast::<workspace::Workspace>().is_some())
-                            })
-                            .unwrap_or(false);
-                        if needs_window {
-                            // A live layout reloads an open preview and a stopped
-                            // one closes it; without a window only "show the
-                            // preview" opens one.
-                            if request.commands.iter().any(|c| {
-                                c == "live_reload"
-                                    || c == "live_close"
-                                    || c.starts_with("live_overlay ")
-                            }) {
-                                continue;
-                            }
-                            request.commands.retain(|c| c != "live_open");
-                        }
-                        let mut prepared = None;
-                        if needs_window {
-                            let path = ipc_library.clone();
-                            let config = ipc_config_path.clone();
-                            let restore = request.file.is_none();
-                            prepared = Some(
-                                cx.background_executor()
-                                    .spawn(async move {
-                                        persistence::flush();
-                                        (
-                                            workspace::PreparedWorkspace::load(&path, restore),
-                                            omapdf::config::Config::load(&config)
-                                                .unwrap_or_default(),
-                                        )
-                                    })
-                                    .await,
-                            );
-                        }
-                        let _ = cx.update(|cx| {
-                            let target = cx
-                                .active_window()
-                                .and_then(|w| w.downcast::<workspace::Workspace>())
-                                .or_else(|| {
-                                    cx.windows()
-                                        .into_iter()
-                                        .find_map(|w| w.downcast::<workspace::Workspace>())
-                                })
-                                .or(initial_handle);
-                            let delivered = target.is_some_and(|handle| {
-                                handle
-                                    .update(cx, |workspace, window, cx| {
-                                        workspace.receive(request.clone(), window, cx)
-                                    })
-                                    .is_ok()
-                            });
-                            if !delivered {
-                                if request.file.is_none()
-                                    && request.commands.iter().any(|c| {
-                                        c.split(';').any(|part| matches!(part.trim(), "q" | "quit"))
-                                    })
-                                {
-                                    cx.quit();
-                                    return;
-                                }
-                                let Some((initial, fresh_config)) = prepared else {
-                                    return;
-                                };
-                                let handle = workspace::open_window_prepared(
-                                    ipc_library.clone(),
-                                    ipc_config_path.clone(),
-                                    fresh_config,
-                                    initial,
-                                    ipc_rasterizer.clone(),
-                                    vec![request],
-                                    None,
-                                    cx,
-                                );
-                                initial_handle = Some(handle);
-                            }
-                        });
-                    }
-                }
-            })
-            .detach();
-            cx.activate(true);
-        });
+        })
+        .detach();
+        cx.activate(true);
+    });
     persistence::flush();
     Ok(())
+}
+
+/// The path of a `file://` URL, decoding `%XX` escapes.
+#[cfg(target_os = "macos")]
+fn file_url_path(url: &str) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let rest = url.strip_prefix("file://")?;
+    // Skip an authority such as `localhost`.
+    let rest = &rest[rest.find('/')?..];
+    let bytes = rest.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && let Some(byte) = rest
+                .get(index + 1..index + 3)
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+        {
+            decoded.push(byte);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    Some(PathBuf::from(std::ffi::OsString::from_vec(decoded)))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    // Not `super::*`: gpui's glob import brings its own `test` attribute.
+    use super::file_url_path;
+    use std::path::PathBuf;
+    #[test]
+    fn file_urls_become_paths() {
+        assert_eq!(
+            file_url_path("file:///Users/me/My%20Book.pdf"),
+            Some(PathBuf::from("/Users/me/My Book.pdf"))
+        );
+        assert_eq!(
+            file_url_path("file://localhost/tmp/a.djvu"),
+            Some(PathBuf::from("/tmp/a.djvu"))
+        );
+        assert_eq!(file_url_path("https://example.com/a.pdf"), None);
+    }
 }
