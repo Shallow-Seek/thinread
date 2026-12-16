@@ -8158,8 +8158,17 @@ impl Render for Reader {
             if let Some([x, y]) = self.pending_offset.take() {
                 self.motion.cancel();
                 let origin = layout.origin(self.page);
-                self.scroll
-                    .set_offset(point(px(x * width - origin[0]), px(y * width - origin[1])));
+                // Clamp now: the scroll view only clamps when it is laid out,
+                // after this frame has chosen its visible pages. Going back a
+                // page asks for "the bottom" with a huge offset, and an
+                // unclamped one leaves no page visible, so nothing renders
+                // until the page jump's one-second timeout repaints.
+                let max_x = (content_width - viewport_width).max(0.);
+                let max_y = (content_height - viewport_height).max(0.);
+                self.scroll.set_offset(point(
+                    px((x * width - origin[0]).clamp(-max_x, 0.)),
+                    px((y * width - origin[1]).clamp(-max_y, 0.)),
+                ));
             }
             let offset = self.scroll.offset();
             let view_x = -f32::from(offset.x) - center_x;
