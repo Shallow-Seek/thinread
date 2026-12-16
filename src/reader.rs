@@ -4422,6 +4422,12 @@ impl Reader {
                     self.persist();
                 }
             }
+            "search_selected_text" => {
+                if let Some((text, _)) = self.selected() {
+                    self.regex_search = false;
+                    self.search(text, cx);
+                }
+            }
             "goto_selected_text" => {
                 if let Some((word, _)) = self.selection {
                     let page = self.selection_page.unwrap_or(self.page);
@@ -4691,9 +4697,9 @@ impl Reader {
                     action,
                     enabled: true,
                     ..
-                }) = self.context_items().get(active)
+                }) = self.context_items().get(active).cloned()
                 {
-                    self.context_action(*action, window, cx);
+                    self.context_action(action, window, cx);
                 }
                 cx.stop_propagation();
                 return;
@@ -5429,6 +5435,7 @@ impl Reader {
                 let content = match name {
                     "prefs_reference.config" => include_str!("../assets/prefs.config"),
                     "keys_reference.config" => include_str!("../assets/keys.config"),
+                    "menu_user.config" => include_str!("../assets/menu.config"),
                     // Sent as is at the start of an AI chat: no comment line.
                     "ai_instructions.md" => "",
                     _ => "# Thinread user configuration\n",
@@ -5778,6 +5785,7 @@ impl Reader {
                         [
                             ("preferences", "User preferences", "prefs_user.config"),
                             ("keybindings", "Keybindings", "keys_user.config"),
+                            ("menu", "Right-click menu", "menu_user.config"),
                             ("ai-instructions", "AI instructions", "ai_instructions.md"),
                             ("reference", "Thinread defaults", "prefs_reference.config"),
                         ]
@@ -5920,35 +5928,22 @@ impl Reader {
             return vec![];
         };
         let total = self.document.as_ref().map_or(0, |d| d.pages.len());
-        let mut items = menu.items(
-            self.selected().is_some(),
-            menu.page >= self.config.layout.step(),
-            menu.page + self.config.layout.step() < total,
-            self.dark,
-        );
-        items.push(MenuItem::Separator);
-        for (action, label, enabled) in [
-            (MenuAction::SelectRegion, "Select image area", true),
-            (
-                MenuAction::CopyImage,
-                "Copy selected image",
-                self.region_selection.is_some(),
-            ),
-            (
-                MenuAction::ExportImage,
-                "Save selected image…",
-                self.region_selection.is_some(),
-            ),
-        ] {
-            items.push(MenuItem::Action {
-                action,
-                label,
-                icon: "copy",
-                hint: "",
-                enabled,
-            });
-        }
-        items
+        let situation = omapdf::context_menu::Situation {
+            selected: self.selected().is_some(),
+            region: self.region_selection.is_some(),
+            previous: menu.page >= self.config.layout.step(),
+            next: menu.page + self.config.layout.step() < total,
+            dark: self.dark,
+        };
+        menu.items(&self.config.menu, situation, |command| {
+            self.config
+                .bindings
+                .iter()
+                .filter(|(_, bound)| bound.as_str() == command)
+                .map(|(keys, _)| omapdf::context_menu::key_hint(keys))
+                .min_by_key(|hint| hint.chars().count())
+                .unwrap_or_default()
+        })
     }
     fn follow_link(&mut self, target: &str, cx: &mut Context<Self>) {
         if let Some(fragment) = target.strip_prefix('#') {
@@ -6012,18 +6007,7 @@ impl Reader {
         };
         self.page = menu.page;
         match action {
-            MenuAction::Copy => self.apply_text_selection(None, cx),
-            MenuAction::SelectRegion => self.begin_region(RegionAction::Select, cx),
-            MenuAction::CopyImage => self.capture_region(RegionAction::Copy, cx),
-            MenuAction::ExportImage => self.execute("export_image", window, cx),
-            MenuAction::Find => {
-                if let Some((text, _)) = self.selected() {
-                    self.regex_search = false;
-                    self.search(text, cx);
-                }
-            }
-            MenuAction::Highlight => self.highlight(self.highlight_type, cx),
-            MenuAction::Bookmark => self.execute("add_bookmark", window, cx),
+            MenuAction::Command(name) => self.execute(&name, window, cx),
             MenuAction::OpenLink => {
                 if let Some(link) = menu.link {
                     self.follow_link(&link, cx);
@@ -6068,17 +6052,6 @@ impl Reader {
                     }
                 }
             }
-            MenuAction::Previous => self.execute("previous_page", window, cx),
-            MenuAction::Next => self.execute("next_page", window, cx),
-            MenuAction::FitWidth => self.execute("fit_to_page_width", window, cx),
-            MenuAction::FitPage => self.execute("fit_to_page", window, cx),
-            MenuAction::ToggleDark => self.execute("toggle_dark_mode", window, cx),
-            MenuAction::AskAi => self.begin_ask(false, "", cx),
-            MenuAction::AskAiNew => self.begin_ask(true, "", cx),
-            MenuAction::AiChats => self.load_ai_chats(cx),
-            MenuAction::RevealFile => self.execute("reveal_in_file_manager", window, cx),
-            MenuAction::CopyPath => self.execute("copy_file_path", window, cx),
-            MenuAction::Settings => self.execute("settings", window, cx),
         }
         cx.notify();
     }
@@ -6263,7 +6236,7 @@ impl Reader {
                             }))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if enabled {
-                                    this.context_action(action, window, cx);
+                                    this.context_action(action.clone(), window, cx);
                                 }
                             }))
                             .into_any_element()

@@ -22,6 +22,7 @@ These commands are available in the palette, keybindings and `--execute-command`
 | `command` | Open a list of all Thinread commands. |
 | `context_menu` | Open actions for the selected text or current page. |
 | `copy` | Copy the selected text into clipboard. |
+| `copy_file_path` | Copy the full path of the open document file. |
 | `copy_image` | Copy the selected document area as a PNG image, or drag an area. |
 | `copy_import_report` | Copy the latest library import/export report to the clipboard. |
 | `copy_screenshot_to_clipboard` | Copy a visible document region as an image, without reader controls. |
@@ -114,9 +115,11 @@ These commands are available in the palette, keybindings and `--execute-command`
 | `reload_config` | Reload preferences and keybindings from configuration files. |
 | `reset_preferences` | Reset supported preferences while preserving unrelated settings. |
 | `retry_imports` | Resolve retained import records after missing or moved documents become available. |
+| `reveal_in_file_manager` | Show the open document file in the file manager. |
 | `screen_down` | Move the screen up/down. |
 | `screen_up` | Move the screen up/down. |
 | `search` | Search for a text in document. |
+| `search_selected_text` | Search the document for the selected text. |
 | `select_rect` | Drag a rectangle across visible document pages; Escape cancels. |
 | `set_mark` | Mark the location with the symbol entered following the set_mark command. |
 | `set_preference` | Set and save a supported reader preference. |

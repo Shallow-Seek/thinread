@@ -578,6 +578,24 @@ previous_page K
 execute_command <C-p>
 ```
 
+The right-click menu lists the items in [menu.config](assets/menu.config).
+Put your own list in `menu_user.config` (Settings → Right-click menu starts it
+from the default): one command per line, as in the command palette, with an
+optional label; `-` for a separator; `colors` and `layouts` for those rows.
+Items that need a selection hide without one. Link, reference and highlight
+items are built in and appear on their own when you right-click one.
+
+```text
+# menu_user.config
+copy
+search_selected_text   Find
+add_highlight_with_current_type
+colors
+-
+ask_ai
+copy_file_path         Copy path
+```
+
 See [default preferences](assets/prefs.config) for supported names and values.
 Booleans use `0` or `1`; colors use three RGB values between `0` and `1`.
 Library saves are atomic. Importing a library backs up the current library before

@@ -44,6 +44,8 @@ pub struct Config {
     pub selection_color: u32,
     pub search_color: u32,
     pub highlight_colors: [u32; 26],
+    /// The right-click menu, from `menu.config` or the user's `menu_user.config`.
+    pub menu: Vec<crate::context_menu::Entry>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -93,6 +95,8 @@ impl Default for Config {
             selection_color: 0xffff0066,
             search_color: 0x00ff0066,
             highlight_colors: [0xffd54f66; 26],
+            menu: crate::context_menu::parse(include_str!("../assets/menu.config"))
+                .expect("Valid bundled menu"),
         };
         config
             .parse_keys(include_str!("../assets/keys.config"))
@@ -105,12 +109,13 @@ impl Default for Config {
     }
 }
 impl Config {
-    pub fn stamp(directory: &Path) -> [Option<(u64, std::time::SystemTime)>; 4] {
+    pub fn stamp(directory: &Path) -> [Option<(u64, std::time::SystemTime)>; 5] {
         let names = [
             "keys.config",
             "keys_user.config",
             "prefs.config",
             "prefs_user.config",
+            "menu_user.config",
         ];
         names.map(|name| {
             let metadata = std::fs::metadata(directory.join(name)).ok()?;
@@ -132,6 +137,13 @@ impl Config {
                 config
                     .parse_preferences(&text)
                     .with_context(|| name.to_string())?;
+            }
+        }
+        // A user menu replaces the bundled one, unless it lists nothing.
+        if let Some(text) = optional_read(&directory.join("menu_user.config"))? {
+            let menu = crate::context_menu::parse(&text).context("menu_user.config")?;
+            if !menu.is_empty() {
+                config.menu = menu;
             }
         }
         Ok(config)
