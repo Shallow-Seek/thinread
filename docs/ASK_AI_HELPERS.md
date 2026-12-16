@@ -6,25 +6,23 @@ to a helper program, the `ai_command` preference. The helper decides where the
 question goes, and the conversation continues there. Any program in any
 language can be a helper.
 
-Two helpers come with Thinread:
-
-| Helper | Sends the question to | Needs |
-| --- | --- | --- |
-| `thinread-dsh-ask` (the default) | a chat of a running DeepSeek Harness (`dsh web` with `dsh-acp-server`); the answer shows in its browser tab | Node.js, DeepSeek Harness |
-| `thinread-ask-clipboard` | the clipboard, optionally opening a chat page; you paste it into any web chat or terminal assistant | Python 3, wl-clipboard (or xclip) |
+The one that comes with Thinread, and the default, is `thinread-dsh-ask`: it
+sends the question to a chat of a running DeepSeek Harness (`dsh web` with
+`dsh-acp-server`), and the answer shows in its browser tab. It needs Node.js.
 
 `thinread-dsh-ask` does not speak standard ACP: it uses DeepSeek Harness's
 HTTP transport and its own methods to queue a question in a chat that lives on
-in the browser. Agents such as Claude Code, Gemini CLI or Codex keep their
-conversation inside whatever program started them, so they need a helper of
-their own, for example one that types into the terminal running the agent.
+in the browser. ACP agents such as Claude Code, Gemini CLI or Codex have no
+window of their own (the program that starts them shows the conversation), so
+pointing it at them does not work; they need a helper of their own that also
+gives the answer somewhere to appear.
 
 ## Choosing a helper
 
 Set `ai_command` in `prefs_user.config` (Settings → Configuration):
 
 ```text
-ai_command thinread-ask-clipboard --open https://chat.example.com/
+ai_command my-ask-helper --some-option
 ```
 
 The value is split into words like a shell would (quotes work), but no shell
@@ -123,10 +121,8 @@ Save it as `~/.local/bin/ask-copy`, make it executable, and set
 `ai_command ask-copy` (or its full path if `~/.local/bin` is not on the
 `PATH` Thinread starts with).
 
-For a complete helper, see `tools/ask-clipboard/thinread-ask-clipboard`
-(Python: image handling, instructions, clipboard choice) and
-`tools/dsh-ask/thinread-dsh-ask.mjs` (Node: chats per book, `list` and
-`pin`). Test a helper without Thinread by writing a request by hand:
+For a complete helper, see `tools/dsh-ask/thinread-dsh-ask.mjs` (Node:
+images, instructions, chats per book, `list` and `pin`). Test a helper without Thinread by writing a request by hand:
 
 ```sh
 printf '%s' '{"version":1,"file":"/tmp/a.pdf","page":1,"last_page":null,
