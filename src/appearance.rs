@@ -1,6 +1,6 @@
-//! Read Omarchy's active palette and font without changing desktop configuration.
+//! The interface palette and the system monospace font.
 use gpui::{AssetSource, SharedString};
-use std::{collections::BTreeMap, path::PathBuf, sync::OnceLock, time::SystemTime};
+use std::{path::PathBuf, sync::OnceLock, time::SystemTime};
 
 // Query host fontconfig even when running inside the portable runtime.
 pub(crate) fn host_font(pattern: &str) -> Option<(String, PathBuf)> {
@@ -32,7 +32,6 @@ pub struct Appearance {
     pub border: u32,
     pub font: String,
     font_file: Option<PathBuf>,
-    color_stamp: Option<(PathBuf, SystemTime)>,
     font_stamp: Option<SystemTime>,
 }
 impl Default for Appearance {
@@ -49,7 +48,6 @@ impl Default for Appearance {
             font: "JetBrainsMono NF".into(),
             font_file: None,
             font_stamp: None,
-            color_stamp: None,
         }
     }
 }
@@ -68,27 +66,6 @@ impl Appearance {
     pub fn refresh(&self, force_font: bool) -> Self {
         let mut next = self.clone();
         let home = dirs::home_dir().unwrap_or_default();
-        let candidates = [
-            dirs::state_dir()
-                .unwrap_or_else(|| home.join(".local/state"))
-                .join("omarchy/current/theme/colors.toml"),
-            dirs::config_dir()
-                .unwrap_or_else(|| home.join(".config"))
-                .join("omarchy/current/theme/colors.toml"),
-        ];
-        for path in candidates {
-            if let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) {
-                let stamp = (path, modified);
-                if self.color_stamp.as_ref() == Some(&stamp) {
-                    break;
-                }
-                if let Ok(text) = std::fs::read_to_string(&stamp.0) {
-                    next.apply_colors(&text);
-                    next.color_stamp = Some(stamp);
-                    break;
-                }
-            }
-        }
         let stamp = dirs::config_dir()
             .unwrap_or_else(|| home.join(".config"))
             .join("fontconfig/fonts.conf");
@@ -101,28 +78,6 @@ impl Appearance {
             next.font_stamp = stamp;
         }
         next
-    }
-    pub fn apply_colors(&mut self, text: &str) {
-        let colors: BTreeMap<_, _> = text
-            .lines()
-            .filter_map(|line| {
-                let (key, value) = line.split_once('=')?;
-                let value = value.trim().trim_matches(['\"', '\'']).strip_prefix('#')?;
-                if value.len() != 6 {
-                    return None;
-                }
-                Some((key.trim(), u32::from_str_radix(value, 16).ok()?))
-            })
-            .collect();
-        let color = |key, fallback| colors.get(key).copied().unwrap_or(fallback);
-        self.background = color("dark_background", color("background", self.background));
-        self.panel = color("background", self.panel);
-        self.surface = color("lighter_background", self.surface);
-        self.foreground = color("foreground", self.foreground);
-        self.muted = color("dark_foreground", color("muted", self.muted));
-        self.accent = color("accent", self.accent);
-        self.selection = color("selection", self.selection);
-        self.border = self.surface;
     }
 }
 

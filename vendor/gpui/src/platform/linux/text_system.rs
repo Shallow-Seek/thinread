@@ -246,6 +246,113 @@ impl CosmicTextSystemState {
         ));
     }
 
+    fn shape_line(
+        &mut self,
+        text: &str,
+        attrs_list: &AttrsList,
+        font_size: Pixels,
+    ) -> Vec<cosmic_text::LayoutLine> {
+        let line = ShapeLine::new(
+            &mut self.font_system,
+            text,
+            attrs_list,
+            cosmic_text::Shaping::Advanced,
+            4,
+        );
+        let mut layout_lines = Vec::with_capacity(1);
+        line.layout_to_buffer(
+            &mut self.scratch,
+            font_size.0,
+            None, // We do our own wrapping
+            cosmic_text::Wrap::None,
+            None,
+            &mut layout_lines,
+            None,
+        );
+        layout_lines
+    }
+
+    /// The characters no loaded font could draw, grouped by the weight and
+    /// slant of the run they appear in.
+    fn missing_glyph_requests(
+        &self,
+        text: &str,
+        layout_lines: &[cosmic_text::LayoutLine],
+    ) -> Vec<FallbackRequest> {
+        let mut requests: Vec<FallbackRequest> = Vec::new();
+        let Some(line) = layout_lines.first() else {
+            return requests;
+        };
+        for glyph in line.glyphs.iter().filter(|glyph| glyph.glyph_id == 0) {
+            let Some(face) = self
+                .loaded_fonts
+                .get(glyph.metadata)
+                .and_then(|loaded| self.font_system.db().face(loaded.font.id()))
+            else {
+                continue;
+            };
+            let weight = face.weight.0;
+            let italic = face.style != cosmic_text::Style::Normal;
+            let chars = text
+                .get(glyph.start..glyph.end)
+                .unwrap_or_default()
+                .chars()
+                .filter(|&c| needs_fallback_font(c));
+            let index = match requests
+                .iter()
+                .position(|request| request.weight == weight && request.italic == italic)
+            {
+                Some(index) => index,
+                None => {
+                    requests.push(FallbackRequest {
+                        weight,
+                        italic,
+                        chars: Vec::new(),
+                    });
+                    requests.len() - 1
+                }
+            };
+            for c in chars {
+                if !requests[index].chars.contains(&c) {
+                    requests[index].chars.push(c);
+                }
+            }
+        }
+        requests.retain(|request| !request.chars.is_empty());
+        requests
+    }
+
+    /// Loads the font fontconfig picks for each request's characters. Returns
+    /// whether any font file was added to the database.
+    fn load_fallback_from_fontconfig(&mut self, requests: &[FallbackRequest]) -> bool {
+        let start = std::time::Instant::now();
+        let locale = self.font_system.locale().to_owned();
+        let before = self.loaded_font_paths.len();
+        let mut matched = Vec::new();
+        for request in requests {
+            let Some((path, family)) = fontconfig_fallback(request, &locale) else {
+                continue;
+            };
+            if self.loaded_font_paths.insert(path.clone()) {
+                let _ = self.font_system.db_mut().load_font_file(&path);
+            }
+            // Load the rest of the family too, so bold and light text find
+            // their own weights instead of the first one matched.
+            if let Some(family) = family
+                && self.loaded_families.insert(family.clone())
+            {
+                self.load_family_from_fontconfig(&family);
+            }
+            matched.push(path);
+        }
+        crate::platform::linux::profile_startup(&format!(
+            "fontconfig fallback {matched:?}: {} new files in {:.2}ms",
+            self.loaded_font_paths.len() - before,
+            start.elapsed().as_secs_f64() * 1000.0
+        ));
+        self.loaded_font_paths.len() > before
+    }
+
     fn ensure_system_fonts_loaded(&mut self) {
         if self.system_fonts_loaded {
             return;
@@ -474,46 +581,21 @@ impl CosmicTextSystemState {
             offs += run.len;
         }
 
-        let mut line = ShapeLine::new(
-            &mut self.font_system,
-            text,
-            &attrs_list,
-            cosmic_text::Shaping::Advanced,
-            4,
-        );
-        let mut layout_lines = Vec::with_capacity(1);
-        line.layout_to_buffer(
-            &mut self.scratch,
-            font_size.0,
-            None, // We do our own wrapping
-            cosmic_text::Wrap::None,
-            None,
-            &mut layout_lines,
-            None,
-        );
-        if !self.system_fonts_loaded
-            && layout_lines
-                .first()
-                .is_some_and(|l| l.glyphs.iter().any(|g| g.glyph_id == 0))
-        {
-            self.ensure_system_fonts_loaded();
-            line = ShapeLine::new(
-                &mut self.font_system,
-                text,
-                &attrs_list,
-                cosmic_text::Shaping::Advanced,
-                4,
-            );
-            layout_lines.clear();
-            line.layout_to_buffer(
-                &mut self.scratch,
-                font_size.0,
-                None,
-                cosmic_text::Wrap::None,
-                None,
-                &mut layout_lines,
-                None,
-            );
+        let mut layout_lines = self.shape_line(text, &attrs_list, font_size);
+        // A glyph id of 0 means no loaded font has the character. Ask
+        // fontconfig which font covers it, as `fc-match` would, and load only
+        // that file; scan every system font only when fontconfig cannot help.
+        let mut rounds = 0;
+        while !self.system_fonts_loaded {
+            let requests = self.missing_glyph_requests(text, &layout_lines);
+            if requests.is_empty() {
+                break;
+            }
+            rounds += 1;
+            if rounds > 4 || !self.load_fallback_from_fontconfig(&requests) {
+                self.ensure_system_fonts_loaded();
+            }
+            layout_lines = self.shape_line(text, &attrs_list, font_size);
         }
         let layout = layout_lines.first().unwrap();
 
@@ -684,4 +766,148 @@ fn face_info_into_properties(
 fn check_is_known_emoji_font(postscript_name: &str) -> bool {
     // TODO: Include other common emoji fonts
     postscript_name == "NotoColorEmoji"
+}
+
+struct FallbackRequest {
+    weight: u16,
+    italic: bool,
+    chars: Vec<char>,
+}
+
+/// Characters that never need a font of their own: controls, joiners and
+/// variation selectors shape as part of their neighbours.
+fn needs_fallback_font(c: char) -> bool {
+    !c.is_control()
+        && !c.is_whitespace()
+        && !matches!(c, '\u{200B}'..='\u{200F}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
+/// The fontconfig language for the characters, so the user's per-language
+/// font choices apply: Han characters are shared by Chinese, Japanese and
+/// Korean, and the locale decides between them.
+fn fallback_language(chars: &[char], locale: &str) -> Option<&'static str> {
+    let locale = locale.to_ascii_lowercase().replace('_', "-");
+    let has = |ranges: &[std::ops::RangeInclusive<u32>]| {
+        chars
+            .iter()
+            .any(|&c| ranges.iter().any(|range| range.contains(&(c as u32))))
+    };
+    if has(&[0x3040..=0x30FF, 0x31F0..=0x31FF]) {
+        return Some("ja");
+    }
+    if has(&[0x1100..=0x11FF, 0x3130..=0x318F, 0xAC00..=0xD7AF]) {
+        return Some("ko");
+    }
+    if !has(&[
+        0x2E80..=0x2FDF,
+        0x3000..=0x303F,
+        0x3400..=0x4DBF,
+        0x4E00..=0x9FFF,
+        0xF900..=0xFAFF,
+        0xFF00..=0xFFEF,
+        0x20000..=0x3FFFF,
+    ]) {
+        return None;
+    }
+    Some(if locale.starts_with("ja") {
+        "ja"
+    } else if locale.starts_with("ko") {
+        "ko"
+    } else if locale.starts_with("zh-tw") || locale.contains("hant") {
+        "zh-tw"
+    } else if locale.starts_with("zh-hk") || locale.starts_with("zh-mo") {
+        "zh-hk"
+    } else {
+        "zh-cn"
+    })
+}
+
+/// OpenType weights (100–900) on fontconfig's scale.
+fn fontconfig_weight(weight: u16) -> i32 {
+    match weight {
+        ..=150 => 0,
+        151..=250 => 40,
+        251..=325 => 50,
+        326..=375 => 75,
+        376..=450 => 80,
+        451..=550 => 100,
+        551..=650 => 180,
+        651..=750 => 200,
+        751..=850 => 205,
+        _ => 210,
+    }
+}
+
+/// The font file and family fontconfig matches for the characters, as
+/// `fc-match ':charset=…:lang=…:weight=…'` would.
+fn fontconfig_fallback(
+    request: &FallbackRequest,
+    locale: &str,
+) -> Option<(PathBuf, Option<String>)> {
+    use fontconfig_sys::{FcResultMatch, constants, statics::LIB_RESULT};
+    let fc = LIB_RESULT.as_ref().ok()?;
+    let language = fallback_language(&request.chars, locale)
+        .map(|language| std::ffi::CString::new(language).unwrap());
+    // SAFETY: every object created here is destroyed before returning, and
+    // the matched file name is copied out before its pattern is destroyed.
+    unsafe {
+        let pattern = (fc.FcPatternCreate)();
+        if pattern.is_null() {
+            return None;
+        }
+        let charset = (fc.FcCharSetCreate)();
+        if !charset.is_null() {
+            for &c in &request.chars {
+                (fc.FcCharSetAddChar)(charset, c as u32);
+            }
+            (fc.FcPatternAddCharSet)(pattern, constants::FC_CHARSET.as_ptr(), charset);
+            (fc.FcCharSetDestroy)(charset);
+        }
+        if let Some(language) = &language {
+            (fc.FcPatternAddString)(
+                pattern,
+                constants::FC_LANG.as_ptr(),
+                language.as_ptr().cast(),
+            );
+        }
+        (fc.FcPatternAddInteger)(
+            pattern,
+            constants::FC_WEIGHT.as_ptr(),
+            fontconfig_weight(request.weight),
+        );
+        (fc.FcPatternAddInteger)(
+            pattern,
+            constants::FC_SLANT.as_ptr(),
+            if request.italic {
+                constants::FC_SLANT_ITALIC
+            } else {
+                constants::FC_SLANT_ROMAN
+            },
+        );
+        (fc.FcConfigSubstitute)(
+            std::ptr::null_mut(),
+            pattern,
+            fontconfig_sys::FcMatchPattern,
+        );
+        (fc.FcDefaultSubstitute)(pattern);
+        let mut result = FcResultMatch;
+        let matched = (fc.FcFontMatch)(std::ptr::null_mut(), pattern, &mut result);
+        (fc.FcPatternDestroy)(pattern);
+        if matched.is_null() {
+            return None;
+        }
+        let string = |key: &std::ffi::CStr| {
+            let mut value = std::ptr::null_mut();
+            ((fc.FcPatternGetString)(matched, key.as_ptr(), 0, &mut value) == FcResultMatch
+                && !value.is_null())
+            .then(|| std::ffi::CStr::from_ptr(value.cast()).to_bytes().to_vec())
+        };
+        let path = string(constants::FC_FILE).map(|bytes| {
+            use std::os::unix::ffi::OsStringExt;
+            PathBuf::from(std::ffi::OsString::from_vec(bytes))
+        });
+        let family = string(constants::FC_FAMILY).and_then(|bytes| String::from_utf8(bytes).ok());
+        (fc.FcPatternDestroy)(matched);
+        Some((path?, family))
+    }
 }

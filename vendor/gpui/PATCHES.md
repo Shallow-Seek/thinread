@@ -19,9 +19,14 @@ real Wayland PNG offers and checks their decoded pixels against native exports.
 Startup: Wayland Vulkan device initialization now runs concurrently with
 display/keyboard setup. Cosmic Text starts with an empty font database instead
 of scanning every installed system font file on startup, loading requested font
-families on demand via fontconfig's binary cache and falling back to a full
-system font scan only when needed for missing Unicode fallback glyphs or font
-listing. Wayland cursor themes are loaded lazily only when server-side cursor
+families on demand via fontconfig's binary cache. When a line has characters no
+loaded font can draw, `layout_line` asks fontconfig for a font covering them
+(charset, weight, slant and a language derived from the script and locale, as
+`fc-match ':charset=…:lang=zh-cn'` would), loads only that file and shapes
+again, so the user's per-language font choices apply. A full system font scan
+happens only when fontconfig finds nothing new or for font listing. This
+dlopens libfontconfig through `yeslogic-fontconfig-sys`, already used by
+font-kit. Wayland cursor themes are loaded lazily only when server-side cursor
 shapes are unavailable. Wayland XKB compose tables are loaded lazily on first
 non-modifier key press instead of blocking initial window configuration.
 Wayland windows with xdg-decoration support start with server-side opaque

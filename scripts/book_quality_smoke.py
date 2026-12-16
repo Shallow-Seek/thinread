@@ -34,9 +34,9 @@ with tempfile.TemporaryDirectory(prefix='omapdf-quality-') as temporary:
         for ch in 'history':
             dispatch('hl.dsp.send_shortcut({window='+json.dumps(address)+',mods="",key='+json.dumps(ch)+'})');time.sleep(.06)
         capture('/tmp/omapdf-book-contents.png')
-        remote('settings');time.sleep(.4);capture('/tmp/omapdf-book-omarchy-font.png')
+        remote('settings');time.sleep(.4);capture('/tmp/omapdf-book-system-font.png')
         remote('quit');process.wait(timeout=5);assert process.returncode==0
-        print('PASS: original CC0 PDF fixture, page 30 native rendering, filtered nested contents, Omarchy-font settings, clean quit')
+        print('PASS: original CC0 PDF fixture, page 30 native rendering, filtered nested contents, system-font settings, clean quit')
     finally:
         if process.poll() is None:process.terminate();process.wait(timeout=5)
         if prior:dispatch('hl.dsp.focus({window='+json.dumps('address:'+prior)+'})')

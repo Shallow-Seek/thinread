@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify document palettes, live theme refresh and rounded/square dialog corners on Wayland."""
+"""Verify themed document colors, live preference reload and rounded/square dialog corners on Wayland."""
 import argparse,io,json,os,pathlib,subprocess,tempfile,time
 from PIL import Image
 parser=argparse.ArgumentParser();parser.add_argument('--binary',default='target/debug/thinread');args=parser.parse_args()
@@ -7,10 +7,10 @@ def hypr(*args):return subprocess.check_output(['hyprctl',*args],text=True)
 def dispatch(expr):return hypr('eval','hl.dispatch('+expr+')')
 prior=json.loads(hypr('activewindow','-j')).get('address');cursor=json.loads(hypr('cursorpos','-j'))
 with tempfile.TemporaryDirectory(prefix='omapdf-theme-') as temporary:
-    root=pathlib.Path(temporary);theme=root/'state/omarchy/current/theme/colors.toml';theme.parent.mkdir(parents=True)
+    root=pathlib.Path(temporary)
     env=dict(os.environ,XDG_STATE_HOME=str(root/'state'),XDG_CACHE_HOME=str(root/'cache'))
-    def palette(bg,fg):theme.write_text(f'background = "#101c2c"\ndark_background = "#{bg}"\nforeground = "#{fg}"\naccent = "#a090f0"\nlighter_background = "#20304c"\n')
-    palette('081020','e0c0a0');config=root/'config';config.mkdir();library=root/'library.json'
+    # The built-in palette: paper 0x1a1b26, ink 0xa9b1d6.
+    config=root/'config';config.mkdir();library=root/'library.json'
     (config/'prefs_user.config').write_text('document_theme 1\nrounded_corners 1\nmax_page_width 600\n')
     base=[args.binary,'--library',str(library),'--config',str(config)];log=open(root/'log','w+')
     process=subprocess.Popen(base+[str(pathlib.Path('examples/reading-lab.pdf').resolve())],env=env,stdout=log,stderr=subprocess.STDOUT)
@@ -34,14 +34,13 @@ with tempfile.TemporaryDirectory(prefix='omapdf-theme-') as temporary:
     try:
         wait(lambda:clients() and library.exists() and bool(json.loads(library.read_text()).get('documents')))
         address='address:'+clients()[0]['address'];dispatch('hl.dsp.focus({window='+json.dumps(address)+'})');time.sleep(.4)
-        wait(lambda:paper((8,16,32)) and themed_ink((224,192,160)))
+        wait(lambda:paper((26,27,38)) and themed_ink((169,177,214)))
         capture().save('/tmp/omapdf-themed.png')
         remote('toggle_dark_mode');wait(lambda:paper((255,255,255)))
         # A preference saved by another tab/window must update this reader too.
         preferences=config/'prefs_user.config'
         preferences.write_text(preferences.read_text().replace('document_theme 0','document_theme 1'))
-        wait(lambda:paper((8,16,32)))
-        palette('10220a','c0d0a0');wait(lambda:paper((16,34,10)) and themed_ink((192,208,160)))
+        wait(lambda:paper((26,27,38)))
         remote('set_preference document_theme 0;settings');time.sleep(.4)
         rounded=capture();width,height=rounded.size
         card_width=min(width-48,720);card_height=min(height-120,640)
@@ -56,4 +55,4 @@ with tempfile.TemporaryDirectory(prefix='omapdf-theme-') as temporary:
         if process.poll() is None:process.terminate();process.wait(timeout=5)
         dispatch('hl.dsp.cursor.move({x='+str(cursor['x'])+',y='+str(cursor['y'])+'})')
         if prior:dispatch('hl.dsp.focus({window='+json.dumps('address:'+prior)+'})')
-print('PASS: PDF page and ink palettes, reversible theme toggle, live palette/preference refresh, rounded/square corners')
+print('PASS: PDF page and ink palettes, reversible theme toggle, live preference refresh, rounded/square corners')

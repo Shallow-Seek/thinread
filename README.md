@@ -429,9 +429,9 @@ Omapdf's own releases and AUR package.
 ### Desktop and appearance
 
 - Native Wayland windows and GPU rendering through GPUI.
-- Live Omarchy palette and system monospace font integration, with built-in fallbacks.
-- Optional document colors that follow Omarchy’s paper and ink colors while
-  preserving embedded images and colored figures.
+- A built-in dark palette and the system monospace font (fontconfig), followed live.
+- Optional document colors that draw pages in the reader's paper and ink colors
+  while preserving embedded images and colored figures.
 - Compact icon toolbar, tooltips, rounded-corner preference and optional UI animations.
 - Searchable settings, editable preference/keybinding files and live configuration reload.
 - Automatic document reload that tolerates partial writes and atomic file replacement,

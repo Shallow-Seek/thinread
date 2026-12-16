@@ -66,8 +66,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "document_theme",
-        title: "Omarchy document colors",
-        description: "Use the active Omarchy paper and text colors in documents; preserve colored figures",
+        title: "Themed document colors",
+        description: "Draw documents in the reader's dark paper and text colors; preserve colored figures",
         section: "Appearance",
         kind: Kind::Toggle,
     },
@@ -259,7 +259,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "font_size",
         title: "Interface font size",
-        description: "Uses the active Omarchy monospace font",
+        description: "Uses the system monospace font (fontconfig)",
         section: "Appearance",
         kind: Kind::Number {
             min: 10.,

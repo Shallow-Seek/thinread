@@ -98,19 +98,6 @@ fn omapdf_preferences_roundtrip_preserves_unknown_options_and_comments() {
 }
 
 #[test]
-fn omarchy_palette_uses_named_theme_colors_and_ignores_invalid_values() {
-    use omapdf::appearance::Appearance;
-    let mut theme = Appearance::default();
-    theme.apply_colors("background = \"#060B1E\"\ndark_background = \"#040816\"\nforeground = \"#ffcead\"\naccent = \"#7d82d9\"\nlighter_background = \"#131a3a\"\nmuted = \"not-a-color\"\n");
-    assert_eq!(theme.panel, 0x060b1e);
-    assert_eq!(theme.background, 0x040816);
-    assert_eq!(theme.foreground, 0xffcead);
-    assert_eq!(theme.accent, 0x7d82d9);
-    assert_eq!(theme.border, 0x131a3a);
-    assert_eq!(theme.muted, Appearance::default().muted);
-}
-
-#[test]
 fn outline_and_links_from_poppler_metadata() {
     use omapdf::document::parse_metadata;
     let mut pages = parse_bbox(

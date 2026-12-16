@@ -1041,22 +1041,11 @@ impl Reader {
                         this.set_status(error);
                         cx.notify();
                     }
+                    // Only the font can change here (fontconfig's monospace
+                    // choice); the palette is built in.
                     if this.appearance != appearance {
-                        let palette_changed = this.appearance.background != appearance.background
-                            || this.appearance.foreground != appearance.foreground
-                            || this.appearance.accent != appearance.accent;
                         this.appearance = appearance;
                         cx.emit(TabChanged);
-                        if this.config.document_theme && palette_changed {
-                            this.rasterizer.set_palette(Some(DocumentTheme::new(
-                                this.appearance.background,
-                                this.appearance.foreground,
-                                this.appearance.accent,
-                            )));
-                            this.raster_tasks.clear();
-                            this.rasters_dirty = true;
-                            this.page_jump = None;
-                        }
                         if let Some(helper) = this.helper {
                             let theme = this.appearance.clone();
                             let _ = helper.update(cx, |helper, _, cx| {

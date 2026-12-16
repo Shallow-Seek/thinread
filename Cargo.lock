@@ -2450,6 +2450,7 @@ dependencies = [
  "x11-clipboard",
  "x11rb",
  "xkbcommon",
+ "yeslogic-fontconfig-sys",
  "zed-font-kit",
  "zed-scap",
  "zed-xim",
