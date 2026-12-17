@@ -293,10 +293,10 @@ pub fn description(command: &str) -> &'static str {
         "reload" => "Reload the current document.",
         "reload_config" => "Reload preferences and keybindings from configuration files.",
         "reset_preferences" => "Reset supported preferences while preserving unrelated settings.",
-        "reveal_in_file_manager" => "Show the open document file in the file manager.",
         "retry_imports" => {
             "Resolve retained import records after missing or moved documents become available."
         }
+        "reveal_in_file_manager" => "Show the open document file in the file manager.",
         "screen_down" => "Move the screen up/down.",
         "screen_up" => "Move the screen up/down.",
         "search" => "Search for a text in document.",
@@ -320,7 +320,7 @@ pub fn description(command: &str) -> &'static str {
         "toggle_fullscreen" => "Toggle fullscreen mode.",
         "toggle_highlight" => "Show or hide saved highlights in the reader.",
         "toggle_sidebar" => {
-            "Show or hide the sidebar with the table of contents or page thumbnails."
+            "Show or hide the sidebar, showing what it last showed: the table of contents or page thumbnails."
         }
         "toggle_smooth_scroll_mode" => {
             "Toggle smooth scroll mode. In this mode, scrolling is done smoothly."

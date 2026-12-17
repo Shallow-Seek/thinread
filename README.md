@@ -49,7 +49,8 @@ This README has two parts:
   search and selection and its bookmarks as the table of contents.
 - **A minimal interface.** No toolbar by default (the page number sits in the
   bottom-right corner); several tabs show as thin coloured marks on the left
-  edge; `t` opens a sidebar with the table of contents or page thumbnails; `W`
+  edge; `tc` and `tt` open a movable, resizable sidebar with the table of
+  contents or page thumbnails; `W`
   fits the width with the page's empty margins cropped, minimal and adjustable search window.
 
 
@@ -372,9 +373,11 @@ tabs in a column on the left.
 
 The toolbar is hidden by default; the page number then stays in the
 bottom-right corner. Run `toggle_toolbar` or turn on
-**Settings → Appearance → Toolbar** to show it. Press `t` to open the sidebar,
-and use the buttons at its top to switch between the table of contents and
-page thumbnails (`toggle_contents` and `toggle_thumbnails` do the same).
+**Settings → Appearance → Toolbar** to show it. Press `tc` for the table of
+contents or `tt` for page thumbnails: they open in a sidebar that floats over
+the page, and the same keys switch between them or close it (so do Escape
+after clicking the sidebar, and `toggle_sidebar`). Drag the strip along its
+top to move it, and its right edge, bottom edge or corner to resize it.
 
 ---
 

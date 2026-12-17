@@ -259,7 +259,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "sidebar_x",
         title: "Sidebar left",
-        description: "Pixels from the page area's left edge. Drag the middle of the sidebar's header to move it; double-click there to put it back",
+        description: "Pixels from the page area's left edge. Drag the strip along the sidebar's top to move it; double-click the strip to put it back",
         section: "Appearance",
         kind: Kind::Number {
             min: 0.,
@@ -270,7 +270,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "sidebar_y",
         title: "Sidebar top",
-        description: "Pixels from the page area's top edge. Drag the middle of the sidebar's header to move it; double-click there to put it back",
+        description: "Pixels from the page area's top edge. Drag the strip along the sidebar's top to move it; double-click the strip to put it back",
         section: "Appearance",
         kind: Kind::Number {
             min: 0.,

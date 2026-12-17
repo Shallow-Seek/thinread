@@ -403,8 +403,11 @@ const SIDEBAR_DEFAULT: f32 = 260.;
 /// The floating sidebar's gap to the window's edges and its least height.
 const SIDEBAR_GAP: f32 = 8.;
 const SIDEBAR_MIN_HEIGHT: f32 = 120.;
-/// The sidebar's header row, with its bottom border.
-const SIDEBAR_HEADER: f32 = 35.;
+/// The strip along the sidebar's top that moves it.
+const SIDEBAR_STRIP: f32 = 6.;
+/// Room beside a sidebar thumbnail, both sides together, including its
+/// 2 px highlight frame on each side.
+const THUMBNAIL_SIDES: f32 = 16.;
 
 /// A drag of a resizable edge, with where the pointer and the size were when
 /// it began.
@@ -7226,12 +7229,12 @@ impl Reader {
             .into_any_element()
     }
 
-    /// The sidebar: the table of contents or page thumbnails, chosen with the
-    /// buttons in its header. It floats over the pages' left side, so opening
-    /// it leaves the pages as they are, and stays until it is closed; a click
-    /// on it makes Escape close it. Its right edge, bottom edge and
-    /// bottom-right corner resize it, and a short table of contents keeps it
-    /// short.
+    /// The sidebar: the table of contents or page thumbnails, chosen with
+    /// `toggle_contents` and `toggle_thumbnails`. It floats over the pages, so
+    /// opening it leaves them as they are, and stays until it is closed; a
+    /// click on it makes Escape close it. The strip along its top moves it;
+    /// its right edge, bottom edge and bottom-right corner resize it, and a
+    /// short table of contents keeps it short.
     fn sidebar(
         &mut self,
         room_width: f32,
@@ -7262,134 +7265,41 @@ impl Reader {
         } else {
             room
         };
-        // Header, list and the 1 px border above and below.
-        let natural = SIDEBAR_HEADER + self.sidebar_body_height(width) + 2.;
-        let height = greatest.min(natural).max(SIDEBAR_MIN_HEIGHT).min(room);
+        // Strip, list and the 1 px border above and below. The least height
+        // only limits dragging: a short list keeps the sidebar shorter.
+        let natural = SIDEBAR_STRIP + self.sidebar_body_height(width) + 2.;
+        let height = greatest.min(natural).min(room);
         let body = match self.sidebar_mode {
             SidebarMode::Contents => self.sidebar_contents(width, cx),
             SidebarMode::Thumbnails => self.sidebar_thumbnails(width, window, cx),
         };
-        let button = |id: &'static str,
-                      label: &'static str,
-                      icon: &'static str,
-                      active: bool,
-                      command: &'static str,
-                      cx: &mut Context<Self>| {
-            let tooltip_theme = theme.clone();
-            let hover = theme.surface;
-            let color = if active { theme.accent } else { theme.muted };
-            div()
-                .id(id)
-                .size(px(26.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(self.corner_radius(4.))
-                .cursor_pointer()
-                .when(active, |v| v.bg(rgb(theme.selection)))
-                .hover(move |style| style.bg(rgb(hover)))
-                .child(svg().path(icon).size(px(15.)).text_color(rgb(color)))
-                .tooltip(move |_, cx| {
-                    cx.new(|_| crate::helper::Hint {
-                        label: label.into(),
-                        appearance: tooltip_theme.clone(),
-                    })
-                    .into()
-                })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.focus.focus(window);
-                    this.execute(command, window, cx);
-                    cx.notify();
-                }))
-        };
-        let contents = self.sidebar_mode == SidebarMode::Contents;
-        let foldable = contents
-            && !self.config.flat_toc
-            && self
-                .document
-                .as_ref()
-                .is_some_and(|doc| doc.outline.iter().any(|entry| entry.depth > 0));
-        let mut header = div()
-            .h(px(34.))
+        let strip_hover = theme.border;
+        // The strip along the top moves the sidebar; a double-click puts it back.
+        let strip = div()
+            .id("sidebar-move")
+            .h(px(SIDEBAR_STRIP))
+            .w_full()
             .flex_shrink_0()
-            .px_2()
-            .flex()
-            .items_center()
-            .gap_1()
-            .border_b_1()
-            .border_color(rgb(theme.border))
-            .child(button(
-                "sidebar-contents",
-                "Contents",
-                "icons/list-tree.svg",
-                contents,
-                "toggle_contents",
-                cx,
-            ))
-            .child(button(
-                "sidebar-thumbnails",
-                "Thumbnails",
-                "icons/gallery-vertical.svg",
-                !contents,
-                "toggle_thumbnails",
-                cx,
-            ))
-            .child(
-                // The empty middle moves the sidebar; a double-click puts it back.
-                div()
-                    .id("sidebar-move")
-                    .flex_1()
-                    .h_full()
-                    .cursor(CursorStyle::OpenHand)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.sidebar_focused = true;
-                            if event.click_count >= 2 {
-                                this.config.sidebar_x = SIDEBAR_GAP;
-                                this.config.sidebar_y = SIDEBAR_GAP;
-                                this.save_sidebar_layout();
-                            } else {
-                                this.edge_drag = Some(EdgeDrag::SidebarMove {
-                                    pointer: [
-                                        f32::from(event.position.x),
-                                        f32::from(event.position.y),
-                                    ],
-                                    start: [left, top],
-                                });
-                            }
-                            cx.notify();
-                        }),
-                    ),
+            .cursor(CursorStyle::OpenHand)
+            .hover(move |style| style.bg(rgb(strip_hover)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.sidebar_focused = true;
+                    if event.click_count >= 2 {
+                        this.config.sidebar_x = SIDEBAR_GAP;
+                        this.config.sidebar_y = SIDEBAR_GAP;
+                        this.save_sidebar_layout();
+                    } else {
+                        this.edge_drag = Some(EdgeDrag::SidebarMove {
+                            pointer: [f32::from(event.position.x), f32::from(event.position.y)],
+                            start: [left, top],
+                        });
+                    }
+                    cx.notify();
+                }),
             );
-        if foldable {
-            header = header
-                .child(button(
-                    "sidebar-collapse-all",
-                    "Collapse all",
-                    "icons/chevrons-up.svg",
-                    false,
-                    "collapse_toc",
-                    cx,
-                ))
-                .child(button(
-                    "sidebar-expand-all",
-                    "Expand all",
-                    "icons/chevrons-down.svg",
-                    false,
-                    "expand_toc",
-                    cx,
-                ));
-        }
-        let header = header.child(button(
-            "sidebar-close",
-            "Close sidebar · t",
-            "icons/x.svg",
-            false,
-            "toggle_sidebar",
-            cx,
-        ));
         let handle_hover = theme.border;
         let focused = self.sidebar_focused;
         let painted = self.sidebar_bounds.clone();
@@ -7460,7 +7370,7 @@ impl Reader {
                     cx.notify();
                 }
             }))
-            .child(header)
+            .child(strip)
             .child(body)
             .child(
                 canvas(
@@ -7510,7 +7420,7 @@ impl Reader {
                 visible.len() as f32 * 28. + 8.
             }
             SidebarMode::Thumbnails => {
-                let inner = (width - 2. - 40.).max(60.);
+                let inner = (width - 2. - THUMBNAIL_SIDES).max(60.);
                 let tallest = thumbnail_tallest(doc);
                 doc.pages.len() as f32 * (inner * tallest + 34.) + 8.
             }
@@ -7697,7 +7607,7 @@ impl Reader {
             self.thumbnail_look = Some(look);
         }
         // Every row has one height; pages are fitted into the tallest shape.
-        let inner = (width - 2. - 40.).max(60.);
+        let inner = (width - 2. - THUMBNAIL_SIDES).max(60.);
         let tallest = thumbnail_tallest(&doc);
         let row_height = inner * tallest + 34.;
         // Render in 64-pixel steps so small width changes reuse the images, and
@@ -8764,7 +8674,7 @@ impl Render for Reader {
                         .border_color(rgb(self.appearance.border))
                         .child(self.tool(
                             "contents-button",
-                            "Sidebar · t",
+                            "Sidebar",
                             "toggle_sidebar",
                             self.sidebar_open,
                             cx,

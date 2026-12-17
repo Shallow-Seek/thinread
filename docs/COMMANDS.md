@@ -132,7 +132,7 @@ These commands are available in the palette, keybindings and `--execute-command`
 | `toggle_dark_mode` | Switch between light/dark colorschemes. |
 | `toggle_fullscreen` | Toggle fullscreen mode. |
 | `toggle_highlight` | Show or hide saved highlights in the reader. |
-| `toggle_sidebar` | Show or hide the sidebar with the table of contents or page thumbnails. |
+| `toggle_sidebar` | Show or hide the sidebar, showing what it last showed: the table of contents or page thumbnails. |
 | `toggle_smooth_scroll_mode` | Toggle smooth scroll mode. In this mode, scrolling is done smoothly. |
 | `toggle_statusbar` | Toggle the statusbar at the bottom of the screen. |
 | `toggle_thumbnails` | Show page thumbnails in the sidebar, or close the sidebar if it already shows them. |

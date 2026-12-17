@@ -102,7 +102,7 @@
   "toggle_contents": "Show the table of contents in the sidebar, or close the sidebar if it already shows it.",
   "toggle_fullscreen": "Toggle fullscreen mode.",
   "toggle_highlight": "Show or hide saved highlights in the reader.",
-  "toggle_sidebar": "Show or hide the sidebar with the table of contents or page thumbnails.",
+  "toggle_sidebar": "Show or hide the sidebar, showing what it last showed: the table of contents or page thumbnails.",
   "toggle_statusbar": "Toggle the statusbar at the bottom of the screen.",
   "toggle_thumbnails": "Show page thumbnails in the sidebar, or close the sidebar if it already shows them.",
   "toggle_toolbar": "Show or hide the toolbar above the document.",

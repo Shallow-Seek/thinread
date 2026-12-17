@@ -11,7 +11,10 @@ dispatcher = source[source.index('        match name {'):source.index('\n    fn 
 commands = set()
 for arm in re.finditer(r'^\s*((?:"[a-z_]+"(?:\s*\|\s*)?)+)(?:\s+if[^=]+)?\s*=>', dispatcher, re.M):
     commands.update(re.findall(r'"([a-z_]+)"', arm.group(1)))
-commands = sorted(commands)
+# Sent by other Thinread processes, not typed: `thinread --lsp` uses
+# live_overlay to draw a live preview's newest paragraph.
+INTERNAL = {'live_overlay'}
+commands = sorted(commands - INTERNAL)
 descriptions = json.loads((root / 'assets/command_docs.json').read_text())
 missing = set(commands) - descriptions.keys()
 if missing:
