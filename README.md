@@ -377,9 +377,9 @@ The toolbar is hidden by default; the page number then stays in the
 bottom-right corner. Run `toggle_toolbar` or turn on
 **Settings → Appearance → Toolbar** to show it. Press `tc` for the table of
 contents or `tt` for page thumbnails: they open in a sidebar that floats over
-the page, and the same keys switch between them or close it (so do Escape
-after clicking the sidebar, and `toggle_sidebar`). Drag the strip along its
-top to move it, and its right edge, bottom edge or corner to resize it.
+the page, and the same keys switch between them or close it (so does Escape
+after clicking the sidebar). Drag the strip along its top to move it, and its
+right edge, bottom edge or corner to resize it.
 
 ---
 

@@ -129,7 +129,6 @@ pub const COMMANDS: &[&str] = &[
     "toggle_dark_mode",
     "toggle_fullscreen",
     "toggle_highlight",
-    "toggle_sidebar",
     "toggle_smooth_scroll_mode",
     "toggle_statusbar",
     "toggle_thumbnails",
@@ -323,9 +322,6 @@ pub fn description(command: &str) -> &'static str {
         "toggle_dark_mode" => "Switch between light/dark colorschemes.",
         "toggle_fullscreen" => "Toggle fullscreen mode.",
         "toggle_highlight" => "Show or hide saved highlights in the reader.",
-        "toggle_sidebar" => {
-            "Show or hide the sidebar, showing what it last showed: the table of contents or page thumbnails."
-        }
         "toggle_smooth_scroll_mode" => {
             "Toggle smooth scroll mode. In this mode, scrolling is done smoothly."
         }

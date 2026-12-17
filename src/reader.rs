@@ -273,7 +273,7 @@ pub struct Reader {
     sidebar_open: bool,
     sidebar_mode: SidebarMode,
     /// Width of the workspace's tab marks over the left edge, which the
-    /// sidebar and toolbar keep clear of.
+    /// toolbar keeps clear of and the sidebar cannot be moved over.
     mark_inset: f32,
     contents_scroll: UniformListScrollHandle,
     thumbnail_scroll: UniformListScrollHandle,
@@ -288,7 +288,8 @@ pub struct Reader {
     thumbnails: BTreeMap<usize, (u32, Arc<RenderImage>)>,
     thumbnail_tasks: BTreeMap<usize, (u32, Task<()>)>,
     thumbnail_look: Option<omapdf::raster::Look>,
-    /// A drag of the search box's bottom edge or the sidebar's right edge.
+    /// A drag of the search box's top edge, or of the sidebar's edges, corner
+    /// or top strip.
     edge_drag: Option<EdgeDrag>,
     /// Where the search box was last painted, so the wheel scrolls the
     /// document everywhere else.
@@ -420,7 +421,7 @@ const THUMBNAIL_EXTRA: f32 = THUMBNAIL_TOP + 4. + THUMBNAIL_LABEL_GAP + THUMBNAI
 /// it began.
 #[derive(Clone, Copy, PartialEq)]
 enum EdgeDrag {
-    /// The search box's bottom edge: pointer y and box height.
+    /// The search box's top edge: pointer y and box height.
     Search { pointer: f32, start: f32 },
     /// The sidebar's right edge, bottom edge or bottom-right corner: the
     /// pointer, the sidebar's width and height, and which of them change.
@@ -430,8 +431,8 @@ enum EdgeDrag {
         width: bool,
         height: bool,
     },
-    /// The sidebar's header, which moves it: the pointer and the sidebar's
-    /// left and top edges.
+    /// The strip along the sidebar's top, which moves it: the pointer and the
+    /// sidebar's left and top edges.
     SidebarMove { pointer: [f32; 2], start: [f32; 2] },
 }
 
@@ -4328,10 +4329,6 @@ impl Reader {
             "toggle_highlight" => self.show_highlights = !self.show_highlights,
             "toggle_statusbar" => self.show_statusbar = !self.show_statusbar,
             "toggle_toolbar" => self.show_toolbar = !self.show_toolbar,
-            "toggle_sidebar" => {
-                self.sidebar_open = !self.sidebar_open;
-                self.sidebar_focused = false;
-            }
             "toggle_contents" | "toggle_thumbnails" => {
                 let mode = if name == "toggle_contents" {
                     SidebarMode::Contents
@@ -6536,7 +6533,7 @@ impl Reader {
         let path = match command {
             "open_document" => "icons/folder-open.svg",
             "goto_toc" => "icons/book-open.svg",
-            "toggle_sidebar" => "icons/panel-left.svg",
+            "toggle_contents" => "icons/panel-left.svg",
             "collapse_toc" => "icons/chevrons-up.svg",
             "expand_toc" => "icons/chevrons-down.svg",
             "search" | "filter_settings" => "icons/search.svg",
@@ -8684,9 +8681,9 @@ impl Render for Reader {
                         .border_color(rgb(self.appearance.border))
                         .child(self.tool(
                             "contents-button",
-                            "Sidebar",
-                            "toggle_sidebar",
-                            self.sidebar_open,
+                            "Contents · tc",
+                            "toggle_contents",
+                            self.sidebar_open && self.sidebar_mode == SidebarMode::Contents,
                             cx,
                         ))
                         .child(self.tool(
