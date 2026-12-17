@@ -45,9 +45,43 @@ pub struct Hint {
     pub label: SharedString,
     pub appearance: omapdf::appearance::Appearance,
 }
+/// The widest a tooltip grows before its label wraps.
+const HINT_MAX_WIDTH: f32 = 420.;
+
 impl Render for Hint {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let font_size = px(12.);
+        let run = TextRun {
+            len: self.label.len(),
+            font: Font {
+                weight: FontWeight::MEDIUM,
+                ..font(self.appearance.font.clone())
+            },
+            color: Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        // Tooltips are laid out at their content's width, so a label only
+        // wraps inside a box of fixed width: give one to a label that would
+        // run wider than HINT_MAX_WIDTH. A path breaks after its slashes.
+        let wraps = self.label.lines().any(|line| {
+            window
+                .text_system()
+                .shape_line(
+                    SharedString::from(line.to_owned()),
+                    font_size,
+                    &[TextRun {
+                        len: line.len(),
+                        ..run.clone()
+                    }],
+                    None,
+                )
+                .width
+                > px(HINT_MAX_WIDTH)
+        });
         div()
+            .when(wraps, |hint| hint.w(px(HINT_MAX_WIDTH)))
             .px_2()
             .py_1()
             .rounded_sm()
@@ -55,7 +89,7 @@ impl Render for Hint {
             .text_color(rgb(self.appearance.foreground))
             .font_family(self.appearance.font.clone())
             .font_weight(FontWeight::MEDIUM)
-            .text_size(px(12.))
+            .text_size(font_size)
             .shadow_md()
             .child(self.label.clone())
     }
