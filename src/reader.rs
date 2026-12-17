@@ -287,6 +287,15 @@ pub struct Reader {
     sidebar_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// Where the thumbnail scrollbar's track was last painted.
     thumbnail_track: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// The item the arrow keys have chosen in the sidebar (a page, or an
+    /// outline entry), with the page being read when it was chosen: reading
+    /// on to another page starts the choice again from there.
+    sidebar_cursor: Option<(usize, usize)>,
+    /// When the thumbnail scrollbar last had a reason to show, the list's
+    /// offset then, and the timer that starts its fade.
+    thumbnail_bar_seen: Option<std::time::Instant>,
+    thumbnail_bar_offset: f32,
+    thumbnail_bar_wake: Option<(std::time::Instant, Task<()>)>,
     thumbnails: BTreeMap<usize, (u32, Arc<RenderImage>)>,
     thumbnail_tasks: BTreeMap<usize, (u32, Task<()>)>,
     thumbnail_look: Option<omapdf::raster::Look>,
@@ -420,10 +429,9 @@ const THUMBNAIL_LABEL: f32 = 14.;
 const THUMBNAIL_EXTRA: f32 = THUMBNAIL_TOP + 4. + THUMBNAIL_LABEL_GAP + THUMBNAIL_LABEL;
 /// Space between thumbnail columns.
 const THUMBNAIL_COLUMN_GAP: f32 = 8.;
-/// The thumbnail scrollbar, and the room kept for it at the list's right,
-/// inside the sidebar's resize edge.
+/// The thumbnail scrollbar's width. It is drawn over the thumbnails, inside
+/// the sidebar's resize edge, and only shows while it has a reason to.
 const THUMBNAIL_SCROLLBAR: f32 = 8.;
-const THUMBNAIL_SCROLL_ROOM: f32 = 14.;
 
 /// How sidebar thumbnails are laid out: as many columns of at least the
 /// least width as fit, each row as tall as the tallest page's shape needs.
@@ -437,9 +445,8 @@ struct ThumbnailGrid {
 }
 
 fn thumbnail_grid(pages: usize, tallest: f32, width: f32, least: f32) -> ThumbnailGrid {
-    // The frames' span: the list less its scrollbar room and the room at
-    // its left and right edges.
-    let span = (width - 2. - THUMBNAIL_SCROLL_ROOM - (THUMBNAIL_SIDES - 4.)).max(64.);
+    // The frames' span: the list less the room at its left and right edges.
+    let span = (width - 2. - (THUMBNAIL_SIDES - 4.)).max(64.);
     let columns = (((span + THUMBNAIL_COLUMN_GAP) / (least + 4. + THUMBNAIL_COLUMN_GAP)).floor()
         as usize)
         .max(1);
@@ -450,6 +457,24 @@ fn thumbnail_grid(pages: usize, tallest: f32, width: f32, least: f32) -> Thumbna
         rows: pages.div_ceil(columns),
         inner,
         row_height: inner * tallest + THUMBNAIL_EXTRA,
+    }
+}
+
+/// Scroll a list just enough to show a row: rows above the view come in at
+/// the top, rows below it at the bottom.
+fn keep_row_visible(
+    handle: &UniformListScrollHandle,
+    row: usize,
+    row_height: f32,
+    padding: f32,
+    view: f32,
+) {
+    let offset = -f32::from(handle.0.borrow().base_handle.offset().y);
+    let top = padding + row as f32 * row_height;
+    if top < offset {
+        handle.scroll_to_item(row, ScrollStrategy::Top);
+    } else if top + row_height > offset + view.max(row_height) {
+        handle.scroll_to_item(row, ScrollStrategy::Bottom);
     }
 }
 
@@ -948,6 +973,10 @@ impl Reader {
             sidebar_focused: false,
             sidebar_bounds: Default::default(),
             thumbnail_track: Default::default(),
+            sidebar_cursor: None,
+            thumbnail_bar_seen: None,
+            thumbnail_bar_offset: 0.,
+            thumbnail_bar_wake: None,
             thumbnails: BTreeMap::new(),
             thumbnail_tasks: BTreeMap::new(),
             thumbnail_look: None,
@@ -4384,9 +4413,9 @@ impl Reader {
                 };
                 self.sidebar_open = !(self.sidebar_open && self.sidebar_mode == mode);
                 self.sidebar_mode = mode;
-                if !self.sidebar_open {
-                    self.sidebar_focused = false;
-                }
+                // Opened, it takes the keys at once: arrows, Enter, Escape.
+                self.sidebar_focused = self.sidebar_open;
+                self.sidebar_cursor = None;
             }
             "set_status_string" => self.set_status(argument.into()),
             "synctex_forward" => self.synctex_forward(argument, cx),
@@ -4806,6 +4835,23 @@ impl Reader {
         {
             self.sidebar_open = false;
             self.sidebar_focused = false;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.sidebar_focused
+            && self.sidebar_open
+            && !self.region_mode
+            && self.prompt.is_none()
+            && self.panel.is_none()
+            && self.pending_unlock.is_none()
+            && !key.modifiers.control
+            && !key.modifiers.alt
+            && !key.modifiers.platform
+            && self.sidebar_key(&key.key, cx)
+        {
+            self.count.clear();
+            self.sequence.clear();
             cx.stop_propagation();
             cx.notify();
             return;
@@ -7415,6 +7461,11 @@ impl Reader {
                 }
             }))
             .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if this.thumbnail_bar_seen.is_none() && this.near_thumbnail_bar(event.position) {
+                    cx.notify();
+                }
+            }))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 if this.sidebar_focused && this.edge_drag.is_none() {
                     this.sidebar_focused = false;
@@ -7452,6 +7503,136 @@ impl Reader {
                     .size(px(12.)),
             )
             .into_any_element()
+    }
+
+    /// The sidebar item the arrow keys start from: the one they chose, unless
+    /// reading has since moved to another page, else what is being read.
+    fn sidebar_selection(&self) -> Option<usize> {
+        if let Some((item, page)) = self.sidebar_cursor
+            && page == self.page
+        {
+            return Some(item);
+        }
+        let doc = self.document.as_ref()?;
+        match self.sidebar_mode {
+            SidebarMode::Thumbnails => Some(self.page.min(doc.pages.len().checked_sub(1)?)),
+            SidebarMode::Contents => omapdf::outline::current(&doc.outline, self.page),
+        }
+    }
+
+    /// Height of the sidebar's list, from where the sidebar was last painted.
+    fn sidebar_list_height(&self) -> f32 {
+        self.sidebar_bounds.get().map_or(0., |bounds| {
+            f32::from(bounds.size.height) - SIDEBAR_STRIP - 2.
+        })
+    }
+
+    /// A key while the sidebar is focused: the arrows, Page Up, Page Down,
+    /// Home and End choose a thumbnail or heading, and Enter opens it. In the
+    /// table of contents Left and Right fold and unfold. Other keys go on to
+    /// the document.
+    fn sidebar_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if !matches!(
+            key,
+            "up" | "down" | "left" | "right" | "pageup" | "pagedown" | "home" | "end" | "enter"
+        ) {
+            return false;
+        }
+        let Some(doc) = self.document.clone() else {
+            return false;
+        };
+        let Some(selected) = self.sidebar_selection() else {
+            return true;
+        };
+        let height = self.sidebar_list_height();
+        match self.sidebar_mode {
+            SidebarMode::Thumbnails => {
+                let pages = doc.pages.len();
+                let width = self
+                    .sidebar_bounds
+                    .get()
+                    .map_or(0., |b| f32::from(b.size.width));
+                let grid = thumbnail_grid(
+                    pages,
+                    thumbnail_tallest(&doc),
+                    width,
+                    self.config.thumbnail_width,
+                );
+                let columns = grid.columns;
+                let screen = ((height / grid.row_height).floor() as usize).max(1) * columns;
+                let last = pages.saturating_sub(1);
+                let next = match key {
+                    "left" => selected.saturating_sub(1),
+                    "right" => (selected + 1).min(last),
+                    "up" => selected.checked_sub(columns).unwrap_or(selected),
+                    "down" if selected + columns <= last => selected + columns,
+                    "down" => selected,
+                    "pageup" => selected.saturating_sub(screen),
+                    "pagedown" => (selected + screen).min(last),
+                    "home" => 0,
+                    "end" => last,
+                    _ => {
+                        self.goto(selected, true, cx);
+                        return true;
+                    }
+                };
+                self.sidebar_cursor = Some((next, self.page));
+                keep_row_visible(
+                    &self.thumbnail_scroll,
+                    next / columns,
+                    grid.row_height,
+                    0.,
+                    height - 8.,
+                );
+            }
+            SidebarMode::Contents => {
+                let flat = self.config.flat_toc;
+                let visible =
+                    omapdf::outline::visible(&doc.outline, &self.collapsed_headings, "", flat);
+                let Some(shown) = omapdf::outline::shown(&doc.outline, &visible, selected) else {
+                    return true;
+                };
+                let Ok(row) = visible.binary_search(&shown) else {
+                    return true;
+                };
+                let last = visible.len().saturating_sub(1);
+                let screen = ((height / 28.).floor() as usize).max(1);
+                let children = |index: usize| {
+                    doc.outline
+                        .get(index + 1)
+                        .is_some_and(|next| next.depth > doc.outline[index].depth)
+                };
+                let next = match key {
+                    "up" => row.saturating_sub(1),
+                    "down" => (row + 1).min(last),
+                    "pageup" => row.saturating_sub(screen),
+                    "pagedown" => (row + screen).min(last),
+                    "home" => 0,
+                    "end" => last,
+                    "left" | "right" => {
+                        if !flat && children(shown) {
+                            if key == "left" {
+                                self.collapsed_headings.insert(shown);
+                            } else {
+                                self.collapsed_headings.remove(&shown);
+                            }
+                        }
+                        row
+                    }
+                    _ => {
+                        if let Some(current) = self.location() {
+                            self.history.push(current);
+                        }
+                        let location = self.heading_location(&doc, shown);
+                        self.restore(location, cx);
+                        return true;
+                    }
+                };
+                self.sidebar_cursor = Some((visible[next], self.page));
+                keep_row_visible(&self.contents_scroll, next, 28., 4., height - 8.);
+            }
+        }
+        true
     }
 
     /// How tall the sidebar's list would be with every row shown.
@@ -7511,6 +7692,11 @@ impl Reader {
             self.contents_scroll
                 .scroll_to_item(row, ScrollStrategy::Center);
         }
+        let chosen = self
+            .sidebar_focused
+            .then(|| self.sidebar_selection())
+            .flatten()
+            .and_then(|index| omapdf::outline::shown(&doc.outline, &visible, index));
         let count = visible.len();
         // GPUI only shortens text with an ellipsis when it knows the width up
         // front, so give titles an exact width: the row less its indent, fold
@@ -7567,6 +7753,12 @@ impl Reader {
                                 .hover(move |style| style.bg(rgb(hover)))
                                 .when(active, |v| {
                                     v.bg(rgb(theme.selection)).text_color(rgb(theme.accent))
+                                })
+                                .border_1()
+                                .border_color(if chosen == Some(index) {
+                                    rgb(theme.accent)
+                                } else {
+                                    rgba(0)
                                 })
                                 .child(
                                     div()
@@ -7632,6 +7824,7 @@ impl Reader {
                                         this.history.push(current);
                                     }
                                     this.restore(location.clone(), cx);
+                                    this.sidebar_cursor = Some((index, this.page));
                                     cx.notify();
                                 })),
                         )
@@ -7695,6 +7888,10 @@ impl Reader {
         } else {
             0xffffff
         };
+        let chosen = self
+            .sidebar_focused
+            .then(|| self.sidebar_selection())
+            .flatten();
         let list = uniform_list(
             "sidebar-thumbnails",
             rows,
@@ -7719,6 +7916,10 @@ impl Reader {
                                         .id(("sidebar-thumbnail", page))
                                         .w(px(inner + 4.))
                                         .h_full()
+                                        .rounded(px(4.))
+                                        .when(chosen == Some(page), |cell| {
+                                            cell.bg(rgb(theme.selection))
+                                        })
                                         .flex_shrink_0()
                                         .pt(px(THUMBNAIL_TOP))
                                         .flex()
@@ -7735,11 +7936,13 @@ impl Reader {
                                                 .rounded(px(3.))
                                                 .border_color(if active {
                                                     rgb(theme.accent)
+                                                } else if chosen == Some(page) {
+                                                    rgb(theme.foreground)
                                                 } else {
                                                     rgba(0)
                                                 })
                                                 .hover(move |style| {
-                                                    if active {
+                                                    if active || chosen == Some(page) {
                                                         style
                                                     } else {
                                                         style.border_color(rgb(hover))
@@ -7768,6 +7971,7 @@ impl Reader {
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.focus.focus(window);
                                             this.goto(page, true, cx);
+                                            this.sidebar_cursor = Some((page, this.page));
                                             cx.notify();
                                         })),
                                 )
@@ -7786,7 +7990,6 @@ impl Reader {
         .track_scroll(self.thumbnail_scroll.clone())
         .flex_1()
         .min_h_0()
-        .pr(px(THUMBNAIL_SCROLL_ROOM))
         .pb_2();
         div()
             .relative()
@@ -7795,13 +7998,14 @@ impl Reader {
             .flex()
             .flex_col()
             .child(list)
-            .child(self.thumbnail_scrollbar(cx))
+            .child(self.thumbnail_scrollbar(window, cx))
             .into_any_element()
     }
 
     /// The thumbnail list's scrollbar: drag its thumb, or press the track to
     /// bring the thumb there, to run through the pages quickly.
-    fn thumbnail_scrollbar(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn thumbnail_scrollbar(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let opacity = self.thumbnail_bar_opacity(window, cx);
         let (offset, range) = {
             let state = self.thumbnail_scroll.0.borrow();
             (
@@ -7841,7 +8045,7 @@ impl Reader {
                 .absolute()
                 .size_full(),
             )
-            .when_some(thumb, |track, (top, length)| {
+            .when_some(thumb.filter(|_| opacity > 0.), |track, (top, length)| {
                 track.child(
                     div()
                         .absolute()
@@ -7850,6 +8054,7 @@ impl Reader {
                         .top(px(top))
                         .h(px(length))
                         .rounded(px(THUMBNAIL_SCROLLBAR / 2.))
+                        .opacity(opacity)
                         .bg(rgb(color)),
                 )
             })
@@ -7876,6 +8081,69 @@ impl Reader {
                 }),
             )
             .into_any_element()
+    }
+
+    /// Whether the pointer is at the thumbnail list's right edge, where its
+    /// scrollbar shows.
+    fn near_thumbnail_bar(&self, position: Point<Pixels>) -> bool {
+        self.sidebar_open
+            && self.sidebar_mode == SidebarMode::Thumbnails
+            && self.thumbnail_track.get().is_some_and(|track| {
+                let (x, y) = (f32::from(position.x), f32::from(position.y));
+                let right = f32::from(track.right());
+                x >= right - 20.
+                    && x <= right + 5.
+                    && y >= f32::from(track.top())
+                    && y <= f32::from(track.bottom()) + 8.
+            })
+    }
+
+    /// The thumbnail scrollbar's opacity: shown while the list scrolls, the
+    /// pointer is at its edge or the bar is dragged, then faded out like the
+    /// page's scrollbar.
+    fn thumbnail_bar_opacity(&mut self, window: &Window, cx: &mut Context<Self>) -> f32 {
+        let now = std::time::Instant::now();
+        let offset = f32::from(self.thumbnail_scroll.0.borrow().base_handle.offset().y);
+        if offset != self.thumbnail_bar_offset {
+            self.thumbnail_bar_offset = offset;
+            self.thumbnail_bar_seen = Some(now);
+        }
+        if matches!(self.edge_drag, Some(EdgeDrag::ThumbnailScroll { .. }))
+            || self.near_thumbnail_bar(window.mouse_position())
+        {
+            self.thumbnail_bar_seen = Some(now);
+        }
+        let Some(seen) = self.thumbnail_bar_seen else {
+            return 0.;
+        };
+        let elapsed = now.duration_since(seen).as_secs_f32();
+        let opacity = flash_opacity(elapsed);
+        if opacity == 0. {
+            self.thumbnail_bar_seen = None;
+        } else if elapsed < FLASH_HOLD {
+            // Sleep until the fade starts rather than drawing every frame.
+            let fade = seen + std::time::Duration::from_secs_f32(FLASH_HOLD);
+            if self
+                .thumbnail_bar_wake
+                .as_ref()
+                .is_none_or(|(at, _)| *at > fade || fade.duration_since(*at).as_millis() > 100)
+            {
+                let executor = cx.background_executor().clone();
+                let delay = fade.saturating_duration_since(now);
+                let task = cx.spawn(async move |this, cx| {
+                    executor.timer(delay).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.thumbnail_bar_wake = None;
+                        cx.notify();
+                    });
+                });
+                self.thumbnail_bar_wake = Some((fade, task));
+            }
+        } else {
+            self.ui_animating = true;
+            self.request_scroll_frame(window, cx);
+        }
+        opacity
     }
 
     /// Scroll the thumbnails so the scrollbar's thumb, held `grab` pixels
@@ -9598,8 +9866,8 @@ mod keyboard_tests {
 mod chrome_tests {
     use super::{
         Config, SEARCH_COLLAPSED_HEIGHT, SEARCH_MIN_EXPANDED, THUMBNAIL_COLUMN_GAP,
-        THUMBNAIL_EXTRA, THUMBNAIL_SCROLL_ROOM, THUMBNAIL_SIDES, flash_opacity, scrollbar_thumb,
-        search_box_height, search_collapsed, tab_bar_height, thumbnail_grid,
+        THUMBNAIL_EXTRA, THUMBNAIL_SIDES, flash_opacity, scrollbar_thumb, search_box_height,
+        search_collapsed, tab_bar_height, thumbnail_grid,
     };
 
     #[test]
@@ -9613,7 +9881,7 @@ mod chrome_tests {
         let four = thumbnail_grid(10, 1.3, 760., 160.);
         assert_eq!((four.columns, four.rows), (4, 3));
         // Columns, gaps and frames fill the room beside the scrollbar.
-        let span = 760. - 2. - THUMBNAIL_SCROLL_ROOM - (THUMBNAIL_SIDES - 4.);
+        let span = 760. - 2. - (THUMBNAIL_SIDES - 4.);
         let used = 4. * (four.inner + 4.) + 3. * THUMBNAIL_COLUMN_GAP;
         assert!((used - span).abs() < 0.01);
         assert_eq!(four.row_height, four.inner * 1.3 + THUMBNAIL_EXTRA);

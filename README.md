@@ -380,8 +380,12 @@ contents or `tt` for page thumbnails: they open in a sidebar that floats over
 the page, and the same keys switch between them or close it (so does Escape
 after clicking the sidebar). Drag the strip along its top to move it, and its
 right edge, bottom edge or corner to resize it. A wide sidebar shows thumbnails
-in columns (`thumbnail_width` sets their least width), and the scrollbar beside
-them runs through the pages quickly: drag it, or press the track.
+in columns (`thumbnail_width` sets their least width). The sidebar opens with
+the keys: the arrows, Page Up, Page Down, Home and End choose a thumbnail or
+heading, Enter opens it, Left and Right fold the table of contents, and Escape
+closes it; a click on the page gives the keys back to the document. Its
+scrollbar shows at its right edge when the pointer comes near or the list
+scrolls: drag it, or press the track, to run through the pages.
 
 ---
 
