@@ -379,7 +379,9 @@ bottom-right corner. Run `toggle_toolbar` or turn on
 contents or `tt` for page thumbnails: they open in a sidebar that floats over
 the page, and the same keys switch between them or close it (so does Escape
 after clicking the sidebar). Drag the strip along its top to move it, and its
-right edge, bottom edge or corner to resize it.
+right edge, bottom edge or corner to resize it. A wide sidebar shows thumbnails
+in columns (`thumbnail_width` sets their least width), and the scrollbar beside
+them runs through the pages quickly: drag it, or press the track.
 
 ---
 

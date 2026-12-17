@@ -44,6 +44,9 @@ pub struct Config {
     /// Where the sidebar sits: its left and top edges' distance from the
     /// page area's top-left corner, in pixels.
     pub sidebar_x: f32,
+    /// The least width of a sidebar thumbnail; a wider sidebar fits more
+    /// columns of them.
+    pub thumbnail_width: f32,
     pub sidebar_y: f32,
     pub search_height: f32,
     pub highlights: bool,
@@ -97,6 +100,7 @@ impl Default for Config {
             sidebar_width: 260.,
             sidebar_height: 0.,
             sidebar_x: 8.,
+            thumbnail_width: 160.,
             sidebar_y: 8.,
             search_height: 400.,
             highlights: true,
@@ -225,6 +229,7 @@ impl Config {
             "sidebar_width" => self.sidebar_width = numeric(160., 600.)?,
             "sidebar_height" => self.sidebar_height = numeric(0., 4000.)?,
             "sidebar_x" => self.sidebar_x = numeric(0., 10000.)?,
+            "thumbnail_width" => self.thumbnail_width = numeric(60., 1000.)?,
             "sidebar_y" => self.sidebar_y = numeric(0., 10000.)?,
             "search_height" => self.search_height = numeric(0., 4000.)?,
             "show_highlights" => self.highlights = boolean()?,

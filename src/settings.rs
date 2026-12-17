@@ -250,6 +250,17 @@ pub const SETTINGS: &[Setting] = &[
         },
     },
     Setting {
+        key: "thumbnail_width",
+        title: "Thumbnail width",
+        description: "Least width of a sidebar thumbnail in pixels. A sidebar wide enough for two or more shows them in columns",
+        section: "Appearance",
+        kind: Kind::Number {
+            min: 60.,
+            max: 1000.,
+            step: 20.,
+        },
+    },
+    Setting {
         key: "sidebar_x",
         title: "Sidebar left",
         description: "Pixels from the page area's left edge. Drag the strip along the sidebar's top to move it; double-click the strip to put it back",

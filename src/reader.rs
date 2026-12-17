@@ -285,6 +285,8 @@ pub struct Reader {
     /// Where the sidebar was last painted, so the wheel scrolls it there and
     /// the document everywhere else.
     sidebar_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// Where the thumbnail scrollbar's track was last painted.
+    thumbnail_track: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     thumbnails: BTreeMap<usize, (u32, Arc<RenderImage>)>,
     thumbnail_tasks: BTreeMap<usize, (u32, Task<()>)>,
     thumbnail_look: Option<omapdf::raster::Look>,
@@ -416,6 +418,47 @@ const THUMBNAIL_TOP: f32 = 3.;
 const THUMBNAIL_LABEL_GAP: f32 = 1.;
 const THUMBNAIL_LABEL: f32 = 14.;
 const THUMBNAIL_EXTRA: f32 = THUMBNAIL_TOP + 4. + THUMBNAIL_LABEL_GAP + THUMBNAIL_LABEL;
+/// Space between thumbnail columns.
+const THUMBNAIL_COLUMN_GAP: f32 = 8.;
+/// The thumbnail scrollbar, and the room kept for it at the list's right,
+/// inside the sidebar's resize edge.
+const THUMBNAIL_SCROLLBAR: f32 = 8.;
+const THUMBNAIL_SCROLL_ROOM: f32 = 14.;
+
+/// How sidebar thumbnails are laid out: as many columns of at least the
+/// least width as fit, each row as tall as the tallest page's shape needs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ThumbnailGrid {
+    columns: usize,
+    rows: usize,
+    /// Width of each page image.
+    inner: f32,
+    row_height: f32,
+}
+
+fn thumbnail_grid(pages: usize, tallest: f32, width: f32, least: f32) -> ThumbnailGrid {
+    // The frames' span: the list less its scrollbar room and the room at
+    // its left and right edges.
+    let span = (width - 2. - THUMBNAIL_SCROLL_ROOM - (THUMBNAIL_SIDES - 4.)).max(64.);
+    let columns = (((span + THUMBNAIL_COLUMN_GAP) / (least + 4. + THUMBNAIL_COLUMN_GAP)).floor()
+        as usize)
+        .max(1);
+    let frame = (span - THUMBNAIL_COLUMN_GAP * (columns - 1) as f32) / columns as f32;
+    let inner = (frame - 4.).max(56.);
+    ThumbnailGrid {
+        columns,
+        rows: pages.div_ceil(columns),
+        inner,
+        row_height: inner * tallest + THUMBNAIL_EXTRA,
+    }
+}
+
+/// The scrollbar thumb's length for a track and the list's scroll range.
+fn scrollbar_thumb(track: f32, range: f32) -> f32 {
+    (track * track / (track + range).max(1.))
+        .max(24.)
+        .min(track)
+}
 
 /// A drag of a resizable edge, with where the pointer and the size were when
 /// it began.
@@ -434,6 +477,8 @@ enum EdgeDrag {
     /// The strip along the sidebar's top, which moves it: the pointer and the
     /// sidebar's left and top edges.
     SidebarMove { pointer: [f32; 2], start: [f32; 2] },
+    /// The thumbnail scrollbar's thumb: where in it the pointer holds it.
+    ThumbnailScroll { grab: f32 },
 }
 
 const SEARCH_FIELD_HEIGHT: f32 = 34.;
@@ -902,6 +947,7 @@ impl Reader {
             sidebar_followed: None,
             sidebar_focused: false,
             sidebar_bounds: Default::default(),
+            thumbnail_track: Default::default(),
             thumbnails: BTreeMap::new(),
             thumbnail_tasks: BTreeMap::new(),
             thumbnail_look: None,
@@ -7425,9 +7471,13 @@ impl Reader {
                 visible.len() as f32 * 28. + 8.
             }
             SidebarMode::Thumbnails => {
-                let inner = (width - 2. - THUMBNAIL_SIDES).max(60.);
-                let tallest = thumbnail_tallest(doc);
-                doc.pages.len() as f32 * (inner * tallest + THUMBNAIL_EXTRA) + 8.
+                let grid = thumbnail_grid(
+                    doc.pages.len(),
+                    thumbnail_tallest(doc),
+                    width,
+                    self.config.thumbnail_width,
+                );
+                grid.rows as f32 * grid.row_height + 8.
             }
         }
     }
@@ -7612,9 +7662,14 @@ impl Reader {
             self.thumbnail_look = Some(look);
         }
         // Every row has one height; pages are fitted into the tallest shape.
-        let inner = (width - 2. - THUMBNAIL_SIDES).max(60.);
         let tallest = thumbnail_tallest(&doc);
-        let row_height = inner * tallest + THUMBNAIL_EXTRA;
+        let pages = doc.pages.len();
+        let ThumbnailGrid {
+            columns,
+            rows,
+            inner,
+            row_height,
+        } = thumbnail_grid(pages, tallest, width, self.config.thumbnail_width);
         // Render in 64-pixel steps so small width changes reuse the images, and
         // keep the current images (stretched) while the sidebar edge is dragged.
         let wanted =
@@ -7631,7 +7686,7 @@ impl Reader {
         if self.sidebar_followed != Some((SidebarMode::Thumbnails, current)) {
             self.sidebar_followed = Some((SidebarMode::Thumbnails, current));
             self.thumbnail_scroll
-                .scroll_to_item(current, ScrollStrategy::Center);
+                .scroll_to_item(current / columns, ScrollStrategy::Center);
         }
         let paper = if self.config.document_theme {
             self.appearance.background
@@ -7640,77 +7695,90 @@ impl Reader {
         } else {
             0xffffff
         };
-        uniform_list(
+        let list = uniform_list(
             "sidebar-thumbnails",
-            doc.pages.len(),
+            rows,
             cx.processor(move |this, range: Range<usize>, _, cx| {
-                this.request_thumbnails(&doc, range.clone(), raster_width, cx);
+                let first = range.start * columns;
+                let last = (range.end * columns).min(pages);
+                this.request_thumbnails(&doc, first..last, raster_width, cx);
                 let theme = this.appearance.clone();
                 range
-                    .filter_map(|page| {
-                        let size = doc.pages.get(page)?;
-                        let height = inner * (size.height / size.width.max(1.)).min(tallest);
-                        let image = this.thumbnails.get(&page).map(|(_, image)| image.clone());
-                        let active = page == current;
-                        let hover = theme.surface;
-                        Some(
-                            div()
-                                .id(("sidebar-thumbnail", page))
-                                .h(px(row_height))
-                                .w_full()
-                                .pt(px(THUMBNAIL_TOP))
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .gap(px(THUMBNAIL_LABEL_GAP))
-                                .cursor_pointer()
-                                .child(
+                    .map(|row| {
+                        let cells =
+                            (row * columns..((row + 1) * columns).min(pages)).filter_map(|page| {
+                                let size = doc.pages.get(page)?;
+                                let height =
+                                    inner * (size.height / size.width.max(1.)).min(tallest);
+                                let image =
+                                    this.thumbnails.get(&page).map(|(_, image)| image.clone());
+                                let active = page == current;
+                                let hover = theme.surface;
+                                Some(
                                     div()
+                                        .id(("sidebar-thumbnail", page))
                                         .w(px(inner + 4.))
-                                        .h(px(height + 4.))
+                                        .h_full()
                                         .flex_shrink_0()
-                                        .border_2()
-                                        .rounded(px(3.))
-                                        .border_color(if active {
-                                            rgb(theme.accent)
-                                        } else {
-                                            rgba(0)
-                                        })
-                                        .hover(move |style| {
-                                            if active {
-                                                style
-                                            } else {
-                                                style.border_color(rgb(hover))
-                                            }
-                                        })
+                                        .pt(px(THUMBNAIL_TOP))
+                                        .flex()
+                                        .flex_col()
+                                        .items_center()
+                                        .gap(px(THUMBNAIL_LABEL_GAP))
+                                        .cursor_pointer()
                                         .child(
                                             div()
-                                                .size_full()
-                                                .bg(rgb(paper))
-                                                .when_some(image, |frame, image| {
-                                                    frame.child(img(image).size_full())
-                                                }),
-                                        ),
+                                                .w(px(inner + 4.))
+                                                .h(px(height + 4.))
+                                                .flex_shrink_0()
+                                                .border_2()
+                                                .rounded(px(3.))
+                                                .border_color(if active {
+                                                    rgb(theme.accent)
+                                                } else {
+                                                    rgba(0)
+                                                })
+                                                .hover(move |style| {
+                                                    if active {
+                                                        style
+                                                    } else {
+                                                        style.border_color(rgb(hover))
+                                                    }
+                                                })
+                                                .child(div().size_full().bg(rgb(paper)).when_some(
+                                                    image,
+                                                    |frame, image| {
+                                                        frame.child(img(image).size_full())
+                                                    },
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .h(px(THUMBNAIL_LABEL))
+                                                .flex_shrink_0()
+                                                .text_xs()
+                                                .line_height(px(THUMBNAIL_LABEL))
+                                                .text_color(rgb(if active {
+                                                    theme.accent
+                                                } else {
+                                                    theme.muted
+                                                }))
+                                                .child((page + 1).to_string()),
+                                        )
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.focus.focus(window);
+                                            this.goto(page, true, cx);
+                                            cx.notify();
+                                        })),
                                 )
-                                .child(
-                                    div()
-                                        .h(px(THUMBNAIL_LABEL))
-                                        .flex_shrink_0()
-                                        .text_xs()
-                                        .line_height(px(THUMBNAIL_LABEL))
-                                        .text_color(rgb(if active {
-                                            theme.accent
-                                        } else {
-                                            theme.muted
-                                        }))
-                                        .child((page + 1).to_string()),
-                                )
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.focus.focus(window);
-                                    this.goto(page, true, cx);
-                                    cx.notify();
-                                })),
-                        )
+                            });
+                        div()
+                            .h(px(row_height))
+                            .w_full()
+                            .flex()
+                            .justify_center()
+                            .gap(px(THUMBNAIL_COLUMN_GAP))
+                            .children(cells)
                     })
                     .collect::<Vec<_>>()
             }),
@@ -7718,8 +7786,117 @@ impl Reader {
         .track_scroll(self.thumbnail_scroll.clone())
         .flex_1()
         .min_h_0()
-        .pb_2()
-        .into_any_element()
+        .pr(px(THUMBNAIL_SCROLL_ROOM))
+        .pb_2();
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(list)
+            .child(self.thumbnail_scrollbar(cx))
+            .into_any_element()
+    }
+
+    /// The thumbnail list's scrollbar: drag its thumb, or press the track to
+    /// bring the thumb there, to run through the pages quickly.
+    fn thumbnail_scrollbar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (offset, range) = {
+            let state = self.thumbnail_scroll.0.borrow();
+            (
+                -f32::from(state.base_handle.offset().y),
+                f32::from(state.base_handle.max_offset().height),
+            )
+        };
+        let painted = self.thumbnail_track.clone();
+        let thumb = self
+            .thumbnail_track
+            .get()
+            .filter(|_| range > 0.)
+            .map(|track| {
+                let height = f32::from(track.size.height);
+                let length = scrollbar_thumb(height, range);
+                let top = (offset / range).clamp(0., 1.) * (height - length);
+                (top, length)
+            });
+        let theme = &self.appearance;
+        let color = if matches!(self.edge_drag, Some(EdgeDrag::ThumbnailScroll { .. })) {
+            theme.accent
+        } else {
+            theme.muted
+        };
+        div()
+            .id("thumbnail-scrollbar")
+            .absolute()
+            .top_0()
+            .bottom(px(8.))
+            .right(px(5.))
+            .w(px(THUMBNAIL_SCROLLBAR))
+            .child(
+                canvas(
+                    move |bounds, _, _| painted.set(Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .when_some(thumb, |track, (top, length)| {
+                track.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .w_full()
+                        .top(px(top))
+                        .h(px(length))
+                        .rounded(px(THUMBNAIL_SCROLLBAR / 2.))
+                        .bg(rgb(color)),
+                )
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.sidebar_focused = true;
+                    let y = f32::from(event.position.y);
+                    let grab = match (this.thumbnail_track.get(), thumb) {
+                        (Some(track), Some((top, length))) => {
+                            let inside = y - f32::from(track.origin.y) - top;
+                            if (0. ..=length).contains(&inside) {
+                                inside
+                            } else {
+                                length / 2.
+                            }
+                        }
+                        _ => return,
+                    };
+                    this.edge_drag = Some(EdgeDrag::ThumbnailScroll { grab });
+                    this.scrub_thumbnails(y, grab);
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// Scroll the thumbnails so the scrollbar's thumb, held `grab` pixels
+    /// below its top, sits under the pointer.
+    fn scrub_thumbnails(&mut self, y: f32, grab: f32) {
+        let Some(track) = self.thumbnail_track.get() else {
+            return;
+        };
+        let state = self.thumbnail_scroll.0.borrow();
+        let range = f32::from(state.base_handle.max_offset().height);
+        if range <= 0. {
+            return;
+        }
+        let height = f32::from(track.size.height);
+        let length = scrollbar_thumb(height, range);
+        let top = y - f32::from(track.origin.y) - grab;
+        let fraction = (top / (height - length).max(1.)).clamp(0., 1.);
+        let x = state.base_handle.offset().x;
+        state
+            .base_handle
+            .set_offset(point(x, px(-fraction * range)));
     }
 
     /// Render thumbnails for the rows on screen, newest request first, and
@@ -7731,7 +7908,9 @@ impl Reader {
         width: u32,
         cx: &mut Context<Self>,
     ) {
-        let keep = range.start.saturating_sub(12)..range.end + 12;
+        // Keep a screenful of images either side, so scrolling back is instant.
+        let margin = range.len().max(12);
+        let keep = range.start.saturating_sub(margin)..range.end + margin;
         self.thumbnail_tasks
             .retain(|page, (w, _)| range.contains(page) && *w == width);
         self.thumbnails
@@ -7893,6 +8072,9 @@ impl Reader {
                 self.config.sidebar_y = (start[1] + f32::from(position.y) - pointer[1])
                     .clamp(0., (height - SIDEBAR_MIN_HEIGHT).max(0.));
             }
+            Some(EdgeDrag::ThumbnailScroll { grab }) => {
+                self.scrub_thumbnails(f32::from(position.y), grab)
+            }
             None => {}
         }
     }
@@ -7903,6 +8085,7 @@ impl Reader {
             Some(EdgeDrag::Sidebar { .. } | EdgeDrag::SidebarMove { .. }) => {
                 self.save_sidebar_layout()
             }
+            Some(EdgeDrag::ThumbnailScroll { .. }) => {}
             None => {}
         }
     }
@@ -7950,6 +8133,7 @@ impl Reader {
                         EdgeDrag::Sidebar { height: true, .. } => CursorStyle::ResizeUpDown,
                         EdgeDrag::Sidebar { .. } => CursorStyle::ResizeLeftRight,
                         EdgeDrag::SidebarMove { .. } => CursorStyle::ClosedHand,
+                        EdgeDrag::ThumbnailScroll { .. } => CursorStyle::Arrow,
                     });
                     let moved = reader.clone();
                     window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
@@ -9413,9 +9597,34 @@ mod keyboard_tests {
 #[cfg(test)]
 mod chrome_tests {
     use super::{
-        Config, SEARCH_COLLAPSED_HEIGHT, SEARCH_MIN_EXPANDED, flash_opacity, search_box_height,
-        search_collapsed, tab_bar_height,
+        Config, SEARCH_COLLAPSED_HEIGHT, SEARCH_MIN_EXPANDED, THUMBNAIL_COLUMN_GAP,
+        THUMBNAIL_EXTRA, THUMBNAIL_SCROLL_ROOM, THUMBNAIL_SIDES, flash_opacity, scrollbar_thumb,
+        search_box_height, search_collapsed, tab_bar_height, thumbnail_grid,
     };
+
+    #[test]
+    fn thumbnails_fill_columns_as_the_sidebar_widens() {
+        // The default sidebar holds one 160 px thumbnail; wider ones hold more.
+        let narrow = thumbnail_grid(10, 1.3, 260., 160.);
+        assert_eq!((narrow.columns, narrow.rows), (1, 10));
+        let two = thumbnail_grid(10, 1.3, 400., 160.);
+        assert_eq!((two.columns, two.rows), (2, 5));
+        assert!(two.inner >= 160.);
+        let four = thumbnail_grid(10, 1.3, 760., 160.);
+        assert_eq!((four.columns, four.rows), (4, 3));
+        // Columns, gaps and frames fill the room beside the scrollbar.
+        let span = 760. - 2. - THUMBNAIL_SCROLL_ROOM - (THUMBNAIL_SIDES - 4.);
+        let used = 4. * (four.inner + 4.) + 3. * THUMBNAIL_COLUMN_GAP;
+        assert!((used - span).abs() < 0.01);
+        assert_eq!(four.row_height, four.inner * 1.3 + THUMBNAIL_EXTRA);
+    }
+
+    #[test]
+    fn scrollbar_thumb_shrinks_with_the_list_but_stays_grabbable() {
+        assert_eq!(scrollbar_thumb(400., 400.), 200.);
+        assert_eq!(scrollbar_thumb(400., 1_000_000.), 24.);
+        assert_eq!(scrollbar_thumb(20., 100.), 20.);
+    }
 
     #[test]
     fn search_box_shrinks_to_one_line() {
