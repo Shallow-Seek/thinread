@@ -448,8 +448,9 @@ const SEARCH_DEFAULT_HEIGHT: f32 = 400.;
 /// A saved search height below the midpoint between one line and two result
 /// rows shows only the input line.
 /// A search result with some context: the text, where the match starts in
-/// it and how long the match is, in bytes. Context is counted in characters
-/// so a line of Chinese, one word per character, gets as much as English.
+/// it and how long the match is, in bytes. Context is counted in characters,
+/// not words, so Chinese, one word per character, gets as much as English;
+/// the row clips what does not fit.
 fn search_snippet(
     words: &[omapdf::document::Word],
     start: usize,
@@ -459,13 +460,13 @@ fn search_snippet(
     let text = |range: Range<usize>| join_words(words[range].iter().map(|w| w.text.as_str()));
     let mut first = start;
     let mut length = 0;
-    while first > 0 && length < 24 && start - first < 8 {
+    while first > 0 && length < 24 {
         first -= 1;
         length += words[first].text.chars().count();
     }
     let mut last = end;
     length = 0;
-    while last < words.len() && length < 72 && last - end < 16 {
+    while last < words.len() && length < 240 {
         length += words[last].text.chars().count();
         last += 1;
     }
