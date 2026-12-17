@@ -8021,6 +8021,27 @@ impl Render for Reader {
         } else {
             self.zoom_transition = None;
         }
+        // The page width changed without a zoom (the sidebar opened or closed,
+        // the window was resized): keep the spot at the top of the view where
+        // it is. The scroll offset is in pixels, so narrower pages would
+        // otherwise carry the reader many pages further on.
+        if width != self.display_width
+            && self.display_width > 1.
+            && self.zoom_anchor.is_none()
+            && self.pinch_zoom.is_none()
+            && self.pending_offset.is_none()
+        {
+            let offset = self.scroll.offset();
+            self.zoom_anchor = self.geometry.as_ref().and_then(|layout| {
+                omapdf::zoom::Anchor::capture(
+                    layout,
+                    [0., 0.],
+                    [f32::from(offset.x), f32::from(offset.y)],
+                    self.canvas_inset,
+                    self.page,
+                )
+            });
+        }
         let insets = self.tab_insets();
         self.viewport_origin = [
             f32::from(insets.width) + self.sidebar_width(),
