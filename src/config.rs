@@ -24,7 +24,6 @@ pub struct Config {
     pub render_sharpness: f32,
     pub animations: bool,
     pub rounded_corners: bool,
-    pub horizontal_tabs: bool,
     pub page_separators: bool,
     pub scrollbar: bool,
     pub document_theme: bool,
@@ -82,7 +81,6 @@ impl Default for Config {
             render_sharpness: 0.,
             animations: true,
             rounded_corners: true,
-            horizontal_tabs: true,
             page_separators: false,
             scrollbar: false,
             document_theme: false,
@@ -193,7 +191,6 @@ impl Config {
             }
         };
         match key {
-            "horizontal_tabs" => self.horizontal_tabs = boolean()?,
             "page_layout" => self.layout = crate::layout::LayoutMode::parse(value)?,
             "dark_mode" | "default_dark_mode" => self.dark = boolean()?,
             "move_amount" => self.move_amount = numeric(1., 1000.)?,

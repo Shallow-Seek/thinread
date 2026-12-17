@@ -601,15 +601,13 @@ fn thumbnail_tallest(doc: &Document) -> f32 {
         .min(2.)
 }
 
-/// Space the workspace's tabs take from a reader: a bar on top, a column on
-/// the left, or nothing when tabs are marks drawn over the left edge.
-fn tab_insets(config: &Config) -> (f32, f32) {
-    if !config.horizontal_tabs {
-        (crate::workspace::TAB_SIDEBAR_WIDTH, 0.)
-    } else if config.tab_indicators {
-        (0., 0.)
+/// Space the workspace's tabs take from a reader: a bar on top, or nothing
+/// when tabs are marks drawn over the left edge.
+fn tab_bar_height(config: &Config) -> f32 {
+    if config.tab_indicators {
+        0.
     } else {
-        (0., crate::workspace::TAB_BAR_HEIGHT)
+        crate::workspace::TAB_BAR_HEIGHT
     }
 }
 
@@ -622,9 +620,9 @@ fn estimate_initial_raster_width(
     saved_span: Option<[f32; 2]>,
 ) -> u32 {
     let hint = load_viewport_hint();
-    let (tab_w, tab_h) = tab_insets(config);
+    let tab_h = tab_bar_height(config);
     let toolbar = if config.toolbar { TOOLBAR_HEIGHT } else { 0. };
-    let viewport_width = (hint.width - tab_w).max(150.);
+    let viewport_width = hint.width.max(150.);
     let viewport_height = (hint.height - tab_h - toolbar).max(100.);
     let padding = config.page_padding;
     let available = (viewport_width - padding * 2.).max(150.);
@@ -1426,10 +1424,6 @@ impl Reader {
         self.startup_commands.extend(request.commands);
     }
 
-    pub fn horizontal_tabs(&self) -> bool {
-        self.config.horizontal_tabs
-    }
-
     pub fn tab_indicators(&self) -> bool {
         self.config.tab_indicators
     }
@@ -1442,8 +1436,7 @@ impl Reader {
     }
 
     fn tab_insets(&self) -> Size<Pixels> {
-        let (width, height) = tab_insets(&self.config);
-        size(px(width), px(height))
+        size(px(0.), px(tab_bar_height(&self.config)))
     }
 
     /// Whether a window position falls on the open sidebar.
@@ -1495,6 +1488,12 @@ impl Reader {
                     .into_owned()
             })
             .unwrap_or_else(|| "New document".into())
+    }
+
+    /// The page shown, counted from 1, and the page count, once open.
+    pub fn tab_page(&self) -> Option<(usize, usize)> {
+        let doc = self.document.as_ref()?;
+        Some((self.page + 1, doc.pages.len()))
     }
 
     pub fn hide_tab(&mut self) {
@@ -3958,6 +3957,7 @@ impl Reader {
             "next_tab" => window.dispatch_action(Box::new(crate::workspace::NextTab), cx),
             "previous_tab" => window.dispatch_action(Box::new(crate::workspace::PreviousTab), cx),
             "close_tab" => window.dispatch_action(Box::new(crate::workspace::CloseTab), cx),
+            "tab_overview" => window.dispatch_action(Box::new(crate::workspace::TabOverview), cx),
             "select_rect" => self.begin_region(RegionAction::Select, cx),
             "ask_ai" | "ask_ai_new" => self.begin_ask(name == "ask_ai_new", argument, cx),
             "ai_chats" => self.load_ai_chats(cx),
@@ -9407,7 +9407,7 @@ mod keyboard_tests {
 mod chrome_tests {
     use super::{
         Config, SEARCH_COLLAPSED_HEIGHT, SEARCH_MIN_EXPANDED, flash_opacity, search_box_height,
-        search_collapsed, tab_insets,
+        search_collapsed, tab_bar_height,
     };
 
     #[test]
@@ -9432,20 +9432,12 @@ mod chrome_tests {
     #[test]
     fn tab_marks_take_no_space_from_the_document() {
         let mut config = Config {
-            horizontal_tabs: true,
             tab_indicators: true,
             ..Config::default()
         };
-        assert_eq!(tab_insets(&config), (0., 0.));
+        assert_eq!(tab_bar_height(&config), 0.);
         config.tab_indicators = false;
-        assert_eq!(tab_insets(&config), (0., crate::workspace::TAB_BAR_HEIGHT));
-        // The vertical tab column is unchanged by the marks preference.
-        config.horizontal_tabs = false;
-        config.tab_indicators = true;
-        assert_eq!(
-            tab_insets(&config),
-            (crate::workspace::TAB_SIDEBAR_WIDTH, 0.)
-        );
+        assert_eq!(tab_bar_height(&config), crate::workspace::TAB_BAR_HEIGHT);
     }
 }
 

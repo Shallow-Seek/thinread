@@ -9,14 +9,20 @@ use omapdf::{
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::PathBuf, sync::Arc};
 
-actions!(workspace, [NextTab, PreviousTab, CloseTab]);
+actions!(workspace, [NextTab, PreviousTab, CloseTab, TabOverview]);
 
-pub(crate) const TAB_SIDEBAR_WIDTH: f32 = 192.;
+/// Width of one tab in the tab bar.
+const TAB_WIDTH: f32 = 192.;
 pub(crate) const TAB_BAR_HEIGHT: f32 = 32.;
 /// Width of the strip of tab marks; the marks themselves are narrower.
 const TAB_MARK_STRIP: f32 = 12.;
 /// Each tab's mark; with many tabs they shrink to fit the window.
 const TAB_MARK_HEIGHT: f32 = 50.;
+/// Room above the first tab mark, and between marks.
+const TAB_MARK_TOP: f32 = 8.;
+const TAB_MARK_GAP: f32 = 4.;
+/// Width of the tab overview's labels.
+const OVERVIEW_WIDTH: f32 = 380.;
 /// One colour per tab, in tab order, readable on light and dark themes.
 const TAB_MARK_COLORS: [u32; 8] = [
     0x7fc8ff, 0xffb86c, 0x8bd5a0, 0xf5a3d0, 0xb4a7f5, 0x7ed6c8, 0xf2d27a, 0xf38ba8,
@@ -93,7 +99,10 @@ pub struct Workspace {
     saved_session: Option<Session>,
     session_save_queue: crate::persistence::Pending<(PathBuf, Session)>,
     tab_scroll: ScrollHandle,
-    horizontal_tabs: bool,
+    marks: bool,
+    /// The tab overview, while open: the tab its selection is on.
+    overview: Option<usize>,
+    overview_focus: FocusHandle,
 }
 
 pub struct PreparedWorkspace {
@@ -219,7 +228,9 @@ fn open_workspace(
                     saved_session: restored_snapshot,
                     session_save_queue: Default::default(),
                     tab_scroll: ScrollHandle::new(),
-                    horizontal_tabs: false,
+                    marks: false,
+                    overview: None,
+                    overview_focus: cx.focus_handle(),
                 };
                 // Only the tab shown first opens now, with the head start
                 // main gave it; the others open when first shown.
@@ -567,6 +578,189 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Open the tab overview on the active tab, or close it.
+    fn toggle_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overview.is_some() {
+            self.close_overview(window, cx);
+        } else {
+            self.overview = Some(self.active);
+            self.overview_focus.focus(window);
+            cx.notify();
+        }
+    }
+
+    fn close_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overview.take().is_some() {
+            if let Some((reader, _)) = self.tabs.get(self.active) {
+                reader.read(cx).focus_tab(window);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Keys while the tab overview is open: j and k (or the arrows) move the
+    /// selection, Enter or a digit switches, Escape or q closes.
+    fn overview_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(selected) = self.overview else {
+            return;
+        };
+        let modifiers = &event.keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform {
+            return;
+        }
+        let len = self.tabs.len();
+        let key = event.keystroke.key.as_str();
+        let choose = match key {
+            "escape" | "q" => {
+                self.close_overview(window, cx);
+                None
+            }
+            "j" | "down" | "tab" if !modifiers.shift => {
+                self.overview = Some((selected + 1) % len);
+                cx.notify();
+                None
+            }
+            "k" | "up" | "tab" => {
+                self.overview = Some((selected + len - 1) % len);
+                cx.notify();
+                None
+            }
+            "enter" | "space" | "l" => Some(selected),
+            digit => digit
+                .parse::<usize>()
+                .ok()
+                .filter(|&n| (1..=len).contains(&n))
+                .map(|n| n - 1),
+        };
+        if let Some(index) = choose {
+            self.overview = None;
+            self.activate(index, window, cx);
+        }
+        cx.stop_propagation();
+    }
+
+    /// The tab overview: every tab's number, file name, folder and page, at
+    /// once. With tab marks each label sits beside its mark, row for row;
+    /// with a tab bar the labels hang below the bar.
+    fn overview_panel(
+        &self,
+        theme: &omapdf::appearance::Appearance,
+        marks: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let selected = self.overview?;
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let rows = self.tabs.iter().enumerate().map(|(index, (reader, _))| {
+            let reader = reader.read(cx);
+            let path = reader.tab_path().cloned();
+            let name = reader.tab_title();
+            let folder = path
+                .as_ref()
+                .and_then(|path| path.parent())
+                .map(|folder| match &home {
+                    Some(home) if folder.starts_with(home) => {
+                        let rest = folder.strip_prefix(home).unwrap_or(folder);
+                        if rest.as_os_str().is_empty() {
+                            "~".to_string()
+                        } else {
+                            format!("~/{}", rest.display())
+                        }
+                    }
+                    _ => folder.display().to_string(),
+                })
+                .unwrap_or_default();
+            let page = reader
+                .tab_page()
+                .map(|(page, pages)| format!("{page} / {pages}"))
+                .unwrap_or_default();
+            let active = index == self.active;
+            let chosen = index == selected;
+            div()
+                .id(("tab-overview", index))
+                .h(px(TAB_MARK_HEIGHT))
+                .min_h(px(10.))
+                .flex_shrink()
+                .w_full()
+                .overflow_hidden()
+                .px_2()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgb(if chosen { theme.accent } else { theme.border }))
+                .bg(rgb(if chosen { theme.selection } else { theme.panel }))
+                .cursor_pointer()
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(rgb(tab_mark_color(index)))
+                                .child(if index < 9 {
+                                    (index + 1).to_string()
+                                } else {
+                                    " ".into()
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(rgb(if active {
+                                    theme.accent
+                                } else {
+                                    theme.foreground
+                                }))
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_xs()
+                                .text_color(rgb(theme.muted))
+                                .child(page),
+                        ),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(rgb(theme.muted))
+                        .child(folder),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.overview = None;
+                    this.activate(index, window, cx);
+                }))
+        });
+        Some(
+            div()
+                .id("tab-overview")
+                .track_focus(&self.overview_focus)
+                .occlude()
+                .absolute()
+                .left(px(if marks { TAB_MARK_STRIP } else { 8. }))
+                .top(px(if marks { 0. } else { TAB_BAR_HEIGHT }))
+                .max_h_full()
+                .w(px(OVERVIEW_WIDTH))
+                .py(px(TAB_MARK_TOP))
+                .flex()
+                .flex_col()
+                .gap(px(TAB_MARK_GAP))
+                .on_key_down(cx.listener(Self::overview_key))
+                .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                    this.close_overview(window, cx);
+                }))
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
     fn cycle(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>) {
         let len = self.tabs.len();
         if len > 1 {
@@ -576,6 +770,7 @@ impl Workspace {
     }
 
     fn close(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.overview = None;
         self.tabs.remove(index);
         if self.tabs.is_empty() {
             self.save_session(cx);
@@ -593,10 +788,10 @@ impl Render for Workspace {
             return div().into_any_element();
         }
         let reader = self.tabs[self.active].0.read(cx);
-        let horizontal = reader.horizontal_tabs();
-        let marks = horizontal && reader.tab_indicators();
-        if self.horizontal_tabs != horizontal {
-            self.horizontal_tabs = horizontal;
+        let marks = reader.tab_indicators();
+        if self.marks != marks {
+            // A bar shown again starts scrolled to the active tab.
+            self.marks = marks;
             self.tab_scroll = ScrollHandle::new();
             self.tab_scroll.scroll_to_item(self.active);
         }
@@ -618,22 +813,12 @@ impl Render for Workspace {
                 .id("document-tabs")
                 .flex()
                 .flex_shrink_0()
-                .when(horizontal, |bar| {
-                    bar.items_center()
-                        .px_2()
-                        .w_full()
-                        .h(px(TAB_BAR_HEIGHT))
-                        .overflow_x_scroll()
-                        .border_b_1()
-                })
-                .when(!horizontal, |bar| {
-                    bar.p_2()
-                        .flex_col()
-                        .w(px(TAB_SIDEBAR_WIDTH))
-                        .h_full()
-                        .overflow_y_scroll()
-                        .border_r_1()
-                })
+                .items_center()
+                .px_2()
+                .w_full()
+                .h(px(TAB_BAR_HEIGHT))
+                .overflow_x_scroll()
+                .border_b_1()
                 .track_scroll(&self.tab_scroll)
                 .gap_1()
                 .border_color(rgb(theme.border))
@@ -647,8 +832,8 @@ impl Render for Workspace {
                         .flex()
                         .gap_2()
                         .px_2()
-                        .h(px(if horizontal { 24. } else { 32. }))
-                        .when(horizontal, |tab| tab.w(px(TAB_SIDEBAR_WIDTH)))
+                        .h(px(24.))
+                        .w(px(TAB_WIDTH))
                         .rounded(px(4.))
                         .items_center()
                         .cursor_pointer()
@@ -670,12 +855,14 @@ impl Render for Workspace {
                             }),
                         ))
                 }));
+        let overview = self.overview_panel(&theme, false, cx);
         Self::tab_keys(div(), cx)
             .size_full()
+            .relative()
             .font_family(theme.font.clone())
             .text_size(px(font_size))
             .flex()
-            .when(horizontal, |workspace| workspace.flex_col())
+            .flex_col()
             .child(bar)
             .child(
                 div()
@@ -684,6 +871,7 @@ impl Render for Workspace {
                     .min_h_0()
                     .child(self.tabs[self.active].0.clone()),
             )
+            .children(overview)
             .into_any_element()
     }
 }
@@ -696,6 +884,9 @@ impl Workspace {
             )
             .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| this.close(this.active, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &TabOverview, window, cx| this.toggle_overview(window, cx)),
             )
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.modifiers.control {
@@ -728,10 +919,10 @@ impl Workspace {
                 // Only as tall as its marks, so the rest of the edge stays clickable.
                 .max_h_full()
                 .w(px(TAB_MARK_STRIP))
-                .py(px(8.))
+                .py(px(TAB_MARK_TOP))
                 .flex()
                 .flex_col()
-                .gap(px(4.))
+                .gap(px(TAB_MARK_GAP))
                 .children(self.tabs.iter().enumerate().map(|(index, (reader, _))| {
                     let title: SharedString = reader.read(cx).tab_title().into();
                     let active = index == self.active;
@@ -774,6 +965,7 @@ impl Workspace {
                         )
                 }))
         });
+        let overview = self.overview_panel(&theme, true, cx);
         Self::tab_keys(div(), cx)
             .size_full()
             .relative()
@@ -781,6 +973,7 @@ impl Workspace {
             .text_size(px(font_size))
             .child(div().size_full().child(self.tabs[self.active].0.clone()))
             .children(strip)
+            .children(overview)
             .into_any_element()
     }
 }

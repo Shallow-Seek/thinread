@@ -23,16 +23,9 @@ pub const SETTINGS: &[Setting] = &[
         kind: Kind::Toggle,
     },
     Setting {
-        key: "horizontal_tabs",
-        title: "Horizontal tabs",
-        description: "Place document tabs along the top of the window",
-        section: "Appearance",
-        kind: Kind::Toggle,
-    },
-    Setting {
         key: "tab_indicators",
         title: "Tab marks",
-        description: "With horizontal tabs, show coloured marks on the left edge instead of a tab bar",
+        description: "Show tabs as coloured marks on the left edge instead of a tab bar",
         section: "Appearance",
         kind: Kind::Toggle,
     },

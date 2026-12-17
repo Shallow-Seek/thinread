@@ -124,6 +124,7 @@ pub const COMMANDS: &[&str] = &[
     "settings",
     "synctex_editor",
     "synctex_forward",
+    "tab_overview",
     "toggle_contents",
     "toggle_dark_mode",
     "toggle_fullscreen",
@@ -312,6 +313,9 @@ pub fn description(command: &str) -> &'static str {
         }
         "synctex_forward" => {
             "Show and highlight where a TeX source position appears (SyncTeX forward search). Argument: LINE:COLUMN:FILE, with COLUMN a 1-based byte column."
+        }
+        "tab_overview" => {
+            "Show every tab's name, folder and page beside its tab mark (or below the tab bar); j/k move, Enter or 1-9 switch, Esc closes."
         }
         "toggle_contents" => {
             "Show the table of contents in the sidebar, or close the sidebar if it already shows it."
