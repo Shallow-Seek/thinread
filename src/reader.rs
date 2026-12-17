@@ -408,6 +408,13 @@ const SIDEBAR_STRIP: f32 = 6.;
 /// Room beside a sidebar thumbnail, both sides together, including its
 /// 2 px highlight frame on each side.
 const THUMBNAIL_SIDES: f32 = 16.;
+/// A thumbnail row's room besides the page: the space above it, the 2 px
+/// highlight frame above and below, the space down to the page number and
+/// the number's line.
+const THUMBNAIL_TOP: f32 = 3.;
+const THUMBNAIL_LABEL_GAP: f32 = 1.;
+const THUMBNAIL_LABEL: f32 = 14.;
+const THUMBNAIL_EXTRA: f32 = THUMBNAIL_TOP + 4. + THUMBNAIL_LABEL_GAP + THUMBNAIL_LABEL;
 
 /// A drag of a resizable edge, with where the pointer and the size were when
 /// it began.
@@ -7422,7 +7429,7 @@ impl Reader {
             SidebarMode::Thumbnails => {
                 let inner = (width - 2. - THUMBNAIL_SIDES).max(60.);
                 let tallest = thumbnail_tallest(doc);
-                doc.pages.len() as f32 * (inner * tallest + 34.) + 8.
+                doc.pages.len() as f32 * (inner * tallest + THUMBNAIL_EXTRA) + 8.
             }
         }
     }
@@ -7609,7 +7616,7 @@ impl Reader {
         // Every row has one height; pages are fitted into the tallest shape.
         let inner = (width - 2. - THUMBNAIL_SIDES).max(60.);
         let tallest = thumbnail_tallest(&doc);
-        let row_height = inner * tallest + 34.;
+        let row_height = inner * tallest + THUMBNAIL_EXTRA;
         // Render in 64-pixel steps so small width changes reuse the images, and
         // keep the current images (stretched) while the sidebar edge is dragged.
         let wanted =
@@ -7653,11 +7660,11 @@ impl Reader {
                                 .id(("sidebar-thumbnail", page))
                                 .h(px(row_height))
                                 .w_full()
-                                .pt(px(8.))
+                                .pt(px(THUMBNAIL_TOP))
                                 .flex()
                                 .flex_col()
                                 .items_center()
-                                .gap(px(4.))
+                                .gap(px(THUMBNAIL_LABEL_GAP))
                                 .cursor_pointer()
                                 .child(
                                     div()
@@ -7689,7 +7696,10 @@ impl Reader {
                                 )
                                 .child(
                                     div()
+                                        .h(px(THUMBNAIL_LABEL))
+                                        .flex_shrink_0()
                                         .text_xs()
+                                        .line_height(px(THUMBNAIL_LABEL))
                                         .text_color(rgb(if active {
                                             theme.accent
                                         } else {
