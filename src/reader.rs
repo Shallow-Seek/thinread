@@ -1574,12 +1574,6 @@ impl Reader {
             .unwrap_or_else(|| "New document".into())
     }
 
-    /// The page shown, counted from 1, and the page count, once open.
-    pub fn tab_page(&self) -> Option<(usize, usize)> {
-        let doc = self.document.as_ref()?;
-        Some((self.page + 1, doc.pages.len()))
-    }
-
     pub fn hide_tab(&mut self) {
         self.image = None;
         self.raster_tasks.clear();

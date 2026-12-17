@@ -314,7 +314,7 @@ pub fn description(command: &str) -> &'static str {
             "Show and highlight where a TeX source position appears (SyncTeX forward search). Argument: LINE:COLUMN:FILE, with COLUMN a 1-based byte column."
         }
         "tab_overview" => {
-            "Show every tab's name, folder and page beside its tab mark (or below the tab bar); j/k move, Enter or 1-9 switch, Esc closes."
+            "Call up the tab bar (over the page when tabs are marks) and switch with 1-9; any other key puts it away."
         }
         "toggle_contents" => {
             "Show the table of contents in the sidebar, or close the sidebar if it already shows it."

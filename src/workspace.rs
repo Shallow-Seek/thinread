@@ -18,11 +18,6 @@ pub(crate) const TAB_BAR_HEIGHT: f32 = 32.;
 const TAB_MARK_STRIP: f32 = 12.;
 /// Each tab's mark; with many tabs they shrink to fit the window.
 const TAB_MARK_HEIGHT: f32 = 50.;
-/// Room above the first tab mark, and between marks.
-const TAB_MARK_TOP: f32 = 8.;
-const TAB_MARK_GAP: f32 = 4.;
-/// Width of the tab overview's labels.
-const OVERVIEW_WIDTH: f32 = 380.;
 /// One colour per tab, in tab order, readable on light and dark themes.
 const TAB_MARK_COLORS: [u32; 8] = [
     0x7fc8ff, 0xffb86c, 0x8bd5a0, 0xf5a3d0, 0xb4a7f5, 0x7ed6c8, 0xf2d27a, 0xf38ba8,
@@ -100,9 +95,9 @@ pub struct Workspace {
     session_save_queue: crate::persistence::Pending<(PathBuf, Session)>,
     tab_scroll: ScrollHandle,
     marks: bool,
-    /// The tab overview, while open: the tab its selection is on.
-    overview: Option<usize>,
-    overview_focus: FocusHandle,
+    /// The tab bar was called up with `tab_overview` to pick a tab by number.
+    picking: bool,
+    bar_focus: FocusHandle,
 }
 
 pub struct PreparedWorkspace {
@@ -229,8 +224,8 @@ fn open_workspace(
                     session_save_queue: Default::default(),
                     tab_scroll: ScrollHandle::new(),
                     marks: false,
-                    overview: None,
-                    overview_focus: cx.focus_handle(),
+                    picking: false,
+                    bar_focus: cx.focus_handle(),
                 };
                 // Only the tab shown first opens now, with the head start
                 // main gave it; the others open when first shown.
@@ -565,6 +560,7 @@ impl Workspace {
         }
     }
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.picking = false;
         if self.active != index {
             self.hide_active(cx);
         }
@@ -578,19 +574,21 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Open the tab overview on the active tab, or close it.
-    fn toggle_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.overview.is_some() {
-            self.close_overview(window, cx);
+    /// `tab_overview`: call up the tab bar (over the page when tabs are
+    /// marks) to pick a tab with 1-9, or put it away.
+    fn toggle_picking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picking {
+            self.stop_picking(window, cx);
         } else {
-            self.overview = Some(self.active);
-            self.overview_focus.focus(window);
+            self.picking = true;
+            self.bar_focus.focus(window);
+            self.tab_scroll.scroll_to_item(self.active);
             cx.notify();
         }
     }
 
-    fn close_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.overview.take().is_some() {
+    fn stop_picking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.picking) {
             if let Some((reader, _)) = self.tabs.get(self.active) {
                 reader.read(cx).focus_tab(window);
             }
@@ -598,167 +596,107 @@ impl Workspace {
         }
     }
 
-    /// Keys while the tab overview is open: j and k (or the arrows) move the
-    /// selection, Enter or a digit switches, Escape or q closes.
-    fn overview_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(selected) = self.overview else {
-            return;
-        };
+    /// While picking, a digit switches to that tab; any other key puts the
+    /// bar away.
+    fn picking_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = &event.keystroke.modifiers;
-        if modifiers.control || modifiers.alt || modifiers.platform {
+        if !self.picking || modifiers.control || modifiers.alt || modifiers.platform {
             return;
         }
-        let len = self.tabs.len();
-        let key = event.keystroke.key.as_str();
-        let choose = match key {
-            "escape" | "q" => {
-                self.close_overview(window, cx);
-                None
-            }
-            "j" | "down" | "tab" if !modifiers.shift => {
-                self.overview = Some((selected + 1) % len);
-                cx.notify();
-                None
-            }
-            "k" | "up" | "tab" => {
-                self.overview = Some((selected + len - 1) % len);
-                cx.notify();
-                None
-            }
-            "enter" | "space" | "l" => Some(selected),
-            digit => digit
-                .parse::<usize>()
-                .ok()
-                .filter(|&n| (1..=len).contains(&n))
-                .map(|n| n - 1),
-        };
-        if let Some(index) = choose {
-            self.overview = None;
-            self.activate(index, window, cx);
+        match event.keystroke.key.parse::<usize>() {
+            Ok(n) if (1..=self.tabs.len()).contains(&n) => self.activate(n - 1, window, cx),
+            _ => self.stop_picking(window, cx),
         }
         cx.stop_propagation();
     }
 
-    /// The tab overview: every tab's number, file name, folder and page, at
-    /// once. With tab marks each label sits beside its mark, row for row;
-    /// with a tab bar the labels hang below the bar.
-    fn overview_panel(
+    /// The tab bar: each tab's number and name, its path in a tooltip.
+    fn tab_bar(
         &self,
         theme: &omapdf::appearance::Appearance,
-        marks: bool,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let selected = self.overview?;
+    ) -> Stateful<Div> {
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        let rows = self.tabs.iter().enumerate().map(|(index, (reader, _))| {
-            let reader = reader.read(cx);
-            let path = reader.tab_path().cloned();
-            let name = reader.tab_title();
-            let folder = path
-                .as_ref()
-                .and_then(|path| path.parent())
-                .map(|folder| match &home {
-                    Some(home) if folder.starts_with(home) => {
-                        let rest = folder.strip_prefix(home).unwrap_or(folder);
-                        if rest.as_os_str().is_empty() {
-                            "~".to_string()
-                        } else {
-                            format!("~/{}", rest.display())
+        div()
+            .id("document-tabs")
+            .track_focus(&self.bar_focus)
+            .on_key_down(cx.listener(Self::picking_key))
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.stop_picking(window, cx)))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .px_2()
+            .w_full()
+            .h(px(TAB_BAR_HEIGHT))
+            .overflow_x_scroll()
+            .border_b_1()
+            .track_scroll(&self.tab_scroll)
+            .gap_1()
+            .border_color(rgb(theme.border))
+            .bg(rgb(theme.panel))
+            .text_color(rgb(theme.foreground))
+            .children(self.tabs.iter().enumerate().map(|(index, (reader, _))| {
+                let reader = reader.read(cx);
+                let title = reader.tab_title();
+                let path: SharedString = reader
+                    .tab_path()
+                    .map(|path| match &home {
+                        Some(home) if path.starts_with(home) => {
+                            format!("~/{}", path.strip_prefix(home).unwrap_or(path).display())
                         }
-                    }
-                    _ => folder.display().to_string(),
-                })
-                .unwrap_or_default();
-            let page = reader
-                .tab_page()
-                .map(|(page, pages)| format!("{page} / {pages}"))
-                .unwrap_or_default();
-            let active = index == self.active;
-            let chosen = index == selected;
-            div()
-                .id(("tab-overview", index))
-                .h(px(TAB_MARK_HEIGHT))
-                .min_h(px(10.))
-                .flex_shrink()
-                .w_full()
-                .overflow_hidden()
-                .px_2()
-                .flex()
-                .flex_col()
-                .justify_center()
-                .rounded(px(4.))
-                .border_1()
-                .border_color(rgb(if chosen { theme.accent } else { theme.border }))
-                .bg(rgb(if chosen { theme.selection } else { theme.panel }))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .items_center()
-                        .child(
+                        _ => path.display().to_string(),
+                    })
+                    .unwrap_or(title.clone())
+                    .into();
+                let appearance = theme.clone();
+                div()
+                    .id(("tab", index))
+                    .flex_shrink_0()
+                    .flex()
+                    .gap_2()
+                    .px_2()
+                    .h(px(24.))
+                    .w(px(TAB_WIDTH))
+                    .rounded(px(4.))
+                    .items_center()
+                    .cursor_pointer()
+                    .when(index == self.active, |row| {
+                        row.bg(rgb(theme.selection)).text_color(rgb(theme.accent))
+                    })
+                    .hover({
+                        let surface = theme.surface;
+                        move |row| row.bg(rgb(surface))
+                    })
+                    .when(index < 9, |row| {
+                        row.child(
                             div()
                                 .flex_shrink_0()
-                                .text_color(rgb(tab_mark_color(index)))
-                                .child(if index < 9 {
-                                    (index + 1).to_string()
-                                } else {
-                                    " ".into()
-                                }),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(rgb(if active {
-                                    theme.accent
-                                } else {
-                                    theme.foreground
-                                }))
-                                .child(name),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_xs()
                                 .text_color(rgb(theme.muted))
-                                .child(page),
-                        ),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_xs()
-                        .text_color(rgb(theme.muted))
-                        .child(folder),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.overview = None;
-                    this.activate(index, window, cx);
-                }))
-        });
-        Some(
-            div()
-                .id("tab-overview")
-                .track_focus(&self.overview_focus)
-                .occlude()
-                .absolute()
-                .left(px(if marks { TAB_MARK_STRIP } else { 8. }))
-                .top(px(if marks { 0. } else { TAB_BAR_HEIGHT }))
-                .max_h_full()
-                .w(px(OVERVIEW_WIDTH))
-                .py(px(TAB_MARK_TOP))
-                .flex()
-                .flex_col()
-                .gap(px(TAB_MARK_GAP))
-                .on_key_down(cx.listener(Self::overview_key))
-                .on_mouse_down_out(cx.listener(|this, _, window, cx| {
-                    this.close_overview(window, cx);
-                }))
-                .children(rows)
-                .into_any_element(),
-        )
+                                .child((index + 1).to_string()),
+                        )
+                    })
+                    .child(div().flex_1().min_w_0().truncate().child(title))
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| crate::helper::Hint {
+                            label: path.clone(),
+                            appearance: appearance.clone(),
+                        })
+                        .into()
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.activate(index, window, cx);
+                    }))
+                    .child(
+                        div()
+                            .id(("close-tab", index))
+                            .px_1()
+                            .child("×")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.close(index, window, cx);
+                            })),
+                    )
+            }))
     }
 
     fn cycle(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -770,7 +708,6 @@ impl Workspace {
     }
 
     fn close(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.overview = None;
         self.tabs.remove(index);
         if self.tabs.is_empty() {
             self.save_session(cx);
@@ -808,57 +745,9 @@ impl Render for Workspace {
         if marks {
             return self.render_with_marks(theme, font_size, cx);
         }
-        let bar =
-            div()
-                .id("document-tabs")
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .px_2()
-                .w_full()
-                .h(px(TAB_BAR_HEIGHT))
-                .overflow_x_scroll()
-                .border_b_1()
-                .track_scroll(&self.tab_scroll)
-                .gap_1()
-                .border_color(rgb(theme.border))
-                .bg(rgb(theme.panel))
-                .text_color(rgb(theme.foreground))
-                .children(self.tabs.iter().enumerate().map(|(index, (reader, _))| {
-                    let title = reader.read(cx).tab_title();
-                    div()
-                        .id(("tab", index))
-                        .flex_shrink_0()
-                        .flex()
-                        .gap_2()
-                        .px_2()
-                        .h(px(24.))
-                        .w(px(TAB_WIDTH))
-                        .rounded(px(4.))
-                        .items_center()
-                        .cursor_pointer()
-                        .when(index == self.active, |row| {
-                            row.bg(rgb(theme.selection)).text_color(rgb(theme.accent))
-                        })
-                        .hover({
-                            let surface = theme.surface;
-                            move |row| row.bg(rgb(surface))
-                        })
-                        .child(div().flex_1().min_w_0().truncate().child(title))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.activate(index, window, cx);
-                        }))
-                        .child(div().id(("close-tab", index)).px_1().child("×").on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.close(index, window, cx);
-                            }),
-                        ))
-                }));
-        let overview = self.overview_panel(&theme, false, cx);
+        let bar = self.tab_bar(&theme, cx);
         Self::tab_keys(div(), cx)
             .size_full()
-            .relative()
             .font_family(theme.font.clone())
             .text_size(px(font_size))
             .flex()
@@ -871,7 +760,6 @@ impl Render for Workspace {
                     .min_h_0()
                     .child(self.tabs[self.active].0.clone()),
             )
-            .children(overview)
             .into_any_element()
     }
 }
@@ -886,7 +774,7 @@ impl Workspace {
                 cx.listener(|this, _: &CloseTab, window, cx| this.close(this.active, window, cx)),
             )
             .on_action(
-                cx.listener(|this, _: &TabOverview, window, cx| this.toggle_overview(window, cx)),
+                cx.listener(|this, _: &TabOverview, window, cx| this.toggle_picking(window, cx)),
             )
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.modifiers.control {
@@ -919,10 +807,10 @@ impl Workspace {
                 // Only as tall as its marks, so the rest of the edge stays clickable.
                 .max_h_full()
                 .w(px(TAB_MARK_STRIP))
-                .py(px(TAB_MARK_TOP))
+                .py(px(8.))
                 .flex()
                 .flex_col()
-                .gap(px(TAB_MARK_GAP))
+                .gap(px(4.))
                 .children(self.tabs.iter().enumerate().map(|(index, (reader, _))| {
                     let title: SharedString = reader.read(cx).tab_title().into();
                     let active = index == self.active;
@@ -965,7 +853,16 @@ impl Workspace {
                         )
                 }))
         });
-        let overview = self.overview_panel(&theme, true, cx);
+        // Called up with tab_overview, the tab bar lies over the page.
+        let bar = self.picking.then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .occlude()
+                .child(self.tab_bar(&theme, cx))
+        });
         Self::tab_keys(div(), cx)
             .size_full()
             .relative()
@@ -973,7 +870,7 @@ impl Workspace {
             .text_size(px(font_size))
             .child(div().size_full().child(self.tabs[self.active].0.clone()))
             .children(strip)
-            .children(overview)
+            .children(bar)
             .into_any_element()
     }
 }
