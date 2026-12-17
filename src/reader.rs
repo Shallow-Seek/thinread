@@ -9504,6 +9504,16 @@ impl Render for Reader {
                                         )
                                     )
                                 } else {
+                                    // The Ask hint is a placeholder: typing replaces it.
+                                    let prefix = if matches!(
+                                        self.prompt,
+                                        Some(Prompt::Ask | Prompt::AskNew)
+                                    ) && !self.input.text.is_empty()
+                                    {
+                                        ""
+                                    } else {
+                                        prefix
+                                    };
                                     format!(
                                         "{prefix}{}▏{}",
                                         &self.input.text[..self.input.selection.end],
