@@ -119,7 +119,7 @@
   "goto_begining": "Go to the beginning of the document. If prefixed with a number, it will go to that page number.",
   "goto_end": "Go to the end of the document. If prefixed with a number, it will go to that page number.",
   "goto_next_highlight_of_type": "Go to the next/previous highlight in the current document with following symbol's type.",
-  "goto_overview": "Go to / create a portal to the location displayed in the overview window.",
+  "goto_overview": "Jump to the page shown in the overview window and close it.",
   "goto_portal": "Go to the destination of the closest portal source to the current document location.",
   "goto_prev_highlight_of_type": "Go to the next/previous highlight in the current document with following symbol's type.",
   "import_annotations": "Import PDF highlights and text notes into the library without changing the PDF.",

@@ -214,9 +214,7 @@ pub fn description(command: &str) -> &'static str {
         "goto_next_highlight_of_type" => {
             "Go to the next/previous highlight in the current document with following symbol's type."
         }
-        "goto_overview" => {
-            "Go to / create a portal to the location displayed in the overview window."
-        }
+        "goto_overview" => "Jump to the page shown in the overview window and close it.",
         "goto_page_with_page_number" => "Go to the page number corresponding to entered text.",
         "goto_portal" => {
             "Go to the destination of the closest portal source to the current document location."
