@@ -280,6 +280,11 @@ pub struct Reader {
     /// What the sidebar last scrolled to, so it follows reading without
     /// fighting the user's own scrolling.
     sidebar_followed: Option<(SidebarMode, usize)>,
+    /// The last click went to the sidebar, so Escape closes it.
+    sidebar_focused: bool,
+    /// Where the sidebar was last painted, so the wheel scrolls it there and
+    /// the document everywhere else.
+    sidebar_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     thumbnails: BTreeMap<usize, (u32, Arc<RenderImage>)>,
     thumbnail_tasks: BTreeMap<usize, (u32, Task<()>)>,
     thumbnail_look: Option<omapdf::raster::Look>,
@@ -395,6 +400,11 @@ const TOOLBAR_HEIGHT: f32 = 36.;
 const SIDEBAR_MIN: f32 = 160.;
 const SIDEBAR_MAX: f32 = 600.;
 const SIDEBAR_DEFAULT: f32 = 260.;
+/// The floating sidebar's gap to the window's edges and its least height.
+const SIDEBAR_GAP: f32 = 8.;
+const SIDEBAR_MIN_HEIGHT: f32 = 120.;
+/// The sidebar's header row, with its bottom border.
+const SIDEBAR_HEADER: f32 = 35.;
 
 /// A drag of a resizable edge, with where the pointer and the size were when
 /// it began.
@@ -402,8 +412,14 @@ const SIDEBAR_DEFAULT: f32 = 260.;
 enum EdgeDrag {
     /// The search box's bottom edge: pointer y and box height.
     Search { pointer: f32, start: f32 },
-    /// The sidebar's right edge: pointer x and sidebar width.
-    Sidebar { pointer: f32, start: f32 },
+    /// The sidebar's right edge, bottom edge or bottom-right corner: the
+    /// pointer, the sidebar's width and height, and which of them change.
+    Sidebar {
+        pointer: [f32; 2],
+        start: [f32; 2],
+        width: bool,
+        height: bool,
+    },
 }
 
 const SEARCH_FIELD_HEIGHT: f32 = 34.;
@@ -567,6 +583,16 @@ fn file_uri(path: &std::path::Path) -> String {
         }
     }
     uri
+}
+
+/// The tallest page's height over its width, which sets the height of every
+/// thumbnail row, kept between 0.5 and 2.
+fn thumbnail_tallest(doc: &Document) -> f32 {
+    doc.pages
+        .iter()
+        .map(|page| page.height / page.width.max(1.))
+        .fold(0.5_f32, f32::max)
+        .min(2.)
 }
 
 /// Space the workspace's tabs take from a reader: a bar on top, a column on
@@ -861,6 +887,8 @@ impl Reader {
             contents_scroll: UniformListScrollHandle::new(),
             thumbnail_scroll: UniformListScrollHandle::new(),
             sidebar_followed: None,
+            sidebar_focused: false,
+            sidebar_bounds: Default::default(),
             thumbnails: BTreeMap::new(),
             thumbnail_tasks: BTreeMap::new(),
             thumbnail_look: None,
@@ -1412,12 +1440,14 @@ impl Reader {
         size(px(width), px(height))
     }
 
-    fn sidebar_width(&self) -> f32 {
-        if self.sidebar_open && self.document.is_some() {
-            self.config.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
-        } else {
-            0.
-        }
+    /// Whether a window position falls on the open sidebar.
+    fn over_sidebar(&self, position: Point<Pixels>) -> bool {
+        self.sidebar_open
+            && self.document.is_some()
+            && self
+                .sidebar_bounds
+                .get()
+                .is_some_and(|bounds| bounds.contains(&position))
     }
 
     fn toolbar_height(&self) -> f32 {
@@ -4285,7 +4315,10 @@ impl Reader {
             "toggle_highlight" => self.show_highlights = !self.show_highlights,
             "toggle_statusbar" => self.show_statusbar = !self.show_statusbar,
             "toggle_toolbar" => self.show_toolbar = !self.show_toolbar,
-            "toggle_sidebar" => self.sidebar_open = !self.sidebar_open,
+            "toggle_sidebar" => {
+                self.sidebar_open = !self.sidebar_open;
+                self.sidebar_focused = false;
+            }
             "toggle_contents" | "toggle_thumbnails" => {
                 let mode = if name == "toggle_contents" {
                     SidebarMode::Contents
@@ -4294,6 +4327,9 @@ impl Reader {
                 };
                 self.sidebar_open = !(self.sidebar_open && self.sidebar_mode == mode);
                 self.sidebar_mode = mode;
+                if !self.sidebar_open {
+                    self.sidebar_focused = false;
+                }
             }
             "set_status_string" => self.set_status(argument.into()),
             "synctex_forward" => self.synctex_forward(argument, cx),
@@ -4699,6 +4735,20 @@ impl Reader {
                 "escape" => self.layout_menu = false,
                 _ => return,
             }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if key.key == "escape"
+            && self.sidebar_focused
+            && self.sidebar_open
+            && !self.region_mode
+            && self.prompt.is_none()
+            && self.panel.is_none()
+            && self.pending_unlock.is_none()
+        {
+            self.sidebar_open = false;
+            self.sidebar_focused = false;
             cx.stop_propagation();
             cx.notify();
             return;
@@ -7173,10 +7223,36 @@ impl Reader {
             .into_any_element()
     }
 
-    /// The docked sidebar: the table of contents or page thumbnails, chosen
-    /// with the buttons in its header.
-    fn sidebar(&mut self, width: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The sidebar: the table of contents or page thumbnails, chosen with the
+    /// buttons in its header. It floats over the pages' left side, so opening
+    /// it leaves the pages as they are, and stays until it is closed; a click
+    /// on it makes Escape close it. Its right edge, bottom edge and
+    /// bottom-right corner resize it, and a short table of contents keeps it
+    /// short.
+    fn sidebar(
+        &mut self,
+        room_width: f32,
+        room_height: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = self.appearance.clone();
+        let left = SIDEBAR_GAP + self.mark_inset;
+        let width = self
+            .config
+            .sidebar_width
+            .clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+            .min(room_width - left - SIDEBAR_GAP)
+            .max(SIDEBAR_MIN.min(room_width));
+        let room = (room_height - SIDEBAR_GAP * 2.).max(0.);
+        let greatest = if self.config.sidebar_height > 0. {
+            self.config.sidebar_height.max(SIDEBAR_MIN_HEIGHT)
+        } else {
+            room
+        };
+        // Header, list and the 1 px border above and below.
+        let natural = SIDEBAR_HEADER + self.sidebar_body_height(width) + 2.;
+        let height = greatest.min(natural).max(SIDEBAR_MIN_HEIGHT).min(room);
         let body = match self.sidebar_mode {
             SidebarMode::Contents => self.sidebar_contents(width, cx),
             SidebarMode::Thumbnails => self.sidebar_thumbnails(width, window, cx),
@@ -7275,50 +7351,130 @@ impl Reader {
             cx,
         ));
         let handle_hover = theme.border;
+        let focused = self.sidebar_focused;
+        let painted = self.sidebar_bounds.clone();
+        // A resize handle: on its own edge or corner, with its cursor; a
+        // double-click restores the default for what it resizes.
+        let handle = |id: &'static str, resize_width: bool, resize_height: bool| {
+            div()
+                .id(id)
+                .absolute()
+                .cursor(match (resize_width, resize_height) {
+                    (true, true) => CursorStyle::ResizeUpLeftDownRight,
+                    (false, _) => CursorStyle::ResizeUpDown,
+                    _ => CursorStyle::ResizeLeftRight,
+                })
+                .hover(move |style| style.bg(rgb(handle_hover)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.sidebar_focused = true;
+                        if event.click_count >= 2 {
+                            if resize_width {
+                                this.config.sidebar_width = SIDEBAR_DEFAULT;
+                            }
+                            if resize_height {
+                                this.config.sidebar_height = 0.;
+                            }
+                            this.save_sidebar_size();
+                        } else {
+                            this.edge_drag = Some(EdgeDrag::Sidebar {
+                                pointer: [f32::from(event.position.x), f32::from(event.position.y)],
+                                start: [width, height],
+                                width: resize_width,
+                                height: resize_height,
+                            });
+                        }
+                        cx.notify();
+                    }),
+                )
+        };
         div()
             .id("sidebar")
-            .relative()
+            .occlude()
+            .absolute()
+            .top(px(SIDEBAR_GAP))
+            .left(px(left))
             .w(px(width))
-            .h_full()
-            .flex_shrink_0()
-            .pl(px(self.mark_inset))
+            .h(px(height))
             .flex()
             .flex_col()
+            .overflow_hidden()
+            .rounded(self.corner_radius(8.))
+            .shadow_lg()
             .bg(rgb(theme.panel))
             .text_color(rgb(theme.foreground))
-            .border_r_1()
-            .border_color(rgb(theme.border))
+            .border_1()
+            .border_color(rgb(if focused { theme.accent } else { theme.border }))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                if !this.sidebar_focused {
+                    this.sidebar_focused = true;
+                    cx.notify();
+                }
+            }))
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                if this.sidebar_focused && this.edge_drag.is_none() {
+                    this.sidebar_focused = false;
+                    cx.notify();
+                }
+            }))
             .child(header)
             .child(body)
             .child(
-                div()
-                    .id("sidebar-resize")
-                    .absolute()
+                canvas(
+                    move |bounds, _, _| painted.set(Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(
+                handle("sidebar-resize-width", true, false)
                     .top_0()
                     .right_0()
                     .h_full()
-                    .w(px(5.))
-                    .cursor(CursorStyle::ResizeLeftRight)
-                    .hover(move |style| style.bg(rgb(handle_hover)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            if event.click_count >= 2 {
-                                // Double-click restores the default width.
-                                this.config.sidebar_width = SIDEBAR_DEFAULT;
-                                this.save_sidebar_width();
-                            } else {
-                                this.edge_drag = Some(EdgeDrag::Sidebar {
-                                    pointer: f32::from(event.position.x),
-                                    start: width,
-                                });
-                            }
-                            cx.notify();
-                        }),
-                    ),
+                    .w(px(5.)),
+            )
+            .child(
+                handle("sidebar-resize-height", false, true)
+                    .bottom_0()
+                    .left_0()
+                    .w_full()
+                    .h(px(5.)),
+            )
+            .child(
+                handle("sidebar-resize-corner", true, true)
+                    .bottom_0()
+                    .right_0()
+                    .size(px(12.)),
             )
             .into_any_element()
+    }
+
+    /// How tall the sidebar's list would be with every row shown.
+    fn sidebar_body_height(&self, width: f32) -> f32 {
+        let Some(doc) = self.document.as_ref() else {
+            return 60.;
+        };
+        match self.sidebar_mode {
+            SidebarMode::Contents if doc.outline.is_empty() => 60.,
+            SidebarMode::Contents => {
+                let visible = omapdf::outline::visible(
+                    &doc.outline,
+                    &self.collapsed_headings,
+                    "",
+                    self.config.flat_toc,
+                );
+                visible.len() as f32 * 28. + 8.
+            }
+            SidebarMode::Thumbnails => {
+                let inner = (width - 2. - 40.).max(60.);
+                let tallest = thumbnail_tallest(doc);
+                doc.pages.len() as f32 * (inner * tallest + 34.) + 8.
+            }
+        }
     }
 
     fn sidebar_empty(&self, message: &'static str) -> AnyElement {
@@ -7355,7 +7511,7 @@ impl Reader {
         // front, so give titles an exact width: the row less its indent, fold
         // button, gaps and the page-number column.
         let number_width = doc.pages.len().to_string().len() as f32 * 8.;
-        let row_width = width - self.mark_inset - 1. - 8.;
+        let row_width = width - 2. - 8.;
         uniform_list(
             "sidebar-contents",
             count,
@@ -7501,13 +7657,8 @@ impl Reader {
             self.thumbnail_look = Some(look);
         }
         // Every row has one height; pages are fitted into the tallest shape.
-        let inner = (width - self.mark_inset - 40.).max(60.);
-        let tallest = doc
-            .pages
-            .iter()
-            .map(|page| page.height / page.width.max(1.))
-            .fold(0.5_f32, f32::max)
-            .min(2.);
+        let inner = (width - 2. - 40.).max(60.);
+        let tallest = thumbnail_tallest(&doc);
         let row_height = inner * tallest + 34.;
         // Render in 64-pixel steps so small width changes reuse the images, and
         // keep the current images (stretched) while the sidebar edge is dragged.
@@ -7762,9 +7913,20 @@ impl Reader {
                 // The top edge moves: dragging up makes the box taller.
                 self.config.search_height = (start + pointer - f32::from(position.y)).max(0.);
             }
-            Some(EdgeDrag::Sidebar { pointer, start }) => {
-                self.config.sidebar_width =
-                    (start + f32::from(position.x) - pointer).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+            Some(EdgeDrag::Sidebar {
+                pointer,
+                start,
+                width,
+                height,
+            }) => {
+                if width {
+                    self.config.sidebar_width = (start[0] + f32::from(position.x) - pointer[0])
+                        .clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+                }
+                if height {
+                    self.config.sidebar_height =
+                        (start[1] + f32::from(position.y) - pointer[1]).max(SIDEBAR_MIN_HEIGHT);
+                }
             }
             None => {}
         }
@@ -7773,15 +7935,24 @@ impl Reader {
     fn finish_edge_drag(&mut self) {
         match self.edge_drag.take() {
             Some(EdgeDrag::Search { .. }) => self.save_search_height(),
-            Some(EdgeDrag::Sidebar { .. }) => self.save_sidebar_width(),
+            Some(EdgeDrag::Sidebar { .. }) => self.save_sidebar_size(),
             None => {}
         }
     }
 
-    fn save_sidebar_width(&mut self) {
-        let value = format!("{}", self.config.sidebar_width.round());
-        if let Err(error) = self.config.set_preference("sidebar_width", &value) {
-            self.set_status(format!("Cannot save the sidebar width: {error}"));
+    fn save_sidebar_size(&mut self) {
+        let changes = [
+            (
+                "sidebar_width".to_string(),
+                format!("{}", self.config.sidebar_width.round()),
+            ),
+            (
+                "sidebar_height".to_string(),
+                format!("{}", self.config.sidebar_height.round()),
+            ),
+        ];
+        if let Err(error) = self.config.set_preferences(&changes) {
+            self.set_status(format!("Cannot save the sidebar size: {error}"));
         }
     }
 
@@ -7796,6 +7967,12 @@ impl Reader {
                 move |_, _, window, _| {
                     window.set_window_cursor_style(match drag {
                         EdgeDrag::Search { .. } => CursorStyle::ResizeUpDown,
+                        EdgeDrag::Sidebar {
+                            width: true,
+                            height: true,
+                            ..
+                        } => CursorStyle::ResizeUpLeftDownRight,
+                        EdgeDrag::Sidebar { height: true, .. } => CursorStyle::ResizeUpDown,
                         EdgeDrag::Sidebar { .. } => CursorStyle::ResizeLeftRight,
                     });
                     let moved = reader.clone();
@@ -7968,15 +8145,14 @@ impl Render for Reader {
             self.presented_preview = None;
         }
         let padding = self.config.page_padding;
-        let mut viewport = self.reader_viewport(window);
-        viewport.width -= px(self.sidebar_width());
+        let viewport = self.reader_viewport(window);
         let available = (f32::from(viewport.width) - padding * 2.).max(150.);
         let mode = self.config.layout;
         let viewport_width = f32::from(viewport.width).max(150.);
         let viewport_height = (f32::from(viewport.height) - self.toolbar_height()).max(100.);
         let toolbar = self.toolbar_height();
-        let sidebar = self.sidebar_width();
-        let sidebar_view = (sidebar > 0.).then(|| self.sidebar(sidebar, window, cx));
+        let sidebar_view = (self.sidebar_open && self.document.is_some())
+            .then(|| self.sidebar(viewport_width, viewport_height, window, cx));
         let columns = if mode == LayoutMode::Spread { 2. } else { 1. };
         let gap = 16.;
         let page_available = ((available - (columns - 1.) * gap) / columns).max(100.);
@@ -8021,8 +8197,7 @@ impl Render for Reader {
         } else {
             self.zoom_transition = None;
         }
-        // The page width changed without a zoom (the sidebar opened or closed,
-        // the window was resized): keep the spot at the top of the view where
+        // The page width changed without a zoom (the window was resized): keep the spot at the top of the view where
         // it is. The scroll offset is in pixels, so narrower pages would
         // otherwise carry the reader many pages further on.
         if width != self.display_width
@@ -8044,7 +8219,7 @@ impl Render for Reader {
         }
         let insets = self.tab_insets();
         self.viewport_origin = [
-            f32::from(insets.width) + self.sidebar_width(),
+            f32::from(insets.width),
             f32::from(insets.height) + self.toolbar_height(),
         ];
         self.viewport_size = [viewport_width, viewport_height];
@@ -8450,6 +8625,7 @@ impl Render for Reader {
                     if event.button == MouseButton::Left
                         && f32::from(event.position.x) >= this.viewport_origin[0]
                         && f32::from(event.position.y) >= this.viewport_origin[1]
+                        && !this.over_sidebar(event.position)
                     {
                         let point = [f32::from(event.position.x), f32::from(event.position.y)];
                         this.region_drag = Some((point, point));
@@ -8647,11 +8823,11 @@ impl Render for Reader {
             })
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_1()
                     .min_h_0()
                     .children(self.edge_drag_listener(cx))
-                    .children(sidebar_view)
                     .child(
                         div()
                             .id("pages")
@@ -8669,7 +8845,8 @@ impl Render for Reader {
                             .flex_1()
                             .min_w_0()
                             .child(page_view),
-                    ),
+                    )
+                    .children(sidebar_view),
             )
             .when(self.layout_menu || layout_opacity > 0., |view| {
                 view.child(
@@ -8754,7 +8931,7 @@ impl Render for Reader {
                         .absolute()
                         .opacity(scrollbar_opacity)
                         .when(horizontal, |bar| {
-                            bar.left(px(sidebar)).bottom_0().w(px(length)).h(px(12.))
+                            bar.left_0().bottom_0().w(px(length)).h(px(12.))
                         })
                         .when(!horizontal, |bar| {
                             bar.right_0().top(px(toolbar)).h(px(length)).w(px(12.))
@@ -8929,7 +9106,7 @@ impl Render for Reader {
                 view.child(
                     div()
                         .absolute()
-                        .left(px(sidebar))
+                        .left_0()
                         .top(px(toolbar))
                         .w(px(viewport_width))
                         .h(px(viewport_height))
@@ -9041,7 +9218,8 @@ impl Render for Reader {
                                 let _ = pinch_reader.update(cx, |this, cx| {
                                     let inside = bounds.contains(&event.position)
                                         && event.position.x >= px(this.viewport_origin[0])
-                                        && event.position.y >= px(this.viewport_origin[1]);
+                                        && event.position.y >= px(this.viewport_origin[1])
+                                        && !this.over_sidebar(event.position);
                                     if inside || this.pinch_zoom.is_some() {
                                         this.pinch(event, cx);
                                     }
@@ -9074,11 +9252,11 @@ impl Render for Reader {
                                             this.menu_wheel(event, window, cx);
                                             return;
                                         }
+                                        // Over the sidebar its own list scrolls.
                                         let inside_document = event.position.y
                                             >= bounds.origin.y + px(this.toolbar_height())
-                                            && event.position.x
-                                                >= bounds.origin.x + px(this.sidebar_width())
-                                            && event.position.y < bounds.bottom();
+                                            && event.position.y < bounds.bottom()
+                                            && !this.over_sidebar(event.position);
                                         if inside_document
                                             && (this.panel.is_none() || beside_search)
                                             && this.context_menu.is_none()

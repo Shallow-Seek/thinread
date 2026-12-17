@@ -237,12 +237,23 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "sidebar_width",
         title: "Sidebar width",
-        description: "Pixels. Drag the sidebar's right edge to change it; double-click the edge for 260",
+        description: "Pixels. Drag the sidebar's right edge or corner to change it; double-click the corner for the default size",
         section: "Appearance",
         kind: Kind::Number {
             min: 160.,
             max: 600.,
             step: 20.,
+        },
+    },
+    Setting {
+        key: "sidebar_height",
+        title: "Sidebar height",
+        description: "Greatest height in pixels; 0 reaches the window's bottom. A short table of contents keeps the sidebar shorter. Drag its bottom edge or corner to change it",
+        section: "Appearance",
+        kind: Kind::Number {
+            min: 0.,
+            max: 4000.,
+            step: 40.,
         },
     },
     Setting {
