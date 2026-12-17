@@ -810,7 +810,6 @@ impl Workspace {
                 // Only as tall as its marks, so the rest of the edge stays clickable.
                 .max_h_full()
                 .w(px(TAB_MARK_STRIP))
-                .py(px(8.))
                 .flex()
                 .flex_col()
                 .gap(px(4.))
@@ -826,13 +825,11 @@ impl Workspace {
                         .min_h(px(10.))
                         .flex_shrink()
                         .w_full()
-                        .pl(px(3.))
                         .cursor_pointer()
                         .child(
                             div()
                                 .h_full()
                                 .w(px(if active { 5. } else { 3. }))
-                                .rounded(px(2.))
                                 .bg(rgb(tab_mark_color(index)))
                                 .opacity(if active { 1. } else { 0.45 })
                                 .group_hover(group, |mark| mark.opacity(0.85)),
