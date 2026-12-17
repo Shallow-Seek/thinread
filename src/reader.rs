@@ -7782,8 +7782,9 @@ impl Reader {
     /// the wheel still scrolls the document, a click elsewhere closes it, and
     /// dragging its top edge resizes it down to just the input line.
     fn search_dialog(&self, opacity: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        // Positioned in the reader's own frame, which the workspace already
+        // lays out below its tab bar: the tab insets must not be added again.
         let viewport = self.reader_viewport(window);
-        let insets = self.tab_insets();
         let (reader_width, reader_height) = (f32::from(viewport.width), f32::from(viewport.height));
         let width = (reader_width - 48.).clamp(180., 720.);
         let room = reader_height - SEARCH_BOTTOM_GAP - SEARCH_TOP_GAP - self.toolbar_height();
@@ -7794,10 +7795,8 @@ impl Reader {
             .id("panel-dialog")
             .occlude()
             .absolute()
-            .left(px(
-                f32::from(insets.width) + ((reader_width - width) / 2.).max(0.)
-            ))
-            .top(px(f32::from(insets.height) + top))
+            .left(px(((reader_width - width) / 2.).max(0.)))
+            .top(px(top))
             .w(px(width))
             .h(px(height))
             .rounded(self.corner_radius(10.))
