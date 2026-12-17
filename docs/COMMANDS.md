@@ -89,7 +89,7 @@ These commands are available in the palette, keybindings and `--execute-command`
 | `next_match` | Jump to the next document search result. |
 | `next_page` | Navigate to the next/previous page. |
 | `next_state` | Go forward/backward in history. |
-| `next_tab` | Switch to the next document tab. |
+| `next_tab` | Switch to the next document tab; with a count, as in 3gt, to that tab. |
 | `open` | Open a PDF or DjVu path in another tab or window. |
 | `open_document` | Open the file browser to open a document. |
 | `open_path` | Enter the path of a document to open. |
@@ -128,7 +128,7 @@ These commands are available in the palette, keybindings and `--execute-command`
 | `settings` | Edit reader preferences. |
 | `synctex_editor` | Set the editor command a Ctrl+click on this tab's PDF runs (SyncTeX inverse search); without an argument, go back to inverse_search_command or VimTeX. Thinread's --inverse-search option sends it. |
 | `synctex_forward` | Show and highlight where a TeX source position appears (SyncTeX forward search). Argument: LINE:COLUMN:FILE, with COLUMN a 1-based byte column. |
-| `tab_overview` | Call up the tab bar (over the page when tabs are marks) and switch with 1-9; any other key puts it away. |
+| `tab_overview` | Show or hide the tab bar over the page, to read the tabs' numbers for {N}gt. |
 | `toggle_contents` | Show the table of contents in the sidebar, or close the sidebar if it already shows it. |
 | `toggle_dark_mode` | Switch between light/dark colorschemes. |
 | `toggle_fullscreen` | Toggle fullscreen mode. |

@@ -11,6 +11,11 @@ use std::{fs, io::Write, path::PathBuf, sync::Arc};
 
 actions!(workspace, [NextTab, PreviousTab, CloseTab, TabOverview]);
 
+/// Switch to a tab by its index, from `{N}gt`.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = workspace, no_json)]
+pub struct GotoTab(pub usize);
+
 /// Width of one tab in the tab bar.
 const TAB_WIDTH: f32 = 192.;
 pub(crate) const TAB_BAR_HEIGHT: f32 = 32.;
@@ -108,9 +113,8 @@ pub struct Workspace {
     session_save_queue: crate::persistence::Pending<(PathBuf, Session)>,
     tab_scroll: ScrollHandle,
     marks: bool,
-    /// The tab bar was called up with `tab_overview` to pick a tab by number.
-    picking: bool,
-    bar_focus: FocusHandle,
+    /// The tab bar is shown over the page, called up with `tab_overview`.
+    bar_shown: bool,
 }
 
 pub struct PreparedWorkspace {
@@ -237,8 +241,7 @@ fn open_workspace(
                     session_save_queue: Default::default(),
                     tab_scroll: ScrollHandle::new(),
                     marks: false,
-                    picking: false,
-                    bar_focus: cx.focus_handle(),
+                    bar_shown: false,
                 };
                 // Only the tab shown first opens now, with the head start
                 // main gave it; the others open when first shown.
@@ -573,7 +576,7 @@ impl Workspace {
         }
     }
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.picking = false;
+        self.bar_shown = false;
         if self.active != index {
             self.hide_active(cx);
         }
@@ -587,40 +590,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// `tab_overview`: call up the tab bar (over the page when tabs are
-    /// marks) to pick a tab with 1-9, or put it away.
-    fn toggle_picking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.picking {
-            self.stop_picking(window, cx);
-        } else {
-            self.picking = true;
-            self.bar_focus.focus(window);
-            self.tab_scroll.scroll_to_item(self.active);
-            cx.notify();
-        }
-    }
-
-    fn stop_picking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.picking) {
-            if let Some((reader, _)) = self.tabs.get(self.active) {
-                reader.read(cx).focus_tab(window);
-            }
-            cx.notify();
-        }
-    }
-
-    /// While picking, a digit switches to that tab; any other key puts the
-    /// bar away.
-    fn picking_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let modifiers = &event.keystroke.modifiers;
-        if !self.picking || modifiers.control || modifiers.alt || modifiers.platform {
-            return;
-        }
-        match event.keystroke.key.parse::<usize>() {
-            Ok(n) if (1..=self.tabs.len()).contains(&n) => self.activate(n - 1, window, cx),
-            _ => self.stop_picking(window, cx),
-        }
-        cx.stop_propagation();
+    /// `tab_overview`: show the tab bar over the page, to read the tabs'
+    /// numbers, or hide it. Switching tabs hides it.
+    fn toggle_bar(&mut self, cx: &mut Context<Self>) {
+        self.bar_shown = !self.bar_shown;
+        self.tab_scroll.scroll_to_item(self.active);
+        cx.notify();
     }
 
     /// The tab bar: each tab's number and name, its path in a tooltip.
@@ -631,9 +606,6 @@ impl Workspace {
     ) -> Stateful<Div> {
         div()
             .id("document-tabs")
-            .track_focus(&self.bar_focus)
-            .on_key_down(cx.listener(Self::picking_key))
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.stop_picking(window, cx)))
             .flex()
             .flex_shrink_0()
             .items_center()
@@ -776,9 +748,12 @@ impl Workspace {
             .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| this.close(this.active, window, cx)),
             )
-            .on_action(
-                cx.listener(|this, _: &TabOverview, window, cx| this.toggle_picking(window, cx)),
-            )
+            .on_action(cx.listener(|this, _: &TabOverview, _, cx| this.toggle_bar(cx)))
+            .on_action(cx.listener(|this, GotoTab(index), window, cx| {
+                if *index < this.tabs.len() {
+                    this.activate(*index, window, cx);
+                }
+            }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.modifiers.control {
                     match event.keystroke.key.as_str() {
@@ -854,7 +829,7 @@ impl Workspace {
                 }))
         });
         // Called up with tab_overview, the tab bar lies over the page.
-        let bar = self.picking.then(|| {
+        let bar = self.bar_shown.then(|| {
             div()
                 .absolute()
                 .top_0()

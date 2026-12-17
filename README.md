@@ -49,8 +49,9 @@ This README has two parts:
   search and selection and its bookmarks as the table of contents.
 - **A minimal interface.** No toolbar by default (the page number sits in the
   bottom-right corner); several tabs show as thin coloured marks on the left
-  edge, and `gl` calls up the tab bar; `tc` and `tt` open a movable,
-  resizable sidebar with the table of contents or page thumbnails; `W`
+  edge, `3gt` goes to the third and `gl` shows the tab bar; `tc` and `tt`
+  open a movable, resizable sidebar with the table of contents or page
+  thumbnails; `W`
   fits the width with the page's empty margins cropped, minimal and adjustable search window.
 
 
@@ -367,11 +368,11 @@ that handles `send REQUEST.json`, `list BOOK` and `pin BOOK ID`;
 
 With several documents open, each tab appears as a coloured mark on the left
 edge of the window: hover a mark to see its file's path, click it to switch, and
-middle-click it to close the tab. Press `gl` (`tab_overview`) to call up the
-tab bar over the page and type a tab's number to switch to it; any other key
-puts the bar away. Turn off **Settings → Appearance → Tab marks** to keep the
-tab bar along the top; `gl` then lets you type a number there too. Hover a tab
-in the bar to see its file's path.
+middle-click it to close the tab. `gt` and `gT` switch to the next and
+previous tab, and `3gt` to the third, as in Vim; marks count from the top.
+`gl` (`tab_overview`) shows the numbered tab bar over the page, and hides it
+again. Turn off **Settings → Appearance → Tab marks** to keep the tab bar along
+the top. Hover a tab in the bar to see its file's path.
 
 The toolbar is hidden by default; the page number then stays in the
 bottom-right corner. Run `toggle_toolbar` or turn on

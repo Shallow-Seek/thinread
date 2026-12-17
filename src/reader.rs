@@ -3984,6 +3984,7 @@ impl Reader {
             .trim()
             .split_once(' ')
             .unwrap_or((command.trim(), ""));
+        let counted = !self.count.is_empty();
         let count = self.count.parse::<usize>().unwrap_or(1).clamp(1, 100_000);
         self.count.clear();
         if command.contains(';') {
@@ -4032,6 +4033,10 @@ impl Reader {
             self.tracking_scroll = false;
         }
         match name {
+            // As in Vim, {N}gt goes to tab N.
+            "next_tab" if counted => {
+                window.dispatch_action(Box::new(crate::workspace::GotoTab(count - 1)), cx)
+            }
             "next_tab" => window.dispatch_action(Box::new(crate::workspace::NextTab), cx),
             "previous_tab" => window.dispatch_action(Box::new(crate::workspace::PreviousTab), cx),
             "close_tab" => window.dispatch_action(Box::new(crate::workspace::CloseTab), cx),
