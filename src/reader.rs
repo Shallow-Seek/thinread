@@ -420,6 +420,9 @@ enum EdgeDrag {
         width: bool,
         height: bool,
     },
+    /// The sidebar's header, which moves it: the pointer and the sidebar's
+    /// left and top edges.
+    SidebarMove { pointer: [f32; 2], start: [f32; 2] },
 }
 
 const SEARCH_FIELD_HEIGHT: f32 = 34.;
@@ -7237,14 +7240,23 @@ impl Reader {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.appearance.clone();
-        let left = SIDEBAR_GAP + self.mark_inset;
+        // Kept inside the page area and clear of the tab marks, wherever it
+        // was put in a larger window.
+        let inset = self.mark_inset;
         let width = self
             .config
             .sidebar_width
             .clamp(SIDEBAR_MIN, SIDEBAR_MAX)
-            .min(room_width - left - SIDEBAR_GAP)
+            .min(room_width - inset)
             .max(SIDEBAR_MIN.min(room_width));
-        let room = (room_height - SIDEBAR_GAP * 2.).max(0.);
+        let left = self.config.sidebar_x.min(room_width - width).max(inset);
+        let width = width.min((room_width - left).max(0.));
+        let top = self
+            .config
+            .sidebar_y
+            .min(room_height - SIDEBAR_MIN_HEIGHT)
+            .max(0.);
+        let room = (room_height - top - SIDEBAR_GAP).max(0.);
         let greatest = if self.config.sidebar_height > 0. {
             self.config.sidebar_height.max(SIDEBAR_MIN_HEIGHT)
         } else {
@@ -7322,7 +7334,35 @@ impl Reader {
                 "toggle_thumbnails",
                 cx,
             ))
-            .child(div().flex_1());
+            .child(
+                // The empty middle moves the sidebar; a double-click puts it back.
+                div()
+                    .id("sidebar-move")
+                    .flex_1()
+                    .h_full()
+                    .cursor(CursorStyle::OpenHand)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.sidebar_focused = true;
+                            if event.click_count >= 2 {
+                                this.config.sidebar_x = SIDEBAR_GAP;
+                                this.config.sidebar_y = SIDEBAR_GAP;
+                                this.save_sidebar_layout();
+                            } else {
+                                this.edge_drag = Some(EdgeDrag::SidebarMove {
+                                    pointer: [
+                                        f32::from(event.position.x),
+                                        f32::from(event.position.y),
+                                    ],
+                                    start: [left, top],
+                                });
+                            }
+                            cx.notify();
+                        }),
+                    ),
+            );
         if foldable {
             header = header
                 .child(button(
@@ -7377,7 +7417,7 @@ impl Reader {
                             if resize_height {
                                 this.config.sidebar_height = 0.;
                             }
-                            this.save_sidebar_size();
+                            this.save_sidebar_layout();
                         } else {
                             this.edge_drag = Some(EdgeDrag::Sidebar {
                                 pointer: [f32::from(event.position.x), f32::from(event.position.y)],
@@ -7394,7 +7434,7 @@ impl Reader {
             .id("sidebar")
             .occlude()
             .absolute()
-            .top(px(SIDEBAR_GAP))
+            .top(px(top))
             .left(px(left))
             .w(px(width))
             .h(px(height))
@@ -7928,6 +7968,14 @@ impl Reader {
                         (start[1] + f32::from(position.y) - pointer[1]).max(SIDEBAR_MIN_HEIGHT);
                 }
             }
+            Some(EdgeDrag::SidebarMove { pointer, start }) => {
+                // Keep part of it in the page area; drawing keeps all of it there.
+                let [width, height] = self.viewport_size;
+                self.config.sidebar_x = (start[0] + f32::from(position.x) - pointer[0])
+                    .clamp(0., (width - SIDEBAR_MIN).max(0.));
+                self.config.sidebar_y = (start[1] + f32::from(position.y) - pointer[1])
+                    .clamp(0., (height - SIDEBAR_MIN_HEIGHT).max(0.));
+            }
             None => {}
         }
     }
@@ -7935,12 +7983,14 @@ impl Reader {
     fn finish_edge_drag(&mut self) {
         match self.edge_drag.take() {
             Some(EdgeDrag::Search { .. }) => self.save_search_height(),
-            Some(EdgeDrag::Sidebar { .. }) => self.save_sidebar_size(),
+            Some(EdgeDrag::Sidebar { .. } | EdgeDrag::SidebarMove { .. }) => {
+                self.save_sidebar_layout()
+            }
             None => {}
         }
     }
 
-    fn save_sidebar_size(&mut self) {
+    fn save_sidebar_layout(&mut self) {
         let changes = [
             (
                 "sidebar_width".to_string(),
@@ -7950,9 +8000,17 @@ impl Reader {
                 "sidebar_height".to_string(),
                 format!("{}", self.config.sidebar_height.round()),
             ),
+            (
+                "sidebar_x".to_string(),
+                format!("{}", self.config.sidebar_x.round()),
+            ),
+            (
+                "sidebar_y".to_string(),
+                format!("{}", self.config.sidebar_y.round()),
+            ),
         ];
         if let Err(error) = self.config.set_preferences(&changes) {
-            self.set_status(format!("Cannot save the sidebar size: {error}"));
+            self.set_status(format!("Cannot save the sidebar's place and size: {error}"));
         }
     }
 
@@ -7974,6 +8032,7 @@ impl Reader {
                         } => CursorStyle::ResizeUpLeftDownRight,
                         EdgeDrag::Sidebar { height: true, .. } => CursorStyle::ResizeUpDown,
                         EdgeDrag::Sidebar { .. } => CursorStyle::ResizeLeftRight,
+                        EdgeDrag::SidebarMove { .. } => CursorStyle::ClosedHand,
                     });
                     let moved = reader.clone();
                     window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {

@@ -237,7 +237,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "sidebar_width",
         title: "Sidebar width",
-        description: "Pixels. Drag the sidebar's right edge or corner to change it; double-click the corner for the default size",
+        description: "Pixels. Drag the sidebar's right edge or corner to change it; double-click the edge for 260",
         section: "Appearance",
         kind: Kind::Number {
             min: 160.,
@@ -254,6 +254,28 @@ pub const SETTINGS: &[Setting] = &[
             min: 0.,
             max: 4000.,
             step: 40.,
+        },
+    },
+    Setting {
+        key: "sidebar_x",
+        title: "Sidebar left",
+        description: "Pixels from the page area's left edge. Drag the middle of the sidebar's header to move it; double-click there to put it back",
+        section: "Appearance",
+        kind: Kind::Number {
+            min: 0.,
+            max: 10000.,
+            step: 20.,
+        },
+    },
+    Setting {
+        key: "sidebar_y",
+        title: "Sidebar top",
+        description: "Pixels from the page area's top edge. Drag the middle of the sidebar's header to move it; double-click there to put it back",
+        section: "Appearance",
+        kind: Kind::Number {
+            min: 0.,
+            max: 10000.,
+            step: 20.,
         },
     },
     Setting {
