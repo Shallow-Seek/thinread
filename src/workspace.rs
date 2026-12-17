@@ -804,7 +804,7 @@ impl Workspace {
                         .child(
                             div()
                                 .h_full()
-                                .w(px(if active { 10. } else { 6. }))
+                                .w(px(if active { 8. } else { 5. }))
                                 .bg(rgb(tab_mark_color(index)))
                                 .opacity(if active { 1. } else { 0.45 })
                                 .group_hover(group, |mark| mark.opacity(0.85)),
