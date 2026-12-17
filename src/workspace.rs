@@ -27,6 +27,19 @@ fn tab_mark_color(index: usize) -> u32 {
     TAB_MARK_COLORS[index % TAB_MARK_COLORS.len()]
 }
 
+/// A tab's tooltip: its file's path, with ~ for the home folder.
+fn tab_hint(reader: &Reader) -> SharedString {
+    let Some(path) = reader.tab_path() else {
+        return reader.tab_title().into();
+    };
+    match std::env::var_os("HOME").map(PathBuf::from) {
+        Some(home) if path.starts_with(&home) => {
+            format!("~/{}", path.strip_prefix(&home).unwrap_or(path).display()).into()
+        }
+        _ => path.display().to_string().into(),
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Session {
     paths: Vec<PathBuf>,
@@ -616,7 +629,6 @@ impl Workspace {
         theme: &omapdf::appearance::Appearance,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
         div()
             .id("document-tabs")
             .track_focus(&self.bar_focus)
@@ -638,16 +650,7 @@ impl Workspace {
             .children(self.tabs.iter().enumerate().map(|(index, (reader, _))| {
                 let reader = reader.read(cx);
                 let title = reader.tab_title();
-                let path: SharedString = reader
-                    .tab_path()
-                    .map(|path| match &home {
-                        Some(home) if path.starts_with(home) => {
-                            format!("~/{}", path.strip_prefix(home).unwrap_or(path).display())
-                        }
-                        _ => path.display().to_string(),
-                    })
-                    .unwrap_or(title.clone())
-                    .into();
+                let path = tab_hint(reader);
                 let appearance = theme.clone();
                 div()
                     .id(("tab", index))
@@ -789,8 +792,8 @@ impl Workspace {
     }
 
     /// Tabs as niri-style marks: one coloured bar per tab along the left edge,
-    /// the active one wider and brighter; hover names the file, click switches
-    /// and middle-click closes. A single tab shows no mark.
+    /// the active one wider and brighter; hover shows the file's path, click
+    /// switches and middle-click closes. A single tab shows no mark.
     fn render_with_marks(
         &mut self,
         theme: omapdf::appearance::Appearance,
@@ -812,7 +815,7 @@ impl Workspace {
                 .flex_col()
                 .gap(px(4.))
                 .children(self.tabs.iter().enumerate().map(|(index, (reader, _))| {
-                    let title: SharedString = reader.read(cx).tab_title().into();
+                    let hint = tab_hint(reader.read(cx));
                     let active = index == self.active;
                     let group = SharedString::from(format!("tab-mark-{index}"));
                     let appearance = theme.clone();
@@ -836,7 +839,7 @@ impl Workspace {
                         )
                         .tooltip(move |_, cx| {
                             cx.new(|_| crate::helper::Hint {
-                                label: title.clone(),
+                                label: hint.clone(),
                                 appearance: appearance.clone(),
                             })
                             .into()

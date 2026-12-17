@@ -366,7 +366,7 @@ that handles `send REQUEST.json`, `list BOOK` and `pin BOOK ID`;
 ## Interface
 
 With several documents open, each tab appears as a coloured mark on the left
-edge of the window: hover a mark to see its file name, click it to switch, and
+edge of the window: hover a mark to see its file's path, click it to switch, and
 middle-click it to close the tab. Press `gl` (`tab_overview`) to call up the
 tab bar over the page and type a tab's number to switch to it; any other key
 puts the bar away. Turn off **Settings → Appearance → Tab marks** to keep the
