@@ -84,32 +84,15 @@ struct AskDraft {
     new_chat: bool,
 }
 
-/// How a chat is listed by `ai_chats`: an arrow marks the book's current
-/// chat, a dot other chats that had questions about this book.
-/// A prompt's text as drawn: `prefix`, then the text with the cursor glyph
-/// (`INPUT_CARET`) inserted at byte `caret`.
+/// A prompt's text as drawn: `prefix`, then the text. The cursor is painted
+/// over it, so it takes no room between letters.
 struct InputLayout {
     layout: TextLayout,
     prefix: usize,
-    caret: usize,
 }
 
-const INPUT_CARET: &str = "▏";
-
-impl InputLayout {
-    /// The text offset drawn at a byte of the laid-out string.
-    fn offset(&self, drawn: usize) -> usize {
-        let drawn = drawn.saturating_sub(self.prefix);
-        if drawn <= self.caret {
-            drawn
-        } else if drawn < self.caret + INPUT_CARET.len() {
-            self.caret
-        } else {
-            drawn - INPUT_CARET.len()
-        }
-    }
-}
-
+/// How a chat is listed by `ai_chats`: an arrow marks the book's current
+/// chat, a dot other chats that had questions about this book.
 fn ai_chat_label(chat: &omapdf::ask::Chat) -> String {
     let mark = if chat.current {
         "→"
@@ -2191,37 +2174,46 @@ impl Reader {
         false
     }
 
-    /// The prompt's text after `prefix`, with its cursor and selection, laid
-    /// out so `click_input` can place the cursor under the pointer.
-    fn input_text(&self, prefix: &str) -> StyledText {
+    /// The prompt's text after `prefix`, with its selection and a painted
+    /// cursor, laid out so `input_mouse` can place the cursor under the
+    /// pointer.
+    fn input_text(&self, prefix: &str) -> AnyElement {
         let input = &self.input;
-        let caret = input.head();
-        let drawn = |offset: usize| {
-            prefix.len() + offset + if offset > caret { INPUT_CARET.len() } else { 0 }
-        };
         let highlights = if input.selection.is_empty() {
             vec![]
         } else {
             vec![(
-                drawn(input.selection.start)..drawn(input.selection.end),
+                prefix.len() + input.selection.start..prefix.len() + input.selection.end,
                 HighlightStyle {
                     background_color: Some(rgb(self.appearance.selection).into()),
                     ..Default::default()
                 },
             )]
         };
-        let text = StyledText::new(format!(
-            "{prefix}{}{INPUT_CARET}{}",
-            &input.text[..caret],
-            &input.text[caret..]
-        ))
-        .with_highlights(highlights);
+        let text = StyledText::new(format!("{prefix}{}", input.text)).with_highlights(highlights);
+        let layout = text.layout().clone();
         *self.input_layout.borrow_mut() = Some(InputLayout {
-            layout: text.layout().clone(),
+            layout: layout.clone(),
             prefix: prefix.len(),
-            caret,
         });
-        text
+        let caret = prefix.len() + input.head();
+        let color = rgb(self.appearance.foreground);
+        div()
+            .relative()
+            .child(text)
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let height = layout.line_height();
+                        let origin = layout.position_for_index(caret).unwrap_or(bounds.origin);
+                        window.paint_quad(fill(Bounds::new(origin, size(px(1.5), height)), color));
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .into_any_element()
     }
 
     /// The text offset under the pointer, if the prompt's text is drawn.
@@ -2231,7 +2223,9 @@ impl Reader {
         let drawn = match layout.layout.index_for_position(position) {
             Ok(index) | Err(index) => index,
         };
-        let offset = layout.offset(drawn).min(self.input.text.len());
+        let offset = drawn
+            .saturating_sub(layout.prefix)
+            .min(self.input.text.len());
         let text = &self.input.text;
         Some(
             (0..=offset)
@@ -6881,9 +6875,9 @@ impl Reader {
         let input_display = if editing && !text.is_empty() {
             self.input_text("")
         } else if text.is_empty() {
-            StyledText::new("Search…")
+            StyledText::new("Search…").into_any_element()
         } else {
-            StyledText::new(text.clone())
+            StyledText::new(text.clone()).into_any_element()
         };
         let entity = cx.entity();
         let focus = self.focus.clone();
@@ -7402,16 +7396,12 @@ impl Reader {
         } else {
             &self.panel_filter
         };
-        let display = if text.is_empty() {
-            placeholder.to_string()
-        } else if editing {
-            format!(
-                "{}▏{}",
-                &text[..self.input.selection.end],
-                &text[self.input.selection.end..]
-            )
+        let display = if editing && !text.is_empty() {
+            self.input_text("")
+        } else if text.is_empty() {
+            placeholder.into_any_element()
         } else {
-            text.clone()
+            text.clone().into_any_element()
         };
         let entity = cx.entity();
         let focus = self.focus.clone();
@@ -7437,6 +7427,7 @@ impl Reader {
                     cx.notify();
                 }),
             )
+            .when(editing, |v| Self::input_mouse(v, cx).cursor_text())
             .when(editing, |v| {
                 v.child(
                     canvas(
@@ -9643,6 +9634,7 @@ impl Render for Reader {
                                                 .count()
                                         )
                                     ))
+                                    .into_any_element()
                                 } else {
                                     // The Ask hint is a placeholder: typing replaces it.
                                     let prefix = if matches!(
@@ -9663,6 +9655,7 @@ impl Render for Reader {
                                     self.count,
                                     self.sequence.join("")
                                 ))
+                                .into_any_element()
                             }),
                     )
                 },
