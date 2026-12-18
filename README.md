@@ -74,8 +74,11 @@ Thinread reopens your tabs and reading positions next time.
 | Jump from the source to the PDF | Forward search lands on the word under your cursor, not just the line. VimTeX's `\lv` works out of the box. [Neovim and Zed setup](docs/guide.md#synctex-with-neovim-and-zed) |
 | Jump from the PDF to the source | <kbd>Ctrl</kbd>+click a word. Each editor can name its own inverse search, so Neovim and Zed can share one reader |
 
-The live preview needs TeX Live with LuaLaTeX, and it never compiles a project
-until you start it yourself: documents can run Lua.
+The live preview is built on [realtime-tex](https://github.com/HenryXiaoYang/realtime-tex)
+by Henry Yang, which retypesets only the paragraph you edit with an unmodified
+LuaTeX; without it there would be no live preview. It needs TeX Live with
+LuaLaTeX, and it never compiles a project until you start it yourself:
+documents can run Lua.
 [Requirements, limits and troubleshooting](docs/guide.md#requirements)
 
 ## Reading
@@ -119,7 +122,9 @@ Thinread is Rust, with GPUI for the window and MuPDF for the pages. Run
 [Building, packaging and tests](docs/development.md)
 
 Thinread is a fork of [Omapdf](https://github.com/qwlp/omapdf), which wrote
-almost all of the reader. Report problems in
+almost all of the reader, and the live preview runs on
+[realtime-tex](https://github.com/HenryXiaoYang/realtime-tex). Thanks to both
+projects. Report problems in
 [Issues](https://github.com/Shallow-Seek/thinread/issues) with
 `thinread --version`, your system and the steps to reproduce.
 
