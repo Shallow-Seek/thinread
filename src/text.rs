@@ -10,6 +10,9 @@ pub struct TextBuffer {
     /// Keep line breaks (the Ask AI prompt); other prompts turn them into
     /// spaces.
     pub multiline: bool,
+    /// The cursor is at the start of `selection`, not its end (a selection
+    /// made leftwards with Shift or the mouse).
+    pub reversed: bool,
 }
 
 impl TextBuffer {
@@ -33,6 +36,7 @@ impl TextBuffer {
         self.text.replace_range(range.clone(), &text);
         let end = range.start + text.len();
         self.selection = end..end;
+        self.reversed = false;
         self.marked = (marked && !text.is_empty()).then_some(range.start..end);
         range.start
     }
@@ -60,14 +64,13 @@ impl TextBuffer {
         } else {
             self.previous_boundary(self.selection.start)
         };
-        self.selection = offset..offset;
-        self.marked = None;
+        self.set_cursor(offset, false);
     }
     /// Move the cursor to the line above or below, keeping its column (in
     /// characters) where the line is long enough. False on the first or
     /// last line.
-    pub fn move_line(&mut self, up: bool) -> bool {
-        let cursor = self.selection.end;
+    pub fn move_line(&mut self, up: bool, extend: bool) -> bool {
+        let cursor = self.head();
         let start = self.text[..cursor].rfind('\n').map_or(0, |i| i + 1);
         let column = self.text[start..cursor].chars().count();
         let target = if up {
@@ -88,9 +91,126 @@ impl TextBuffer {
             .char_indices()
             .nth(column)
             .map_or(end, |(i, _)| target + i);
-        self.selection = offset..offset;
-        self.marked = None;
+        self.set_cursor(offset, extend);
         true
+    }
+    /// Where the cursor is: the moving end of the selection.
+    pub fn head(&self) -> usize {
+        if self.reversed {
+            self.selection.start
+        } else {
+            self.selection.end
+        }
+    }
+    /// The fixed end of the selection.
+    pub fn anchor(&self) -> usize {
+        if self.reversed {
+            self.selection.end
+        } else {
+            self.selection.start
+        }
+    }
+    /// Put the cursor at `offset`; with `extend`, keep the anchor and select
+    /// what lies between.
+    pub fn set_cursor(&mut self, offset: usize, extend: bool) {
+        let offset = offset.min(self.text.len());
+        let anchor = if extend { self.anchor() } else { offset };
+        self.selection = anchor.min(offset)..anchor.max(offset);
+        self.reversed = offset < anchor;
+        self.marked = None;
+    }
+    pub fn select_all(&mut self) {
+        self.selection = 0..self.text.len();
+        self.reversed = false;
+        self.marked = None;
+    }
+    /// Left or right by a grapheme, or with `word` to the edge of a word;
+    /// with `extend`, grow the selection.
+    pub fn step(&mut self, right: bool, word: bool, extend: bool) {
+        if !extend && !word && !self.selection.is_empty() {
+            return self.move_cursor(right);
+        }
+        let head = self.head();
+        let offset = match (right, word) {
+            (true, true) => self.word_end(head),
+            (false, true) => self.word_start(head),
+            (true, false) => self.next_boundary(head),
+            (false, false) => self.previous_boundary(head),
+        };
+        self.set_cursor(offset, extend);
+    }
+    /// Home or End: the start or end of the cursor's line, or of the whole
+    /// text with `whole`.
+    pub fn line_edge(&mut self, end: bool, whole: bool, extend: bool) {
+        let head = self.head();
+        let offset = match (end, whole) {
+            (false, true) => 0,
+            (true, true) => self.text.len(),
+            (false, false) => self.text[..head].rfind('\n').map_or(0, |i| i + 1),
+            (true, false) => self.text[head..]
+                .find('\n')
+                .map_or(self.text.len(), |i| head + i),
+        };
+        self.set_cursor(offset, extend);
+    }
+    /// Ctrl+Backspace: delete back to the start of the word.
+    pub fn delete_word(&mut self) {
+        if self.selection.is_empty() {
+            self.selection.start = self.word_start(self.selection.start);
+        }
+        self.replace(None, "", false);
+    }
+    /// Select the word (or run of spaces or punctuation) around `offset`.
+    pub fn select_word_at(&mut self, offset: usize) {
+        let offset = offset.min(self.text.len());
+        let class = |c: char| {
+            if c.is_alphanumeric() || c == '_' {
+                0
+            } else if c.is_whitespace() {
+                1
+            } else {
+                2
+            }
+        };
+        let Some(c) = self.text[offset..]
+            .chars()
+            .next()
+            .or_else(|| self.text[..offset].chars().next_back())
+        else {
+            return;
+        };
+        let kind = class(c);
+        let start = self.text[..offset]
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| class(*c) == kind)
+            .last()
+            .map_or(offset, |(i, _)| i);
+        let end = self.text[offset..]
+            .char_indices()
+            .find(|(_, c)| class(*c) != kind)
+            .map_or(self.text.len(), |(i, _)| offset + i);
+        self.selection = start..end;
+        self.reversed = false;
+        self.marked = None;
+    }
+    fn word_start(&self, offset: usize) -> usize {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let before = &self.text[..offset];
+        let trimmed = before.trim_end_matches(|c: char| !word(c));
+        trimmed
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| word(*c))
+            .last()
+            .map_or(trimmed.len(), |(i, _)| i)
+    }
+    fn word_end(&self, offset: usize) -> usize {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let after = &self.text[offset..];
+        let skip = after.find(word).unwrap_or(after.len());
+        let rest = &after[skip..];
+        offset + skip + rest.find(|c: char| !word(c)).unwrap_or(rest.len())
     }
     fn previous_boundary(&self, offset: usize) -> usize {
         self.text
@@ -137,14 +257,14 @@ mod tests {
         text.replace(None, "abcd\r\nx\nwxyz", false);
         assert_eq!(text.text, "abcd\nx\nwxyz");
         text.selection = 3..3; // abc|d
-        assert!(!text.move_line(true));
-        assert!(text.move_line(false)); // x| (a short line: its end)
+        assert!(!text.move_line(true, false));
+        assert!(text.move_line(false, false)); // x| (a short line: its end)
         assert_eq!(text.selection, 6..6);
-        assert!(text.move_line(false)); // w|xyz: column 1, as on the line above
+        assert!(text.move_line(false, false)); // w|xyz: column 1, as on the line above
         assert_eq!(text.selection, 8..8);
-        assert!(!text.move_line(false));
-        assert!(text.move_line(true));
-        assert!(text.move_line(true));
+        assert!(!text.move_line(false, false));
+        assert!(text.move_line(true, false));
+        assert!(text.move_line(true, false));
         assert_eq!(text.selection, 1..1); // a|bcd
     }
 
@@ -166,6 +286,35 @@ mod tests {
             input.delete();
             assert_eq!(input.text, "az");
         }
+    }
+    #[test]
+    fn shift_word_and_line_motions() {
+        let mut input = TextBuffer {
+            multiline: true,
+            ..Default::default()
+        };
+        input.replace(None, "one two, three\nfour", false);
+        input.set_cursor(8, false); // after the comma
+        input.step(false, true, false);
+        assert_eq!(input.selection, 4..4); // |two
+        input.step(true, true, true);
+        assert_eq!((input.selection.clone(), input.reversed), (4..7, false));
+        input.set_cursor(4, false);
+        input.step(false, false, true);
+        input.step(false, false, true);
+        assert_eq!((input.selection.clone(), input.reversed), (2..4, true));
+        assert_eq!(input.head(), 2);
+        input.line_edge(true, false, false);
+        assert_eq!(input.selection, 14..14);
+        input.line_edge(false, false, true);
+        assert_eq!((input.selection.clone(), input.reversed), (0..14, true));
+        input.set_cursor(14, false);
+        input.delete_word();
+        assert_eq!(input.text, "one two, \nfour");
+        input.select_word_at(5);
+        assert_eq!(input.selection, 4..7);
+        assert!(input.move_line(false, true));
+        assert_eq!(input.anchor(), 4);
     }
     #[test]
     fn arrows_collapse_selection_to_its_edges() {

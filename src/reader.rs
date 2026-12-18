@@ -86,6 +86,30 @@ struct AskDraft {
 
 /// How a chat is listed by `ai_chats`: an arrow marks the book's current
 /// chat, a dot other chats that had questions about this book.
+/// A prompt's text as drawn: `prefix`, then the text with the cursor glyph
+/// (`INPUT_CARET`) inserted at byte `caret`.
+struct InputLayout {
+    layout: TextLayout,
+    prefix: usize,
+    caret: usize,
+}
+
+const INPUT_CARET: &str = "▏";
+
+impl InputLayout {
+    /// The text offset drawn at a byte of the laid-out string.
+    fn offset(&self, drawn: usize) -> usize {
+        let drawn = drawn.saturating_sub(self.prefix);
+        if drawn <= self.caret {
+            drawn
+        } else if drawn < self.caret + INPUT_CARET.len() {
+            self.caret
+        } else {
+            drawn - INPUT_CARET.len()
+        }
+    }
+}
+
 fn ai_chat_label(chat: &omapdf::ask::Chat) -> String {
     let mark = if chat.current {
         "→"
@@ -237,6 +261,11 @@ pub struct Reader {
     region_drag: Option<([f32; 2], [f32; 2])>,
     region_selection: Option<(String, omapdf::region::Region)>,
     ask_draft: Option<AskDraft>,
+    /// How the open prompt's text was last laid out, so a click can find the
+    /// offset under the pointer.
+    input_layout: std::cell::RefCell<Option<InputLayout>>,
+    /// The mouse is selecting text in the prompt.
+    input_dragging: bool,
     /// A question typed and then cancelled with Escape: the next Ask AI
     /// prompt starts with it.
     ask_unsent: String,
@@ -933,6 +962,8 @@ impl Reader {
             region_drag: None,
             region_selection: None,
             ask_draft: None,
+            input_layout: Default::default(),
+            input_dragging: false,
             ask_unsent: String::new(),
             ai_chats: Vec::new(),
             region_action: RegionAction::Select,
@@ -2160,6 +2191,102 @@ impl Reader {
         false
     }
 
+    /// The prompt's text after `prefix`, with its cursor and selection, laid
+    /// out so `click_input` can place the cursor under the pointer.
+    fn input_text(&self, prefix: &str) -> StyledText {
+        let input = &self.input;
+        let caret = input.head();
+        let drawn = |offset: usize| {
+            prefix.len() + offset + if offset > caret { INPUT_CARET.len() } else { 0 }
+        };
+        let highlights = if input.selection.is_empty() {
+            vec![]
+        } else {
+            vec![(
+                drawn(input.selection.start)..drawn(input.selection.end),
+                HighlightStyle {
+                    background_color: Some(rgb(self.appearance.selection).into()),
+                    ..Default::default()
+                },
+            )]
+        };
+        let text = StyledText::new(format!(
+            "{prefix}{}{INPUT_CARET}{}",
+            &input.text[..caret],
+            &input.text[caret..]
+        ))
+        .with_highlights(highlights);
+        *self.input_layout.borrow_mut() = Some(InputLayout {
+            layout: text.layout().clone(),
+            prefix: prefix.len(),
+            caret,
+        });
+        text
+    }
+
+    /// The text offset under the pointer, if the prompt's text is drawn.
+    fn input_offset(&self, position: Point<Pixels>) -> Option<usize> {
+        let layout = self.input_layout.borrow();
+        let layout = layout.as_ref()?;
+        let drawn = match layout.layout.index_for_position(position) {
+            Ok(index) | Err(index) => index,
+        };
+        let offset = layout.offset(drawn).min(self.input.text.len());
+        let text = &self.input.text;
+        Some(
+            (0..=offset)
+                .rev()
+                .find(|i| text.is_char_boundary(*i))
+                .unwrap_or(0),
+        )
+    }
+
+    /// Mouse handling for a prompt's text field: click places the cursor,
+    /// Shift+click and dragging select, a double click selects a word and a
+    /// triple click everything.
+    fn input_mouse<E: InteractiveElement>(element: E, cx: &mut Context<Self>) -> E {
+        element
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    if this.prompt.is_none() || this.prompt == Some(Prompt::Password) {
+                        return;
+                    }
+                    let Some(offset) = this.input_offset(event.position) else {
+                        return;
+                    };
+                    this.focus.focus(window);
+                    match event.click_count {
+                        2 => this.input.select_word_at(offset),
+                        3.. => this.input.select_all(),
+                        _ => this.input.set_cursor(offset, event.modifiers.shift),
+                    }
+                    this.input_dragging = event.click_count < 2;
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if !this.input_dragging {
+                    return;
+                }
+                if event.pressed_button != Some(MouseButton::Left) {
+                    this.input_dragging = false;
+                    return;
+                }
+                if let Some(offset) = this.input_offset(event.position)
+                    && offset != this.input.head()
+                {
+                    this.input.set_cursor(offset, true);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.input_dragging = false),
+            )
+    }
+
     fn command_box(&self, viewport_width: f32, cx: &mut Context<Self>) -> AnyElement {
         let candidates = self.command_candidates();
         let count = candidates.len();
@@ -2273,20 +2400,20 @@ impl Reader {
                 )
             })
             .child(
-                div()
-                    .id("command-input")
+                Self::input_mouse(div().id("command-input"), cx)
                     .relative()
                     .px_4()
                     .py_3()
                     .flex()
                     .items_center()
                     .overflow_hidden()
+                    .cursor_text()
                     .child(div().mr_2().text_color(rgb(theme.accent)).child(":"))
-                    .child(div().text_color(rgb(theme.foreground)).child(format!(
-                        "{}▏{}",
-                        &self.input.text[..self.input.selection.end],
-                        &self.input.text[self.input.selection.end..]
-                    )))
+                    .child(
+                        div()
+                            .text_color(rgb(theme.foreground))
+                            .child(self.input_text("")),
+                    )
                     .child(div().text_color(rgb(theme.muted)).child(ghost))
                     .child(
                         canvas(
@@ -4933,7 +5060,7 @@ impl Reader {
                 return;
             }
             if prompt == Prompt::Search && key.modifiers.control && key.key == "f" {
-                self.input.selection = 0..self.input.text.len();
+                self.input.select_all();
                 cx.stop_propagation();
                 cx.notify();
                 return;
@@ -4970,9 +5097,13 @@ impl Reader {
             } else if matches!(prompt, Prompt::Ask | Prompt::AskNew)
                 && matches!(key.key.as_str(), "up" | "down")
             {
-                self.input.move_line(key.key == "up");
-            } else if key.key == "backspace" {
-                self.input.backspace();
+                self.input.move_line(key.key == "up", key.modifiers.shift);
+            } else if key.key == "backspace" || (key.modifiers.control && key.key == "w") {
+                if key.modifiers.control || key.modifiers.alt {
+                    self.input.delete_word();
+                } else {
+                    self.input.backspace();
+                }
                 if prompt == Prompt::Filter {
                     self.panel_index = 0;
                 }
@@ -5090,17 +5221,33 @@ impl Reader {
                 }
             } else if key.key == "delete" {
                 self.input.delete();
-            } else if key.key == "left" {
-                self.input.move_cursor(false);
-            } else if key.key == "right" {
-                self.input.move_cursor(true);
-            } else if key.key == "home" {
-                self.input.selection = 0..0;
-            } else if key.key == "end" {
-                let end = self.input.text.len();
-                self.input.selection = end..end;
+            } else if matches!(key.key.as_str(), "left" | "right") {
+                self.input.step(
+                    key.key == "right",
+                    key.modifiers.control || key.modifiers.alt,
+                    key.modifiers.shift,
+                );
+            } else if matches!(key.key.as_str(), "home" | "end") {
+                self.input
+                    .line_edge(key.key == "end", key.modifiers.control, key.modifiers.shift);
             } else if key.modifiers.control && key.key == "a" {
-                self.input.selection = 0..self.input.text.len();
+                self.input.select_all();
+            } else if key.modifiers.control
+                && matches!(key.key.as_str(), "c" | "x")
+                && prompt != Prompt::Password
+            {
+                if self.input.selection.is_empty() {
+                    cx.stop_propagation();
+                    return;
+                }
+                let selected = self.input.text[self.input.selection.clone()].to_string();
+                cx.write_to_clipboard(ClipboardItem::new_string(selected));
+                if key.key == "x" {
+                    self.input.replace(None, "", false);
+                } else {
+                    cx.stop_propagation();
+                    return;
+                }
             } else {
                 return;
             }
@@ -6731,32 +6878,15 @@ impl Reader {
         } else {
             &self.query
         };
-        let input_display = if text.is_empty() {
-            "Search…".to_owned()
-        } else if editing {
-            format!(
-                "{}▏{}",
-                &text[..self.input.selection.end],
-                &text[self.input.selection.end..]
-            )
+        let input_display = if editing && !text.is_empty() {
+            self.input_text("")
+        } else if text.is_empty() {
+            StyledText::new("Search…")
         } else {
-            text.clone()
+            StyledText::new(text.clone())
         };
         let entity = cx.entity();
         let focus = self.focus.clone();
-        let input_display = StyledText::new(input_display).with_highlights(
-            if editing && !self.input.selection.is_empty() {
-                vec![(
-                    self.input.selection.clone(),
-                    HighlightStyle {
-                        background_color: Some(rgb(theme.selection).into()),
-                        ..Default::default()
-                    },
-                )]
-            } else {
-                vec![]
-            },
-        );
         let field = div()
             .id("search-field")
             .relative()
@@ -6794,6 +6924,7 @@ impl Reader {
                     cx.notify();
                 }),
             )
+            .when(editing, |field| Self::input_mouse(field, cx))
             .when(editing, |field| {
                 field.child(
                     canvas(
@@ -8500,6 +8631,8 @@ impl Reader {
 
 impl Render for Reader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Set again by whichever prompt field this frame draws.
+        *self.input_layout.get_mut() = None;
         if self.helper.is_some_and(|helper| helper.read(cx).is_err()) {
             self.helper = None;
         }
@@ -9460,7 +9593,9 @@ impl Render for Reader {
                 prompt.is_some() && self.prompt != Some(Prompt::Command),
                 |view| {
                     view.child(
-                        div()
+                        Self::input_mouse(div().id("prompt-box"), cx)
+                            .occlude()
+                            .cursor_text()
                             .absolute()
                             .bottom(px(24.))
                             .left(px((viewport_width - 560.).max(24.) / 2.))
@@ -9494,7 +9629,7 @@ impl Render for Reader {
                             })
                             .child(if let Some(prefix) = prompt {
                                 if self.prompt == Some(Prompt::Password) {
-                                    format!(
+                                    StyledText::new(format!(
                                         "{} · {prefix}{}▏{}",
                                         self.status,
                                         "•".repeat(
@@ -9507,7 +9642,7 @@ impl Render for Reader {
                                                 .chars()
                                                 .count()
                                         )
-                                    )
+                                    ))
                                 } else {
                                     // The Ask hint is a placeholder: typing replaces it.
                                     let prefix = if matches!(
@@ -9519,19 +9654,15 @@ impl Render for Reader {
                                     } else {
                                         prefix
                                     };
-                                    format!(
-                                        "{prefix}{}▏{}",
-                                        &self.input.text[..self.input.selection.end],
-                                        &self.input.text[self.input.selection.end..]
-                                    )
+                                    self.input_text(prefix)
                                 }
                             } else {
-                                format!(
+                                StyledText::new(format!(
                                     "{}   {}{}",
                                     self.status,
                                     self.count,
                                     self.sequence.join("")
-                                )
+                                ))
                             }),
                     )
                 },
