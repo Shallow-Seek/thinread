@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-// thinread-dsh-ask: send a question about what Thinread shows to a chat of a
-// running DeepSeek Harness web host (`dsh web` with dsh-acp-server mounted).
+// ask-ai: Thinread's Ask AI script, written once into Thinread's
+// configuration folder; edit or replace it as you like. It sends a question
+// about what Thinread shows to a chat of a running DeepSeek Harness web host
+// (`dsh web` with dsh-acp-server mounted).
 // The conversation itself continues in the browser tab; nothing waits here
 // for the answer.
 //
-//   thinread-dsh-ask send REQUEST.json   send the question Thinread wrote
-//   thinread-dsh-ask list BOOK           chats to pick from, as JSON
-//   thinread-dsh-ask pin BOOK SESSION    make SESSION the book's chat
+//   ask-ai send REQUEST.json   send the question Thinread wrote
+//   ask-ai list BOOK           chats to pick from, as JSON
+//   ask-ai pin BOOK SESSION    make SESSION the book's chat
 //
 // Each book (absolute file path) has one current chat: the one `pin` chose,
 // else the one its last question went to. A question with "new_chat" starts
@@ -423,7 +425,7 @@ try {
   if (command === 'send' && args[0]) await send(args[0]);
   else if (command === 'list' && args[0]) list(path.resolve(args[0]));
   else if (command === 'pin' && args[0]) pin(path.resolve(args[0]), args[1]);
-  else throw new Failure('usage: thinread-dsh-ask send REQUEST.json | list BOOK | pin BOOK SESSION');
+  else throw new Failure('usage: ask-ai send REQUEST.json | list BOOK | pin BOOK SESSION');
   process.exit(0);
 } catch (error) {
   process.stderr.write(`${error instanceof Failure ? error.message : `dsh-ask: ${error.stack || error}`}\n`);

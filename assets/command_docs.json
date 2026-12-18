@@ -134,7 +134,7 @@
   "toggle_visual_scroll": "Toggle visual scroll mode. In visual scroll mode, mouse wheel moves the ruler (the visual mark) instead of scrolling the document.",
   "toggle_window_configuration": "Toggle between one window/two window configuration settings.",
   "ai_chats": "List AI chats and choose the one this book's ask_ai questions go to.",
-  "ask_ai": "Ask an AI assistant about the selected area, the selected text or the current page; the question goes to this book's chat (ai_command, DeepSeek Harness by default) and the answer appears there. An argument is the question.",
+  "ask_ai": "Ask an AI assistant about the selected area, the selected text or the current page; the question goes to this book's chat through the ask-ai script in the configuration folder (DeepSeek Harness by default) and the answer appears there. An argument is the question.",
   "ask_ai_new": "Like ask_ai, but start a new chat, which becomes this book's chat.",
   "copy_file_path": "Copy the full path of the open document file.",
   "reveal_in_file_manager": "Show the open document file in the file manager.",

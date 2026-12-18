@@ -144,6 +144,12 @@ fn main() -> anyhow::Result<()> {
         config.join("thinread")
     });
     let config = omapdf::config::Config::load(&config_path)?;
+    // The first start writes the Ask AI script into the configuration
+    // folder; after that it is the user's.
+    let data_directory = library.parent().unwrap_or(std::path::Path::new("."));
+    if let Err(error) = omapdf::ask::write_default_script(&config_path, data_directory) {
+        eprintln!("Ask AI script: {error:#}");
+    }
     let rasterizer = Arc::new(omapdf::raster::Rasterizer::new());
     rasterizer.set_contrast(config.dark_contrast);
     rasterizer.set_quality(config.render_scale);

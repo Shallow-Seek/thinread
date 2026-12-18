@@ -3394,7 +3394,7 @@ impl Reader {
     }
 
     /// Gather the text (and image) of the question's subject in the
-    /// background and hand it to `ai_command`.
+    /// background and hand it to the Ask AI script.
     fn send_ask(&mut self, question: String, cx: &mut Context<Self>) {
         let Some(draft) = self.ask_draft.take() else {
             return;
@@ -3409,7 +3409,9 @@ impl Reader {
             "" => "Explain this.".to_string(),
             question => question.to_string(),
         };
-        let template = self.config.value("ai_command");
+        let Some(script) = self.ask_script() else {
+            return;
+        };
         let instructions = omapdf::ask::instructions(self.config.directory.as_deref());
         let renderer = self.rasterizer.clone();
         let cancel = self.index_cancel.clone();
@@ -3464,7 +3466,7 @@ impl Reader {
                 image: None,
                 instructions,
             };
-            omapdf::ask::send(&template, request, image)
+            omapdf::ask::send(&script, request, image)
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -3485,6 +3487,16 @@ impl Reader {
         .detach();
     }
 
+    /// The Ask AI script in the configuration folder, or None (with a
+    /// message) when there is no configuration folder.
+    fn ask_script(&mut self) -> Option<std::path::PathBuf> {
+        let script = self.config.directory.as_deref().map(omapdf::ask::script);
+        if script.is_none() {
+            self.set_status("No configuration folder for the Ask AI script".into());
+        }
+        script
+    }
+
     /// `ai_chats`: list the chats this book's questions can go to.
     fn load_ai_chats(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.document.as_ref() else {
@@ -3492,11 +3504,13 @@ impl Reader {
             return;
         };
         let path = std::path::absolute(&doc.path).unwrap_or_else(|_| doc.path.clone());
-        let template = self.config.value("ai_command");
+        let Some(script) = self.ask_script() else {
+            return;
+        };
         self.set_status("Loading AI chats…".into());
         let task = cx
             .background_executor()
-            .spawn(async move { omapdf::ask::list(&template, &path) });
+            .spawn(async move { omapdf::ask::list(&script, &path) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -3528,10 +3542,12 @@ impl Reader {
             return;
         };
         let path = std::path::absolute(&doc.path).unwrap_or_else(|_| doc.path.clone());
-        let template = self.config.value("ai_command");
+        let Some(script) = self.ask_script() else {
+            return;
+        };
         let task = cx
             .background_executor()
-            .spawn(async move { omapdf::ask::pin(&template, &path, &chat.id) });
+            .spawn(async move { omapdf::ask::pin(&script, &path, &chat.id) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {

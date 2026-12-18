@@ -158,7 +158,7 @@ pub fn description(command: &str) -> &'static str {
         }
         "ai_chats" => "List AI chats and choose the one this book's ask_ai questions go to.",
         "ask_ai" => {
-            "Ask an AI assistant about the selected area, the selected text or the current page; the question goes to this book's chat (ai_command, DeepSeek Harness by default) and the answer appears there. An argument is the question."
+            "Ask an AI assistant about the selected area, the selected text or the current page; the question goes to this book's chat through the ask-ai script in the configuration folder (DeepSeek Harness by default) and the answer appears there. An argument is the question."
         }
         "ask_ai_new" => "Like ask_ai, but start a new chat, which becomes this book's chat.",
         "clear_status_string" => "Clear the message in Thinread's statusbar.",

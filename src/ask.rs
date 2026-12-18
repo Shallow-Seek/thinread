@@ -1,17 +1,18 @@
 //! Ask an AI assistant about what the reader shows, without a chat in the
-//! reader: Thinread gathers the selection, area or page and hands it to an
-//! external helper (`ai_command`), and the conversation continues wherever
-//! that helper sends it (for DeepSeek Harness, its browser tab).
+//! reader: Thinread gathers the selection, area or page and hands it to the
+//! Ask AI script, `ask-ai` in the configuration folder, and the conversation
+//! continues wherever that script sends it (for DeepSeek Harness, its
+//! browser tab).
 //!
-//! The helper is called three ways:
+//! The script is called three ways:
 //!
 //! ```text
-//! <ai_command> send REQUEST.json    exit 0 when sent; stdout's last line is shown
-//! <ai_command> list BOOK            stdout: JSON array of Chat
-//! <ai_command> pin BOOK CHAT_ID     make CHAT_ID the book's chat
+//! ask-ai send REQUEST.json    exit 0 when sent; stdout's last line is shown
+//! ask-ai list BOOK            stdout: JSON array of Chat
+//! ask-ai pin BOOK CHAT_ID     make CHAT_ID the book's chat
 //! ```
 //!
-//! On failure the helper exits non-zero and its last line on stderr is shown.
+//! On failure the script exits non-zero and its last line on stderr is shown.
 
 use crate::document::{Document, Rect};
 use crate::region::{Region, Slice};
@@ -21,9 +22,58 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
 
-/// The helper used when `ai_command` is unset: the DeepSeek Harness bridge
-/// installed with Thinread's package.
-pub const DEFAULT_COMMAND: &str = "thinread-dsh-ask";
+/// The Ask AI script's name in the configuration folder.
+pub const SCRIPT_NAME: &str = "ask-ai";
+
+/// The script Thinread writes there the first time it starts: the DeepSeek
+/// Harness bridge.
+const DEFAULT_SCRIPT: &str = include_str!("../assets/ask-ai");
+
+/// Notes, beside the library, that the default script has been written, so
+/// that a script the user deletes stays deleted.
+const WRITTEN_MARKER: &str = "ask-ai-written";
+
+/// Where the Ask AI script is.
+pub fn script(config_directory: &Path) -> PathBuf {
+    config_directory.join(SCRIPT_NAME)
+}
+
+/// Write the default script into `config_directory`, once: after the first
+/// time (noted in `data_directory`) the file is the user's to edit, replace
+/// or delete. A script already there is left alone. Returns whether it wrote
+/// the script.
+pub fn write_default_script(config_directory: &Path, data_directory: &Path) -> Result<bool> {
+    let marker = data_directory.join(WRITTEN_MARKER);
+    if marker.exists() {
+        return Ok(false);
+    }
+    let path = script(config_directory);
+    let wrote = if path.symlink_metadata().is_ok() {
+        false
+    } else {
+        std::fs::create_dir_all(config_directory)
+            .with_context(|| format!("Cannot create {}", config_directory.display()))?;
+        std::fs::write(&path, DEFAULT_SCRIPT)
+            .with_context(|| format!("Cannot write {}", path.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        }
+        true
+    };
+    std::fs::create_dir_all(data_directory)
+        .with_context(|| format!("Cannot create {}", data_directory.display()))?;
+    std::fs::write(
+        &marker,
+        format!(
+            "Thinread wrote its default Ask AI script to {} and will not write it again.\n",
+            path.display()
+        ),
+    )
+    .with_context(|| format!("Cannot write {}", marker.display()))?;
+    Ok(wrote)
+}
 
 /// What `send` reads from REQUEST.json. Pages are 1-based positions in the
 /// file.
@@ -80,29 +130,21 @@ pub fn ask_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn program(template: &str) -> Result<Vec<String>> {
-    let template = template.trim();
-    let template = if template.is_empty() {
-        DEFAULT_COMMAND
-    } else {
-        template
-    };
-    let words = shlex::split(template).context("ai_command has unbalanced quotes")?;
-    if words.is_empty() {
-        bail!("ai_command is empty");
+/// Start the script at `path` with `arguments`, and wait for it.
+fn output(path: &Path, arguments: &[&std::ffi::OsStr]) -> Result<std::process::Output> {
+    if path.symlink_metadata().is_err() {
+        bail!("No Ask AI script at {}", path.display());
     }
-    Ok(words)
-}
-
-/// Run the helper and return its last line of output.
-fn run(template: &str, arguments: &[&std::ffi::OsStr]) -> Result<String> {
-    let words = program(template)?;
-    let output = Command::new(&words[0])
-        .args(&words[1..])
+    Command::new(path)
         .args(arguments)
         .stdin(Stdio::null())
         .output()
-        .with_context(|| format!("Cannot run {} (set ai_command)", words[0]))?;
+        .with_context(|| format!("Cannot run {}", path.display()))
+}
+
+/// Run the script and return its last line of output.
+fn run(path: &Path, arguments: &[&std::ffi::OsStr]) -> Result<String> {
+    let output = output(path, arguments)?;
     let last = |bytes: &[u8]| {
         String::from_utf8_lossy(bytes)
             .lines()
@@ -114,7 +156,7 @@ fn run(template: &str, arguments: &[&std::ffi::OsStr]) -> Result<String> {
     if !output.status.success() {
         let message = last(&output.stderr);
         bail!(if message.is_empty() {
-            format!("{} failed ({})", words[0], output.status)
+            format!("{} failed ({})", path.display(), output.status)
         } else {
             message
         });
@@ -122,9 +164,9 @@ fn run(template: &str, arguments: &[&std::ffi::OsStr]) -> Result<String> {
     Ok(last(&output.stdout))
 }
 
-/// Send `request`, with `image` as its PNG. Waits for the helper; the files
-/// written for it are removed afterwards.
-pub fn send(template: &str, mut request: Request, image: Option<Vec<u8>>) -> Result<String> {
+/// Send `request`, with `image` as its PNG, to the script at `path`. Waits
+/// for the script; the files written for it are removed afterwards.
+pub fn send(path: &Path, mut request: Request, image: Option<Vec<u8>>) -> Result<String> {
     let dir = ask_dir()?;
     let stamp = format!(
         "{}-{}",
@@ -142,7 +184,7 @@ pub fn send(template: &str, mut request: Request, image: Option<Vec<u8>>) -> Res
     }
     let result = std::fs::write(&request_path, serde_json::to_vec_pretty(&request)?)
         .context("Cannot write the question")
-        .and_then(|()| run(template, &["send".as_ref(), request_path.as_os_str()]));
+        .and_then(|()| run(path, &["send".as_ref(), request_path.as_os_str()]));
     let _ = std::fs::remove_file(&request_path);
     if image.is_some() {
         let _ = std::fs::remove_file(&image_path);
@@ -151,16 +193,8 @@ pub fn send(template: &str, mut request: Request, image: Option<Vec<u8>>) -> Res
 }
 
 /// The chats `book`'s questions can go to, the current one first.
-pub fn list(template: &str, book: &Path) -> Result<Vec<Chat>> {
-    let output = {
-        let words = program(template)?;
-        Command::new(&words[0])
-            .args(&words[1..])
-            .args(["list".as_ref(), book.as_os_str()])
-            .stdin(Stdio::null())
-            .output()
-            .with_context(|| format!("Cannot run {} (set ai_command)", words[0]))?
-    };
+pub fn list(path: &Path, book: &Path) -> Result<Vec<Chat>> {
+    let output = output(path, &["list".as_ref(), book.as_os_str()])?;
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
         bail!(if message.is_empty() {
@@ -179,8 +213,8 @@ pub fn list(template: &str, book: &Path) -> Result<Vec<Chat>> {
 }
 
 /// Make `id` the chat `book`'s questions go to.
-pub fn pin(template: &str, book: &Path, id: &str) -> Result<String> {
-    run(template, &["pin".as_ref(), book.as_os_str(), id.as_ref()])
+pub fn pin(path: &Path, book: &Path, id: &str) -> Result<String> {
+    run(path, &["pin".as_ref(), book.as_os_str(), id.as_ref()])
 }
 
 /// The text layer of `page` (0-based), loading it if needed.
@@ -269,24 +303,67 @@ mod tests {
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
-    #[test]
-    fn default_command_when_unset() {
-        assert_eq!(program("  ").unwrap(), vec![DEFAULT_COMMAND]);
-        assert_eq!(
-            program("node '/a b/ask.mjs'").unwrap(),
-            vec!["node", "/a b/ask.mjs"]
-        );
-        assert!(program("node 'unbalanced").is_err());
+    fn temporary(name: &str) -> PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("thinread-ask-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
     }
 
     #[test]
-    fn helper_output_and_errors() {
-        let ok = run("sh -c 'echo one; echo; echo sent' x", &[]).unwrap();
-        assert_eq!(ok, "sent");
-        let error = run("sh -c 'echo first >&2; echo why >&2; exit 3' x", &[]).unwrap_err();
-        assert_eq!(error.to_string(), "why");
-        let chats = list("sh -c 'echo \"[{\\\"id\\\":\\\"a\\\",\\\"title\\\":\\\"T\\\",\\\"current\\\":true}]\"' x", Path::new("/b.pdf")).unwrap();
+    fn default_script_is_written_once() {
+        let root = temporary("once");
+        let (config, data) = (root.join("config"), root.join("data"));
+        assert!(write_default_script(&config, &data).unwrap());
+        let path = script(&config);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), DEFAULT_SCRIPT);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+        // Deleted by the user: it stays deleted.
+        std::fs::remove_file(&path).unwrap();
+        assert!(!write_default_script(&config, &data).unwrap());
+        assert!(!path.exists());
+        let error = run(&path, &[]).unwrap_err().to_string();
+        assert!(error.starts_with("No Ask AI script at "), "{error}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn existing_script_is_kept() {
+        let root = temporary("kept");
+        let (config, data) = (root.join("config"), root.join("data"));
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(script(&config), "mine").unwrap();
+        assert!(!write_default_script(&config, &data).unwrap());
+        assert_eq!(std::fs::read_to_string(script(&config)).unwrap(), "mine");
+        assert!(data.join(WRITTEN_MARKER).exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn script_output_and_errors() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temporary("run");
+        let write = |name: &str, body: &str| {
+            let path = root.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let ok = write("ok", "echo one; echo; echo sent");
+        assert_eq!(run(&ok, &[]).unwrap(), "sent");
+        let failing = write("fail", "echo first >&2; echo why >&2; exit 3");
+        assert_eq!(run(&failing, &[]).unwrap_err().to_string(), "why");
+        let chats = write("list", r#"echo '[{"id":"a","title":"T","current":true}]'"#);
+        let chats = list(&chats, Path::new("/b.pdf")).unwrap();
         assert_eq!(chats.len(), 1);
         assert!(chats[0].current && !chats[0].book);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

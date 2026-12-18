@@ -287,15 +287,22 @@ instructions in `ai_instructions.md` (Settings → Configuration → AI
 instructions). They are sent at the start of each chat, and again with a
 chat's next question after you change them.
 
-By default the question goes to DeepSeek Harness
-running as `dsh web` with the `dsh-acp-server` plugin. The answer shows in its
-browser tab. The bundled helper `thinread-dsh-ask` needs Node.js. It reads the
-token from `~/.dsh/acp-token` or `DSH_ACP_TOKEN`, and the address from
-`DSH_ACP_URL` (default `http://127.0.0.1:3080`).
+Thinread hands the question to the script `ask-ai` in its configuration
+folder (`~/.config/thinread/ask-ai` on Linux, `~/Library/Application
+Support/thinread/ask-ai` on macOS). Thinread writes that script on its first
+start and never touches it again, so you can edit, replace or delete it.
+Without it, Ask AI does nothing; remove its items from the right-click menu in
+`menu_user.config` if you don't use it.
+
+The script Thinread writes sends the question to DeepSeek Harness running as
+`dsh web` with the `dsh-acp-server` plugin. The answer shows in its browser
+tab. The script needs Node.js. It reads the token from `~/.dsh/acp-token` or
+`DSH_ACP_TOKEN`, and the address from `DSH_ACP_URL` (default
+`http://127.0.0.1:3080`).
 
 DeepSeek Harness is the only assistant Thinread supports. To send questions
-elsewhere, set `ai_command` in `prefs_user.config` to a program of your own
-that handles `send REQUEST.json`, `list BOOK` and `pin BOOK ID`;
+elsewhere, replace `ask-ai` with a program of your own, in any language, that
+handles `send REQUEST.json`, `list BOOK` and `pin BOOK ID`;
 [ASK_AI_HELPERS.md](ASK_AI_HELPERS.md) describes the protocol.
 
 ## Interface

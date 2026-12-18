@@ -1,62 +1,62 @@
-# Writing an Ask AI helper
+# Writing an Ask AI script
 
 Thinread has no chat window and talks to no AI service itself. **Ask AI…**
 (`ask_ai`, `ask_ai_new`, `ai_chats`) gathers what you are reading and hands it
-to a helper program, the `ai_command` preference. The helper decides where the
-question goes, and the conversation continues there. Any program in any
-language can be a helper.
+to a script, `ask-ai` in Thinread's configuration folder:
 
-The one that comes with Thinread, and the default, is `thinread-dsh-ask`: it
-sends the question to a chat of a running DeepSeek Harness (`dsh web` with
-`dsh-acp-server`), and the answer shows in its browser tab. It needs Node.js.
+| System | Script |
+| --- | --- |
+| Linux | `~/.config/thinread/ask-ai` |
+| macOS | `~/Library/Application Support/thinread/ask-ai` |
 
-`thinread-dsh-ask` does not speak standard ACP: it uses DeepSeek Harness's
-HTTP transport and its own methods to queue a question in a chat that lives on
-in the browser. ACP agents such as Claude Code, Gemini CLI or Codex have no
-window of their own (the program that starts them shows the conversation), so
-pointing it at them does not work; they need a helper of their own that also
-gives the answer somewhere to appear.
+The script decides where the question goes, and the conversation continues
+there. It can be any program in any language: Thinread runs the file
+directly, so it must be executable, and a script needs a `#!` line.
 
-## Choosing a helper
+Thinread writes the default script there on its first start, and never again:
+from then on it is yours to edit, replace or delete. (A note beside the
+library, `ask-ai-written` (on Linux in `~/.local/share/thinread`), records that it was
+written; delete that note to have Thinread write the default once more, if
+`ask-ai` is missing.) Without the script Ask AI does nothing.
 
-Set `ai_command` in `prefs_user.config` (Settings → Configuration):
+The default script sends the question to a chat of a running DeepSeek Harness
+(`dsh web` with `dsh-acp-server`), and the answer shows in its browser tab. It
+needs Node.js. Its source is `assets/ask-ai` in Thinread's repository.
 
-```text
-ai_command my-ask-helper --some-option
-```
-
-The value is split into words like a shell would (quotes work), but no shell
-runs it: there are no pipes, `~` or `$VARIABLES`. Thinread appends the
-command's own arguments after these words, so options for the helper go in
-`ai_command` itself. Unset, it is `thinread-dsh-ask`.
+It does not speak standard ACP: it uses DeepSeek Harness's HTTP transport and
+its own methods to queue a question in a chat that lives on in the browser.
+ACP agents such as Claude Code, Gemini CLI or Codex have no window of their
+own (the program that starts them shows the conversation), so pointing it at
+them does not work; they need a script of their own that also gives the
+answer somewhere to appear.
 
 ## The protocol
 
-Thinread calls the helper in three ways. Each call has no stdin. It is judged
+Thinread calls the script in three ways. Each call has no stdin. It is judged
 by its exit status: on success Thinread shows the last non-empty line of
 stdout in its status bar; on failure (non-zero exit) it shows the last line
 of stderr, and for `send` keeps the typed question for the next prompt.
 
 ```text
-<ai_command> send REQUEST.json     ask a question
-<ai_command> list BOOK             the chats Choose AI chat… offers
-<ai_command> pin BOOK CHAT_ID      make CHAT_ID the book's chat
+ask-ai send REQUEST.json     ask a question
+ask-ai list BOOK             the chats Choose AI chat… offers
+ask-ai pin BOOK CHAT_ID      make CHAT_ID the book's chat
 ```
 
 `BOOK` is the absolute path of the open document. Only `send` is required; a
-helper that has no chats prints `[]` for `list` and fails `pin` with a
+script that has no chats prints `[]` for `list` and fails `pin` with a
 message.
 
 ### send
 
 `REQUEST.json` is a file in `~/.cache/thinread/ask/`. Thinread waits for
 `send` to exit (in the background; the reader stays usable) and then deletes
-it and its image, so a helper that hands the work to another process must
+it and its image, so a script that hands the work to another process must
 copy what it needs first. Fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `version` | number | `1`. A change that breaks helpers will raise it. |
+| `version` | number | `1`. A change that breaks scripts will raise it. |
 | `file` | string | Absolute path of the document. |
 | `page` | number | First page the question is about, counted from 1. |
 | `last_page` | number or null | Last page, when the subject spans pages. |
@@ -71,9 +71,9 @@ The subject is the selected area if there is one (`image`, with any text in
 `selection`), else the selected text (`selection`), else the page (`context`
 only, or `image` for a scanned page).
 
-Thinread sends `instructions` with every request. It is up to the helper to
+Thinread sends `instructions` with every request. It is up to the script to
 pass them on: once at the start of each chat, and again when they change, is
-what `thinread-dsh-ask` does. A helper that cannot tell chats apart should
+what the default script does. A script that cannot tell chats apart should
 send them every time.
 
 Print one line, such as `Sent: continue in the browser`. Keep it short: it is
@@ -96,17 +96,17 @@ through `pin`.
 ### pin
 
 Remember `CHAT_ID` as the chat `BOOK`'s next questions go to, and print a
-confirmation line. Keeping that book → chat map is the helper's job;
-`thinread-dsh-ask` keeps it in `~/.local/share/thinread/dsh-chats.json`.
+confirmation line. Keeping that book → chat map is the script's job;
+the default script keeps it in `~/.local/share/thinread/dsh-chats.json`.
 
-## A minimal helper
+## A minimal script
 
 This one copies the question and the passage to the clipboard on Wayland and
 ignores the rest:
 
 ```sh
 #!/bin/sh
-# ask-copy: a minimal ai_command (needs jq and wl-clipboard).
+# ask-copy: a minimal Ask AI script (needs jq and wl-clipboard).
 case "$1" in
 send)
     jq -r '"\(.question)\n\nFrom \(.file), page \(.page):\n\n\(.selection // .context // "")"' "$2" |
@@ -117,16 +117,15 @@ list) echo '[]' ;;
 esac
 ```
 
-Save it as `~/.local/bin/ask-copy`, make it executable, and set
-`ai_command ask-copy` (or its full path if `~/.local/bin` is not on the
-`PATH` Thinread starts with).
+Save it as `~/.config/thinread/ask-ai` in place of the default and make it
+executable (`chmod +x`).
 
-For a complete helper, see `tools/dsh-ask/thinread-dsh-ask.mjs` (Node:
-images, instructions, chats per book, `list` and `pin`). Test a helper without Thinread by writing a request by hand:
+For a complete script, see the default one, `assets/ask-ai` (Node:
+images, instructions, chats per book, `list` and `pin`). Test a script without Thinread by writing a request by hand:
 
 ```sh
 printf '%s' '{"version":1,"file":"/tmp/a.pdf","page":1,"last_page":null,
   "question":"Explain this.","new_chat":false,"selection":"Some text",
   "context":null,"image":null,"instructions":null}' > /tmp/request.json
-ask-copy send /tmp/request.json; echo "exit $?"
+~/.config/thinread/ask-ai send /tmp/request.json; echo "exit $?"
 ```
