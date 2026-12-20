@@ -5928,6 +5928,7 @@ dependencies = [
  "fast_image_resize",
  "gpui",
  "image",
+ "log",
  "md-5",
  "mupdf",
  "parking_lot",

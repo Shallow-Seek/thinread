@@ -566,7 +566,7 @@ impl Workspace {
         self.session_save_queue
             .submit((path.clone(), session), |(path, session)| {
                 if let Err(error) = session.save(&path) {
-                    eprintln!("Could not save tabs to {}: {error}", path.display());
+                    log::error!("Could not save tabs to {}: {error}", path.display());
                 }
             });
     }

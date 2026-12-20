@@ -37,6 +37,11 @@ fn send(output: &Output, message: &Value) {
 }
 
 fn show_message(output: &Output, error: bool, text: &str) {
+    if error {
+        log::error!("{text}");
+    } else {
+        log::info!("{text}");
+    }
     send(
         output,
         &json!({"jsonrpc": "2.0", "method": "window/showMessage",
@@ -219,7 +224,11 @@ impl Reader {
             commands: vec![if show { "live_open" } else { "live_reload" }.into()],
         };
         let position = jump.as_ref().filter(|_| show).and_then(Jump::position);
-        match crate::ipc::forward(&self.library(), &request) {
+        let forwarded = crate::ipc::forward(&self.library(), &request);
+        if let Err(error) = &forwarded {
+            log::warn!("cannot reach the reader for {}: {error:#}", pdf.display());
+        }
+        match forwarded {
             Ok(true) => {
                 // The forward search finds the live tab through its source map.
                 if let Some(position) = position {
@@ -251,13 +260,17 @@ impl Reader {
                         command.arg("--library").arg(library);
                     }
                     use std::os::unix::process::CommandExt;
-                    let _ = command
+                    match command
                         .process_group(0)
                         .env_remove("RTEX_TEXDIR")
                         .stdin(std::process::Stdio::null())
                         .stdout(std::process::Stdio::null())
                         .stderr(std::process::Stdio::null())
-                        .spawn();
+                        .spawn()
+                    {
+                        Ok(_) => log::info!("no reader running: started one for {}", pdf.display()),
+                        Err(error) => log::error!("cannot start the reader: {error}"),
+                    }
                 }
             }
             _ => {}
@@ -299,6 +312,7 @@ impl Server {
     /// Starts the project's preview, or shows it again if it is running, at
     /// `jump` as soon as there is a layout.
     fn start(&mut self, main: &Path, jump: Option<Jump>) {
+        log::info!("live preview of {} requested", main.display());
         if let Some(index) = self.live_index(main) {
             let live = &self.lives[index];
             *live.jump.lock() = jump;
@@ -358,6 +372,7 @@ impl Server {
     /// Stops the project's preview and closes its tab. (An editor that quits
     /// ends its previews through `shut_down` alone, leaving the tabs open.)
     fn stop(&mut self, main: &Path) {
+        log::info!("live preview of {} stopped", main.display());
         if let Some(index) = self.live_index(main) {
             let live = self.lives.remove(index);
             let pdf = live.pdf();
@@ -610,6 +625,7 @@ fn run_session(
                     ..
                 } => {
                     if matches!(compile, CompileStatus::Failed) || pages_total == 0 {
+                        log::debug!("live layout of {} failed", main.display());
                         if !reported_failure {
                             reported_failure = true;
                             show_message(
@@ -622,6 +638,11 @@ fn run_session(
                         continue;
                     }
                     reported_failure = false;
+                    log::debug!(
+                        "live layout of {}: {pages_total} pages, {} changed",
+                        main.display(),
+                        pages_changed.len()
+                    );
                     overlays.layout(
                         versions.source_revision,
                         &pages_changed,
@@ -669,16 +690,24 @@ pub fn run(library: Option<PathBuf>) -> Result<()> {
         lives: Vec::new(),
         reader: Arc::new(Mutex::new(reader)),
     };
+    log::info!("language server started ({})", env!("CARGO_PKG_VERSION"));
     let mut input = BufReader::new(std::io::stdin().lock());
-    while let Some(message) = read_message(&mut input)? {
-        if !server.handle(message) {
-            break;
+    let ended = (|| -> Result<()> {
+        while let Some(message) = read_message(&mut input)? {
+            if !server.handle(message) {
+                break;
+            }
         }
-    }
+        Ok(())
+    })();
     for live in std::mem::take(&mut server.lives) {
         live.shut_down();
     }
-    Ok(())
+    match &ended {
+        Ok(()) => log::info!("language server ended"),
+        Err(error) => log::error!("language server stopped: {error:#}"),
+    }
+    ended
 }
 
 #[cfg(test)]

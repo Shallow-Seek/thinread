@@ -307,7 +307,7 @@ impl Library {
                     .with_context(|| format!("Invalid library: {}", path.display()))?;
                 if let Err(error) = library.archive_sources(path) {
                     // A read-only library remains readable with the original data inline.
-                    eprintln!("Cannot archive retained imports: {error:#}");
+                    log::warn!("Cannot archive retained imports: {error:#}");
                 }
                 library.recent.truncate(256);
                 library.normalize_ids();

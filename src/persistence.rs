@@ -106,7 +106,7 @@ impl SharedLibrary {
                     Ok(())
                 })();
                 if let Err(error) = result {
-                    eprintln!("Cannot save library: {error:#}");
+                    log::error!("Cannot save library: {error:#}");
                     *errors.lock() = Some(format!("Cannot save library: {error:#}"));
                 }
             });

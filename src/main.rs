@@ -50,6 +50,9 @@ struct Arguments {
 
 fn main() -> anyhow::Result<()> {
     let mut arguments = Arguments::parse();
+    // A plain start is a request forwarded to the running reader until it
+    // turns out to be the reader itself.
+    omapdf::logging::init(if arguments.lsp { "lsp" } else { "cli" });
     if arguments.lsp {
         // rtex reads its support folder from the environment. Set it now,
         // while this process has a single thread.
@@ -133,9 +136,26 @@ fn main() -> anyhow::Result<()> {
                     },
                 )?;
             }
+            log::info!(
+                "forwarded to the running reader: {} {:?}",
+                request
+                    .file
+                    .as_ref()
+                    .map_or_else(|| "(no file)".into(), |file| file.display().to_string()),
+                request.commands
+            );
             return Ok(());
         }
-        omapdf::ipc::Instance::Primary(server) => server,
+        omapdf::ipc::Instance::Primary(server) => {
+            omapdf::logging::set_role("reader");
+            log::info!(
+                "Thinread {} started: {:?} {:?}",
+                env!("CARGO_PKG_VERSION"),
+                request.file,
+                request.commands
+            );
+            server
+        }
     };
     let requests = server.take_receiver();
 
@@ -148,7 +168,7 @@ fn main() -> anyhow::Result<()> {
     // folder; after that it is the user's.
     let data_directory = library.parent().unwrap_or(std::path::Path::new("."));
     if let Err(error) = omapdf::ask::write_default_script(&config_path, data_directory) {
-        eprintln!("Ask AI script: {error:#}");
+        log::warn!("Ask AI script: {error:#}");
     }
     let rasterizer = Arc::new(omapdf::raster::Rasterizer::new());
     rasterizer.set_contrast(config.dark_contrast);

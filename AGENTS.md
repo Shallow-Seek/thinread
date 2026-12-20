@@ -117,6 +117,16 @@ and rows, and the sources as built); `src/synctex.rs` searches it instead.
 A forward search for a source shown in a live tab goes to that tab, not
 to the PDF the editor compiled.
 
+## Logs
+
+Every Thinread process (the reader, `thinread --lsp`, and the short-lived
+processes that forward an editor's request to the reader) appends to
+`~/.local/state/thinread/thinread.log` (`src/logging.rs`; the cache folder on
+macOS). It records each SyncTeX search with its result and the engine's
+warning, status-bar messages, live-preview events, gpui warnings and panics.
+`THINREAD_LOG=debug` adds more; past 1 MiB it is moved to `thinread.log.1` at
+start-up. Read it first when the user reports a sync or preview problem.
+
 ## Desktop integration
 
 The desktop entry's `Exec` and `TryExec` use the absolute, unquoted path

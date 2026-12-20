@@ -2071,8 +2071,12 @@ impl Reader {
     }
 
     fn set_status(&mut self, message: String) {
-        self.status_since =
-            (!matches!(message.as_str(), "Ready" | "")).then(std::time::Instant::now);
+        let shown = !matches!(message.as_str(), "Ready" | "");
+        // The log keeps what the status bar said (errors included), once.
+        if shown && message != self.status {
+            log::info!(target: "thinread::status", "{message}");
+        }
+        self.status_since = shown.then(std::time::Instant::now);
         self.status = message;
     }
 

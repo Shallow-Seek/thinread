@@ -77,6 +77,6 @@ pub fn fallback_command(library: &Path) -> Result<Option<Command>> {
         .env("NODEVICE_SELECT", "1")
         .env("VK_LOADER_LAYERS_DISABLE", "~implicit~")
         .env("OMAPDF_SOFTWARE_VULKAN", "1");
-    eprintln!("Thinread: using bundled software Vulkan renderer (no host hardware Vulkan device)");
+    log::warn!("Using the bundled software Vulkan renderer (no host hardware Vulkan device)");
     Ok(Some(command))
 }

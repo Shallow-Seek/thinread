@@ -63,6 +63,9 @@ pub struct Target {
     pub glyphs: Vec<Rect>,
     /// Why the highlight is less precise than the cursor, for the status bar.
     pub note: Option<String>,
+    /// How the search went, for the log: the SyncTeX engine's warning, and
+    /// whether the source was newer than the PDF.
+    pub detail: Option<String>,
 }
 
 /// Whether `pdf` has a SyncTeX file next to it, in any of the names TeX engines use.
@@ -118,14 +121,20 @@ fn worker() -> &'static Worker {
                             hint,
                             reply,
                         } => {
-                            let _ = reply.send(inverse_now(&pdf, point, hint, &mut cache));
+                            let started = std::time::Instant::now();
+                            let result = inverse_now(&pdf, point, hint.clone(), &mut cache);
+                            log_inverse(&pdf, &point, hint.as_ref(), &result, started);
+                            let _ = reply.send(result);
                         }
                         Job::Forward {
                             document,
                             source,
                             reply,
                         } => {
-                            let _ = reply.send(forward_now(&document, &source));
+                            let started = std::time::Instant::now();
+                            let result = forward_now(&document, &source);
+                            log_forward(&document, &source, &result, started);
+                            let _ = reply.send(result);
                         }
                     }
                 }
@@ -171,6 +180,93 @@ pub fn inverse(
         let _ = reply.send(Err(anyhow::anyhow!("SyncTeX thread stopped")));
     }
     receiver
+}
+
+fn log_forward(
+    document: &Document,
+    source: &SourcePosition,
+    result: &Result<Target>,
+    started: std::time::Instant,
+) {
+    let request = format!(
+        "{}:{}:{} in {}",
+        source.file.display(),
+        source.line,
+        source.byte_column,
+        document.path.display()
+    );
+    let elapsed = started.elapsed().as_millis();
+    match result {
+        Ok(target) => {
+            let page = document.pages.get(target.page);
+            let text = |(first, last): (usize, usize)| -> String {
+                page.map(|page| {
+                    (first..=last.min(first + 8))
+                        .filter_map(|index| page.words.get(index).map(|word| word.text.as_str()))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .unwrap_or_default()
+            };
+            let shown = if !target.glyphs.is_empty() {
+                format!(
+                    "{} glyphs in {:?}",
+                    target.glyphs.len(),
+                    target.words.map(text).unwrap_or_default()
+                )
+            } else {
+                match target.words {
+                    Some((first, last)) if first == last => {
+                        format!("word {:?}", text((first, last)))
+                    }
+                    Some(words) => format!("line {:?}", text(words)),
+                    None => "box only".into(),
+                }
+            };
+            let detail = target
+                .detail
+                .as_ref()
+                .map_or_else(String::new, |detail| format!(" [{detail}]"));
+            log::info!(
+                "forward {request} -> page {}: {shown} ({elapsed} ms){detail}",
+                target.page + 1
+            );
+        }
+        Err(error) => log::warn!("forward {request} failed ({elapsed} ms): {error:#}"),
+    }
+}
+
+fn log_inverse(
+    pdf: &Path,
+    point: &engine::InversePoint,
+    hint: Option<&(String, usize)>,
+    result: &Result<SourcePosition>,
+    started: std::time::Instant,
+) {
+    let word = hint
+        .and_then(|(text, offset)| {
+            let words = engine::words(text);
+            let index = engine::word_index_at(text, &words, *offset)?;
+            Some(words[index].1.to_owned())
+        })
+        .unwrap_or_default();
+    let request = format!(
+        "{} page {} at {:.0},{:.0} {word:?}",
+        pdf.display(),
+        point.page,
+        point.x,
+        point.y_from_top
+    );
+    let elapsed = started.elapsed().as_millis();
+    match result {
+        Ok(position) => log::info!(
+            "inverse {request} -> {}:{}:{} ({elapsed} ms)",
+            position.file.display(),
+            position.line,
+            position.column
+        ),
+        Err(error) => log::warn!("inverse {request} failed ({elapsed} ms): {error:#}"),
+    }
 }
 
 /// Where `source` appears in `document`.
@@ -379,6 +475,17 @@ fn forward_now(document: &Document, source: &SourcePosition) -> Result<Target> {
             .or_else(|| words_in(content, &rect)),
         glyphs: vec![],
         note: None,
+        detail: [
+            stale.then(|| "source saved after the PDF was built".to_owned()),
+            // The engine's routine note on every word it keeps says nothing.
+            result
+                .warning
+                .clone()
+                .filter(|warning| !warning.starts_with("assuming saved source")),
+        ]
+        .into_iter()
+        .flatten()
+        .reduce(|a, b| format!("{a}; {b}")),
     };
     let narrowed = formula
         .as_ref()
@@ -643,6 +750,7 @@ fn live_forward(
             words: Some((word, word)),
             glyphs: vec![],
             note: None,
+            detail: Some("live layout".into()),
         });
     }
     let row = &unit.rows[expected];
@@ -659,6 +767,7 @@ fn live_forward(
         words,
         glyphs: vec![],
         note: None,
+        detail: Some("live layout".into()),
     })
 }
 

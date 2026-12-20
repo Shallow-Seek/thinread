@@ -16,6 +16,7 @@ pub mod layout;
 pub mod legacy_sqlite;
 pub mod live;
 pub mod live_overlay;
+pub mod logging;
 pub mod lsp;
 pub mod margins;
 pub mod memory;
