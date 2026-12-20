@@ -57,3 +57,10 @@ Subscribe to optional `zwp_pointer_gestures_v1` pinch events and `wl_touch` seat
 capabilities. Dispatch `PinchEvent` independently of wheel and mouse events.
 Touchscreen contacts are coalesced at `wl_touch.frame`; lifts, extra contacts, and
 cancellation end the gesture. The contact tracker is tested in `tests/pinch.rs`.
+
+Text truncation: a measured `Text` with `text_overflow` and no wrapping reused
+its first size for every later measurement, so text first measured at its full
+width was never cut when its container later shrank it, and showed no
+ellipsis. `elements/text.rs` now records the width each layout was truncated to
+and measures again when the available width changes. Tabs sized to their titles
+rely on this.

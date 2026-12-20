@@ -16,7 +16,7 @@ actions!(workspace, [NextTab, PreviousTab, CloseTab, TabOverview]);
 #[action(namespace = workspace, no_json)]
 pub struct GotoTab(pub usize);
 
-/// Width of one tab in the tab bar.
+/// Widest a tab gets; shorter titles make narrower tabs.
 const TAB_WIDTH: f32 = 192.;
 /// Height of the tab row: the tabs fill it.
 const TAB_BAR_HEIGHT: f32 = 24.;
@@ -623,7 +623,7 @@ impl Workspace {
                     .flex()
                     .gap_1()
                     .px_1()
-                    .w(px(TAB_WIDTH))
+                    .max_w(px(TAB_WIDTH))
                     .items_center()
                     .cursor_pointer()
                     .bg(rgb(theme.panel))
@@ -638,7 +638,7 @@ impl Workspace {
                                 .child((index + 1).to_string()),
                         )
                     })
-                    .child(div().flex_1().min_w_0().truncate().child(title))
+                    .child(div().min_w_0().truncate().child(title))
                     .tooltip(move |_, cx| {
                         cx.new(|_| crate::helper::Hint {
                             label: path.clone(),
