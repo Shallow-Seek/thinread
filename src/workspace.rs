@@ -19,7 +19,7 @@ pub struct GotoTab(pub usize);
 /// Width of one tab in the tab bar.
 const TAB_WIDTH: f32 = 192.;
 /// Height of the tab row: the tabs fill it.
-pub(crate) const TAB_BAR_HEIGHT: f32 = 24.;
+const TAB_BAR_HEIGHT: f32 = 24.;
 /// Width of the strip of tab marks; the marks themselves are narrower.
 const TAB_MARK_STRIP: f32 = 12.;
 /// Each tab's mark; with many tabs they shrink to fit the window.
@@ -113,7 +113,6 @@ pub struct Workspace {
     saved_session: Option<Session>,
     session_save_queue: crate::persistence::Pending<(PathBuf, Session)>,
     tab_scroll: ScrollHandle,
-    marks: bool,
     /// The tab bar is shown over the page, called up with `tab_overview`.
     bar_shown: bool,
 }
@@ -241,7 +240,6 @@ fn open_workspace(
                     saved_session: restored_snapshot,
                     session_save_queue: Default::default(),
                     tab_scroll: ScrollHandle::new(),
-                    marks: false,
                     bar_shown: false,
                 };
                 // Only the tab shown first opens now, with the head start
@@ -690,16 +688,9 @@ impl Render for Workspace {
             return div().into_any_element();
         }
         let reader = self.tabs[self.active].0.read(cx);
-        let marks = reader.tab_indicators();
-        if self.marks != marks {
-            // A bar shown again starts scrolled to the active tab.
-            self.marks = marks;
-            self.tab_scroll = ScrollHandle::new();
-            self.tab_scroll.scroll_to_item(self.active);
-        }
         let (theme, font_size) = reader.ui_appearance();
         let theme = theme.clone();
-        let inset = if marks && self.tabs.len() > 1 {
+        let inset = if self.tabs.len() > 1 {
             TAB_MARK_STRIP
         } else {
             0.
@@ -707,25 +698,7 @@ impl Render for Workspace {
         self.tabs[self.active]
             .0
             .update(cx, |reader, cx| reader.set_mark_inset(inset, cx));
-        if marks {
-            return self.render_with_marks(theme, font_size, cx);
-        }
-        let bar = self.tab_bar(&theme, cx);
-        Self::tab_keys(div(), cx)
-            .size_full()
-            .font_family(theme.font.clone())
-            .text_size(px(font_size))
-            .flex()
-            .flex_col()
-            .child(bar)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .child(self.tabs[self.active].0.clone()),
-            )
-            .into_any_element()
+        self.render_with_marks(theme, font_size, cx)
     }
 }
 

@@ -706,16 +706,6 @@ fn thumbnail_tallest(doc: &Document) -> f32 {
         .min(2.)
 }
 
-/// Space the workspace's tabs take from a reader: a bar on top, or nothing
-/// when tabs are marks drawn over the left edge.
-fn tab_bar_height(config: &Config) -> f32 {
-    if config.tab_indicators {
-        0.
-    } else {
-        crate::workspace::TAB_BAR_HEIGHT
-    }
-}
-
 fn estimate_initial_raster_width(
     doc: &Document,
     page_index: usize,
@@ -725,10 +715,9 @@ fn estimate_initial_raster_width(
     saved_span: Option<[f32; 2]>,
 ) -> u32 {
     let hint = load_viewport_hint();
-    let tab_h = tab_bar_height(config);
     let toolbar = if config.toolbar { TOOLBAR_HEIGHT } else { 0. };
     let viewport_width = hint.width.max(150.);
-    let viewport_height = (hint.height - tab_h - toolbar).max(100.);
+    let viewport_height = (hint.height - toolbar).max(100.);
     let padding = config.page_padding;
     let available = (viewport_width - padding * 2.).max(150.);
     let mode = config.layout;
@@ -1537,19 +1526,11 @@ impl Reader {
         self.startup_commands.extend(request.commands);
     }
 
-    pub fn tab_indicators(&self) -> bool {
-        self.config.tab_indicators
-    }
-
     pub fn set_mark_inset(&mut self, inset: f32, cx: &mut Context<Self>) {
         if self.mark_inset != inset {
             self.mark_inset = inset;
             cx.notify();
         }
-    }
-
-    fn tab_insets(&self) -> Size<Pixels> {
-        size(px(0.), px(tab_bar_height(&self.config)))
     }
 
     /// Whether a window position falls on the open sidebar.
@@ -1571,9 +1552,7 @@ impl Reader {
     }
 
     fn reader_viewport(&self, window: &Window) -> Size<Pixels> {
-        let size = window.viewport_size();
-        let insets = self.tab_insets();
-        gpui::size(size.width - insets.width, size.height - insets.height)
+        window.viewport_size()
     }
 
     pub fn ui_appearance(&self) -> (&Appearance, f32) {
@@ -6219,8 +6198,8 @@ impl Reader {
         self.layout_menu = false;
         self.context_scroll.set_offset(point(px(0.), px(0.)));
         self.context_menu = Some(MenuState {
-            x: f32::from(position.x - self.tab_insets().width),
-            y: f32::from(position.y - self.tab_insets().height),
+            x: f32::from(position.x),
+            y: f32::from(position.y),
             page,
             word,
             link,
@@ -8446,7 +8425,7 @@ impl Reader {
             .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 // The toolbar's search button toggles the box itself.
-                let toolbar_bottom = f32::from(this.tab_insets().height) + this.toolbar_height();
+                let toolbar_bottom = this.toolbar_height();
                 if this.panel == Some(Panel::Search)
                     && this.edge_drag.is_none()
                     && f32::from(event.position.y) >= toolbar_bottom
@@ -8836,11 +8815,7 @@ impl Render for Reader {
                 )
             });
         }
-        let insets = self.tab_insets();
-        self.viewport_origin = [
-            f32::from(insets.width),
-            f32::from(insets.height) + self.toolbar_height(),
-        ];
+        self.viewport_origin = [0., self.toolbar_height()];
         self.viewport_size = [viewport_width, viewport_height];
         self.display_width = width;
         if self.motion.target.is_some() {
@@ -9475,9 +9450,7 @@ impl Render for Reader {
                         .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
                         .opacity(layout_opacity)
                         .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                            if event.position.y
-                                > px(this.toolbar_height()) + this.tab_insets().height
-                            {
+                            if event.position.y > px(this.toolbar_height()) {
                                 this.layout_menu = false;
                                 cx.notify();
                             }
@@ -10066,9 +10039,9 @@ mod keyboard_tests {
 #[cfg(test)]
 mod chrome_tests {
     use super::{
-        Config, SEARCH_COLLAPSED_HEIGHT, SEARCH_MIN_EXPANDED, THUMBNAIL_COLUMN_GAP,
-        THUMBNAIL_EXTRA, THUMBNAIL_SIDES, flash_opacity, scrollbar_thumb, search_box_height,
-        search_collapsed, tab_bar_height, thumbnail_grid,
+        SEARCH_COLLAPSED_HEIGHT, SEARCH_MIN_EXPANDED, THUMBNAIL_COLUMN_GAP, THUMBNAIL_EXTRA,
+        THUMBNAIL_SIDES, flash_opacity, scrollbar_thumb, search_box_height, search_collapsed,
+        thumbnail_grid,
     };
 
     #[test]
@@ -10112,17 +10085,6 @@ mod chrome_tests {
         assert!((flash_opacity(1.4) - 0.5).abs() < 1e-5);
         assert_eq!(flash_opacity(1.6), 0.);
         assert_eq!(flash_opacity(30.), 0.);
-    }
-
-    #[test]
-    fn tab_marks_take_no_space_from_the_document() {
-        let mut config = Config {
-            tab_indicators: true,
-            ..Config::default()
-        };
-        assert_eq!(tab_bar_height(&config), 0.);
-        config.tab_indicators = false;
-        assert_eq!(tab_bar_height(&config), crate::workspace::TAB_BAR_HEIGHT);
     }
 }
 

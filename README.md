@@ -93,8 +93,8 @@ documents can run Lua.
 | Ask about a passage | **Ask AI…** in the right-click menu sends the selection, an area or the page to an AI assistant. [How it works](docs/guide.md#ask-ai-about-what-you-read) |
 
 The toolbar is hidden; the page number sits in the bottom-right corner. Turn
-it back on in **Settings → Appearance**, along with the tab bar, page
-separators and a scrollbar. [The interface in detail](docs/guide.md#interface)
+it back on in **Settings → Appearance**, along with page separators and a
+scrollbar. [The interface in detail](docs/guide.md#interface)
 
 ## Keys
 

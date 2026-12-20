@@ -69,8 +69,6 @@ with tempfile.TemporaryDirectory(prefix='omapdf-multidoc-') as temporary:
         wait(lambda: session()['active'] == 0)
         key('g', ''); key('t', 'SHIFT')
         wait(lambda: session()['active'] == 1)
-        remote('set_preference tab_indicators 0')
-        wait(lambda: preferences.exists() and 'tab_indicators 0' in preferences.read_text())
         remote('quit'); process.wait(timeout=10)
         process = subprocess.Popen(base, stdout=log, stderr=subprocess.STDOUT, env=environment)
         wait(lambda: len(clients()) == 1)
@@ -80,7 +78,7 @@ with tempfile.TemporaryDirectory(prefix='omapdf-multidoc-') as temporary:
         remote('layout_menu'); time.sleep(.3)
         key('j', ''); key('Return', '')
         wait(lambda: preferences.exists() and 'page_layout spread' in preferences.read_text())
-        remote('set_preference page_layout single;set_preference tab_indicators 1')
+        remote('set_preference page_layout single')
         key('g', ''); key('q', '')
         wait(lambda: session() == {'paths': [paths[1]], 'active': 0})
         # Continuations belong to the destination reader, including repeated CLI commands and nested opens.

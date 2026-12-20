@@ -312,8 +312,8 @@ edge of the window: hover a mark to see its file's path, click it to switch, and
 middle-click it to close the tab. `gt` and `gT` switch to the next and
 previous tab, and `3gt` to the third, as in Vim; marks count from the top.
 `gl` (`tab_overview`) shows the numbered tab bar over the page, and hides it
-again. Turn off **Settings → Appearance → Tab marks** to keep the tab bar along
-the top. Hover a tab in the bar to see its file's path.
+again; switching tabs hides it too. Hover a tab in the bar to see its file's
+path.
 
 The toolbar is hidden by default; the page number then stays in the
 bottom-right corner. Run `toggle_toolbar` or turn on

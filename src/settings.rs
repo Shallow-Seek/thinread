@@ -23,13 +23,6 @@ pub const SETTINGS: &[Setting] = &[
         kind: Kind::Toggle,
     },
     Setting {
-        key: "tab_indicators",
-        title: "Tab marks",
-        description: "Show tabs as coloured marks on the left edge instead of a tab bar",
-        section: "Appearance",
-        kind: Kind::Toggle,
-    },
-    Setting {
         key: "show_toolbar",
         title: "Toolbar",
         description: "Show the row of buttons above the document",
