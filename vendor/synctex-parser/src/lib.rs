@@ -25,7 +25,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use tex::*;
-pub use math::{FormulaMatch, formula_glyphs, in_formula};
+pub use math::{FormulaMatch, FormulaSource, formula_glyphs, formula_source, in_formula};
 pub use tex::{is_spacing_diacritic, word_index_at, words};
 use unicode_normalization::char::is_combining_mark;
 

@@ -2745,23 +2745,12 @@ pub fn in_formula(source: &str, byte: usize) -> bool {
         .any(|region| region.start <= byte && byte < region.end)
 }
 
-/// Thinread: which characters of a PDF formula print the source token at `byte`.
-///
-/// `pdf` holds the formula's characters in the PDF's reading order. The
-/// formula holding `byte` is turned into the glyphs it prints, each tied to
-/// its source bytes (the same atoms inverse search matches), and lined up
-/// with `pdf`: the result tells which characters of `pdf` the cursor's token
-/// prints (`2050` its four digits, `\sqrt` its radical, `^{14}` its exponent)
-/// and how well the formula matched; `None` when `byte` is not in a formula or
-/// it could not be aligned.
-/// `extra_sources` are other files whose macro definitions apply (the
-/// project's main file when `source` is an included chapter).
-pub fn formula_glyphs(
+/// Run `run` with the analysis of `source` (macros from `extra_sources` too).
+fn with_analysis<T>(
     source: &str,
     extra_sources: &[&str],
-    byte: usize,
-    pdf: &[char],
-) -> Option<FormulaMatch> {
+    run: impl FnOnce(&crate::tex::SourceAnalysis<'_>, &crate::Operation) -> Option<T>,
+) -> Option<T> {
     let operation = crate::Operation::new(std::time::Duration::from_secs(2));
     let index = std::rc::Rc::new(crate::tex::SourceFileIndex::new(source, &operation));
     let extra_indices = extra_sources
@@ -2775,17 +2764,23 @@ pub fn formula_glyphs(
         extra_indices,
         &operation,
     );
-    let region = analysis
-        .math_regions()
-        .iter()
-        .find(|region| region.start <= byte && byte < region.end)?
-        .clone();
+    run(&analysis, &operation)
+}
+
+/// The glyphs the formula `region` prints, each with its source bytes, and
+/// for inline math the prose beside it (which tells repeated formulas apart).
+fn formula_atoms(
+    source: &str,
+    region: &Range<usize>,
+    analysis: &crate::tex::SourceAnalysis<'_>,
+    operation: &crate::Operation,
+) -> Option<Vec<Atom>> {
     let macros = analysis.macros(crate::tex::WordLocationMode::Strict);
     let mut unknown = false;
     let atoms: Vec<Atom> = atoms_with_macros(
         source,
         region.clone(),
-        (macros, &operation),
+        (macros, operation),
         0,
         None,
         &[],
@@ -2794,22 +2789,31 @@ pub fn formula_glyphs(
     .into_iter()
     .filter(|atom| !unmatchable_pdf_atom(atom.value))
     .collect();
-    // Inline math: the prose beside it tells repeated formulas apart.
-    let atoms: Vec<Atom> = inline_context(source, &region, atoms)
-        .into_iter()
-        .filter(|atom| !unmatchable_pdf_atom(atom.value))
-        .collect();
-    let selected = token_atoms(source, &region, byte, &atoms, macros);
-    // PDF characters as atoms, spanning their index in `pdf`.
+    Some(
+        inline_context(source, region, atoms)
+            .into_iter()
+            .filter(|atom| !unmatchable_pdf_atom(atom.value))
+            .collect(),
+    )
+}
+
+/// PDF characters as atoms, each spanning its index in `pdf`.
+fn pdf_atoms(pdf: &[char]) -> Vec<Atom> {
     let mut printed = Vec::with_capacity(pdf.len());
     for (at, &value) in pdf.iter().enumerate() {
         append(&mut printed, value, at..at + 1);
     }
     collapse_pdf_composites(&mut printed);
-    let mut pairs = aligned(&atoms, &printed)?;
+    printed
+}
+
+/// `(source atom, pdf atom)` pairs of a formula lined up with PDF text,
+/// sorted by source atom.
+fn matched_pairs(atoms: &[Atom], printed: &[Atom]) -> Option<Vec<(usize, usize)>> {
+    let mut pairs = aligned(atoms, printed)?;
     // A glyph TeX sets out of source order (a radical raised before what
-    // precedes it, a superscript on its own line) is left out of the
-    // alignment: look for it among the unmatched characters close by.
+    // precedes it, a superscript written before its subscript) is left out
+    // of the alignment: look for it among the unmatched characters close by.
     for i in 0..atoms.len() {
         if pairs.iter().any(|(source, _)| *source == i) {
             continue;
@@ -2825,39 +2829,153 @@ pub fn formula_glyphs(
         };
         let taken = |j: usize| pairs.iter().any(|(_, pdf)| *pdf == j);
         if let Some(j) = (near.saturating_sub(4)..(near + 5).min(printed.len()))
-            .filter(|&j| same_glyph(atoms[i].value, printed[j].value) && !taken(j))
-            .min_by_key(|&j| j.abs_diff(near))
+            .filter(|&j| glyph_score(atoms[i].value, printed[j].value) > 0 && !taken(j))
+            .min_by_key(|&j| (glyph_score(atoms[i].value, printed[j].value) < 2, j.abs_diff(near)))
         {
-            let at = pairs.partition_point(|(source, _)| *source < i);
             pairs.insert(at, (i, j));
         }
     }
-    // How well they match: the share of the stretch of PDF text matched that
-    // the formula explains, and the share of the cursor line's glyphs found.
-    let line_start = source[..byte].rfind('\n').map_or(0, |at| at + 1);
-    let line_end = source[byte..].find('\n').map_or(source.len(), |at| byte + at);
-    let on_line = |atom: &Atom| line_start <= atom.span.start && atom.span.start < line_end;
-    let line_atoms = atoms.iter().filter(|atom| on_line(atom)).count();
-    let line_found = pairs.iter().filter(|(i, _)| on_line(&atoms[*i])).count();
+    Some(pairs)
+}
+
+/// The share of the stretch of PDF atoms spanned by `pairs` that they match.
+fn density(pairs: &[(usize, usize)]) -> f32 {
     let first = pairs.iter().map(|pair| pair.1).min();
     let last = pairs.iter().map(|pair| pair.1).max();
-    let density = match (first, last) {
+    match (first, last) {
         (Some(first), Some(last)) => pairs.len() as f32 / (last - first + 1) as f32,
         _ => 0.,
-    };
-    let share = density.min(line_found as f32 / line_atoms.max(1) as f32);
-    let mut found: Vec<usize> = pairs
-        .iter()
-        .filter(|(source, _)| selected.contains(source))
-        .flat_map(|&(_, pdf)| printed[pdf].span.clone())
-        .collect();
-    found.sort_unstable();
-    found.dedup();
-    Some(FormulaMatch {
-        glyphs: found,
-        share,
-        matched: pairs.len(),
+    }
+}
+
+/// Thinread: which characters of a PDF formula print the source token at `byte`.
+///
+/// `pdf` holds the characters around the formula in the PDF's reading order.
+/// The formula holding `byte` is turned into the glyphs it prints, each tied
+/// to its source bytes (the same atoms inverse search matches), and lined up
+/// with `pdf`: the result tells which characters of `pdf` the cursor's token
+/// prints (`2050` its four digits, `\sqrt` its radical, `^{14}` its exponent)
+/// and how well the formula matched; `None` when `byte` is not in a formula or
+/// it could not be aligned.
+/// `extra_sources` are other files whose macro definitions apply (the
+/// project's main file when `source` is an included chapter).
+pub fn formula_glyphs(
+    source: &str,
+    extra_sources: &[&str],
+    byte: usize,
+    pdf: &[char],
+) -> Option<FormulaMatch> {
+    with_analysis(source, extra_sources, |analysis, operation| {
+        let region = analysis
+            .math_regions()
+            .iter()
+            .find(|region| region.start <= byte && byte < region.end)?
+            .clone();
+        let atoms = formula_atoms(source, &region, analysis, operation)?;
+        let macros = analysis.macros(crate::tex::WordLocationMode::Strict);
+        let selected = token_atoms(source, &region, byte, &atoms, macros);
+        let printed = pdf_atoms(pdf);
+        let pairs = matched_pairs(&atoms, &printed)?;
+        // How well they match: the share of the stretch of PDF text matched
+        // that the formula explains, and the share of the cursor line's
+        // glyphs found.
+        let line_start = source[..byte].rfind('\n').map_or(0, |at| at + 1);
+        let line_end = source[byte..].find('\n').map_or(source.len(), |at| byte + at);
+        let on_line = |atom: &Atom| line_start <= atom.span.start && atom.span.start < line_end;
+        let line_atoms = atoms.iter().filter(|atom| on_line(atom)).count();
+        let line_found = pairs.iter().filter(|(i, _)| on_line(&atoms[*i])).count();
+        let share = density(&pairs).min(line_found as f32 / line_atoms.max(1) as f32);
+        let mut found: Vec<usize> = pairs
+            .iter()
+            .filter(|(source, _)| selected.contains(source))
+            .flat_map(|&(_, pdf)| printed[pdf].span.clone())
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        Some(FormulaMatch {
+            glyphs: found,
+            share,
+            matched: pairs.len(),
+        })
     })
+}
+
+/// Thinread: the source of a clicked formula glyph (inverse search).
+///
+/// `pdf` holds the characters around the click in reading order and
+/// `clicked` the index of the one clicked. Each formula of `source` that
+/// touches the 1-based source `lines` around `anchor` (the line SyncTeX puts
+/// the click on) is lined up with `pdf` the way `formula_glyphs` does it; of
+/// those that match the clicked character, one on the anchor line wins, then
+/// the one matching the most glyphs. Its token printing the clicked glyph
+/// gives the byte offset. `None` when the click is not on a formula glyph
+/// found so.
+pub fn formula_source(
+    source: &str,
+    extra_sources: &[&str],
+    lines: std::ops::RangeInclusive<u32>,
+    anchor: u32,
+    pdf: &[char],
+    clicked: usize,
+) -> Option<FormulaSource> {
+    let line_byte = |line: u32| -> usize {
+        source
+            .split_inclusive('\n')
+            .take(line.saturating_sub(1) as usize)
+            .map(str::len)
+            .sum()
+    };
+    let (first, last) = (line_byte(*lines.start()), line_byte(lines.end() + 1));
+    let anchor = line_byte(anchor)..line_byte(anchor + 1).max(line_byte(anchor) + 1);
+    with_analysis(source, extra_sources, |analysis, operation| {
+        let printed = pdf_atoms(pdf);
+        let target = printed.iter().position(|atom| atom.span.contains(&clicked))?;
+        analysis
+            .math_regions()
+            .iter()
+            .filter(|region| region.start < last.max(first + 1) && first < region.end)
+            .filter_map(|region| {
+                let atoms = formula_atoms(source, region, analysis, operation)?;
+                let pairs = matched_pairs(&atoms, &printed)?;
+                let &(atom, _) = pairs.iter().find(|(_, pdf)| *pdf == target)?;
+                // The prose beside inline math is located by prose matching.
+                if !region.contains(&atoms[atom].span.start) {
+                    return None;
+                }
+                let on_anchor = region.start < anchor.end && anchor.start < region.end;
+                Some((
+                    (on_anchor, pairs.len()),
+                    FormulaSource {
+                        byte: atoms[atom].span.start,
+                        share: density(&pairs),
+                        coverage: pairs.len() as f32 / atoms.len().max(1) as f32,
+                        matched: pairs.len(),
+                        pdf: pairs
+                            .iter()
+                            .flat_map(|&(_, pdf)| printed[pdf].span.clone())
+                            .collect(),
+                    },
+                ))
+            })
+            .max_by_key(|(rank, _)| *rank)
+            .map(|(_, found)| found)
+    })
+}
+
+/// Thinread: where a clicked formula glyph comes from.
+#[derive(Clone, Debug)]
+pub struct FormulaSource {
+    /// Byte offset in the source of the token that prints the glyph.
+    pub byte: usize,
+    /// The share of the matched stretch of PDF characters the formula explains.
+    pub share: f32,
+    /// The share of the formula's glyphs (and the prose beside inline math)
+    /// that matched.
+    pub coverage: f32,
+    /// How many glyphs matched.
+    pub matched: usize,
+    /// Indices into the PDF characters of those matched.
+    pub pdf: Vec<usize>,
 }
 
 /// Thinread: how a formula lines up with a stretch of PDF characters.
@@ -3008,28 +3126,36 @@ fn command_end(source: &str, start: usize) -> usize {
     command(source, start).1
 }
 
-/// Whether the source glyph `source` can print as the PDF character `pdf`.
-/// TeX's Type 1 math extension font (cmex) has no Unicode names for its big
-/// operators, so PDF text shows them as U+FFFD (MuPDF) or as the letter at
-/// their code (the display integral `Z`, the text-size sum `P`).
-fn same_glyph(source: char, pdf: char) -> bool {
-    let big_operator = matches!(source, '∫' | '∮' | '∑' | '∏' | '⋃' | '⋂');
-    source == pdf
-        || big_operator && pdf == '\u{fffd}'
-        || matches!(
-            (source, pdf),
-            ('∫', 'R' | 'Z')
-                | ('∮', 'H' | 'I')
-                | ('∑', 'P' | 'X')
-                | ('∏', 'Q' | 'Y')
-                | ('⋃', 'S' | '[')
-                | ('⋂', 'T' | '\\')
-        )
+/// How well the source glyph `source` matches the PDF character `pdf`: 2 for
+/// the same glyph, 1 for a glyph PDF text cannot name, -1 otherwise.
+///
+/// TeX's Type 1 math extension font (cmex: big operators, tall radicals, big
+/// delimiters, wide accents) has no Unicode names, so PDF text shows its
+/// glyphs as U+FFFD (MuPDF) or as the letter at their code (the display
+/// integral `Z`, the text-size sum `P`). U+FFFD may stand for any glyph but a
+/// letter or digit: a weak match, which the glyphs around it confirm.
+fn glyph_score(source: char, pdf: char) -> i32 {
+    let letter_code = matches!(
+        (source, pdf),
+        ('∫', 'R' | 'Z')
+            | ('∮', 'H' | 'I')
+            | ('∑', 'P' | 'X')
+            | ('∏', 'Q' | 'Y')
+            | ('⋃', 'S' | '[')
+            | ('⋂', 'T' | '\\')
+    );
+    if source == pdf || letter_code {
+        2
+    } else if pdf == '\u{fffd}' && !source.is_alphanumeric() {
+        1
+    } else {
+        -1
+    }
 }
 
 /// Fitting alignment of the formula's glyphs (`source`, all of them) inside
-/// the PDF characters (`pdf`, any stretch of them): a match scores 2, a
-/// mismatch or a glyph skipped on either side costs 1, and PDF characters
+/// the PDF characters (`pdf`, any stretch of them): a match scores by
+/// `glyph_score`, a mismatch or a glyph skipped on either side costs 1, and PDF characters
 /// before and after the stretch are free. Returns the matched
 /// `(source atom, pdf atom)` pairs; `None` for formulas too long to align.
 fn aligned(source: &[Atom], pdf: &[Atom]) -> Option<Vec<(usize, usize)>> {
@@ -3042,11 +3168,7 @@ fn aligned(source: &[Atom], pdf: &[Atom]) -> Option<Vec<(usize, usize)>> {
     for i in 1..=n {
         table[i * width] = -(i as i32);
         for j in 1..=m {
-            let pair = if same_glyph(source[i - 1].value, pdf[j - 1].value) {
-                2
-            } else {
-                -1
-            };
+            let pair = glyph_score(source[i - 1].value, pdf[j - 1].value);
             table[i * width + j] = (table[(i - 1) * width + j - 1] + pair)
                 .max(table[(i - 1) * width + j] - 1)
                 .max(table[i * width + j - 1] - 1);
@@ -3057,9 +3179,9 @@ fn aligned(source: &[Atom], pdf: &[Atom]) -> Option<Vec<(usize, usize)>> {
     let mut pairs = Vec::new();
     while i > 0 && j > 0 {
         let here = table[i * width + j];
-        let same = same_glyph(source[i - 1].value, pdf[j - 1].value);
-        if here == table[(i - 1) * width + j - 1] + if same { 2 } else { -1 } {
-            if same {
+        let pair = glyph_score(source[i - 1].value, pdf[j - 1].value);
+        if here == table[(i - 1) * width + j - 1] + pair {
+            if pair > 0 {
                 pairs.push((i - 1, j - 1));
             }
             i -= 1;
@@ -3120,6 +3242,44 @@ mod tests {
         let source = "\\[ f(x) = \\int_0^1 g\\,dx + \\sum_k k \\]\n";
         assert_eq!(highlighted(source, "\\int", 0, "f(x)=\u{fffd}10g dx+ X k k"), "\u{fffd}");
         assert_eq!(highlighted(source, "\\sum", 0, "f(x)=Z10g dx+ X k k"), "X");
+    }
+
+    /// The source text from the token a click on the `nth` `glyph` of `pdf`
+    /// (spaces left out) leads to, for a formula on line 1 of `source`.
+    fn clicked(source: &str, pdf: &str, glyph: char, nth: usize) -> String {
+        let pdf: Vec<char> = pdf.chars().filter(|c| !c.is_whitespace()).collect();
+        let at = (0..pdf.len()).filter(|&i| pdf[i] == glyph).nth(nth).unwrap();
+        let found = formula_source(source, &[], 1..=1, 1, &pdf, at).unwrap();
+        assert!(found.share > 0.6, "share {}", found.share);
+        source[found.byte..].chars().take(6).collect()
+    }
+
+    #[test]
+    fn inverse_glyphs_survive_unnamed_glyphs_and_swapped_limits() {
+        // TeX writes `\infty` before `0`, and cmex's integral and tall
+        // radical have no Unicode: PDF text shows U+FFFD.
+        let source = "\\[ \\frac{ e^{\\int f(x) dx} }{ \\int_{0}^{\\infty} \\sqrt{ \\frac{x}{g} + 3 } dx } \\]\n";
+        let pdf = "e \u{fffd} f(x)dx \u{fffd} ∞ 0 \u{fffd} x g + 3dx";
+        assert_eq!(clicked(source, pdf, '∞', 0), "\\infty");
+        assert_eq!(clicked(source, pdf, '0', 0), "0}^{\\i");
+        assert_eq!(clicked(source, pdf, '\u{fffd}', 0), "\\int f");
+        assert_eq!(clicked(source, pdf, '\u{fffd}', 1), "\\int_{");
+        assert_eq!(clicked(source, pdf, '\u{fffd}', 2), "\\sqrt{");
+        assert_eq!(clicked(source, pdf, 'x', 0), "x) dx}");
+        assert_eq!(clicked(source, pdf, 'x', 1), "x} }{ ");
+        assert_eq!(clicked(source, pdf, 'x', 2), "x}{g} ");
+        assert_eq!(clicked(source, pdf, 'x', 3), "x } \\]");
+        assert_eq!(clicked(source, pdf, 'g', 0), "g} + 3");
+    }
+
+    #[test]
+    fn inverse_glyphs_ignore_text_outside_formulas() {
+        let source = "The present value is\n\\[ 210a+2050v \\]\n";
+        let pdf: Vec<char> = "Thepresentvalueis".chars().collect();
+        let v = pdf.iter().position(|&c| c == 'v').unwrap();
+        // Two letters line up, but the click is not on the formula.
+        let found = formula_source(source, &[], 1..=2, 1, &pdf, v);
+        assert!(found.is_none_or(|found| found.coverage < 0.5 && found.matched < 8));
     }
 
     #[test]

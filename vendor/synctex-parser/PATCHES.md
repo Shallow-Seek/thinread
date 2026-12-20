@@ -30,3 +30,11 @@ by the cursor's token (`2050`, `\sqrt`, `^{14}`) are returned with a score of
 how well the formula still matches the PDF. TeX's cmex big operators, which
 PDF text shows as U+FFFD or as the letter at their code, match `∫`, `∑` and
 the like.
+
+`formula_source` runs the same alignment the other way, for inverse search:
+the formulas near SyncTeX's line are lined up with the characters around a
+click, and the token printing the clicked glyph is returned. Both directions
+score glyphs with `glyph_score`: U+FFFD, which PDF text gives for cmex glyphs
+without Unicode names (big operators, tall radicals, big delimiters), is a
+weak wildcard for any glyph but a letter or digit, and a glyph TeX wrote out
+of source order (a superscript before its subscript) is recovered nearby.

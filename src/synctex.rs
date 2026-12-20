@@ -4,7 +4,7 @@
 //! `synctex-parser` heuristics, which match the clicked PDF words against the
 //! TeX source (inverse search), and from matching the source words around the
 //! cursor against the PDF words inside the line box SyncTeX returns (forward
-//! search). Inside a formula, forward search matches single glyphs instead:
+//! search). Inside a formula, both directions match single glyphs instead:
 //! the formula's printed glyphs are aligned with the PDF's characters there.
 //! A source saved after the PDF was built keeps word and glyph precision when
 //! the PDF's text confirms the match; otherwise only the line is shown.
@@ -90,7 +90,7 @@ pub fn available(pdf: &Path) -> bool {
 
 enum Job {
     Inverse {
-        pdf: PathBuf,
+        document: Box<Document>,
         point: engine::InversePoint,
         hint: Option<(String, usize)>,
         reply: SignalSender<Result<SourcePosition>>,
@@ -116,14 +116,14 @@ fn worker() -> &'static Worker {
                 for job in jobs {
                     match job {
                         Job::Inverse {
-                            pdf,
+                            document,
                             point,
                             hint,
                             reply,
                         } => {
                             let started = std::time::Instant::now();
-                            let result = inverse_now(&pdf, point, hint.clone(), &mut cache);
-                            log_inverse(&pdf, &point, hint.as_ref(), &result, started);
+                            let result = inverse_now(&document, point, hint.clone(), &mut cache);
+                            log_inverse(&document.path, &point, hint.as_ref(), &result, started);
                             let _ = reply.send(result);
                         }
                         Job::Forward {
@@ -166,7 +166,7 @@ pub fn inverse(
         }
     });
     let job = Job::Inverse {
-        pdf: document.path.clone(),
+        document: Box::new(document.clone()),
         point: engine::InversePoint {
             page: page as u32 + 1,
             x,
@@ -284,11 +284,12 @@ pub fn forward(document: &Document, source: SourcePosition) -> SignalReceiver<Re
 }
 
 fn inverse_now(
-    pdf: &Path,
+    document: &Document,
     point: engine::InversePoint,
     hint: Option<(String, usize)>,
     cache: &mut engine::SyncTeXCache,
 ) -> Result<SourcePosition> {
+    let pdf = document.path.as_path();
     if let Some(map) = crate::live::source_map(pdf) {
         return live_inverse(&map, &point, hint);
     }
@@ -303,11 +304,109 @@ fn inverse_now(
     )
     .map_err(|error| anyhow::anyhow!("SyncTeX: {error}"))?;
     let location = resolution.location;
-    Ok(SourcePosition {
+    let precise = location.precise;
+    let position = SourcePosition {
         file: PathBuf::from(location.file),
         line: location.line,
         column: location.column_char.max(1) as u32,
         byte_column: location.byte_column as u32 + 1,
+    };
+    Ok(formula_inverse(document, &point, &position, precise).unwrap_or(position))
+}
+
+/// Source lines either side of SyncTeX's line whose formulas a click may be in.
+const FORMULA_LINES: u32 = 3;
+/// How far above and below a click the characters lined up with a formula
+/// reach, in points: a display formula with fractions is about this tall.
+const FORMULA_REACH: f32 = 20.;
+/// Share of the matched PDF text a formula must explain to place a click.
+const FORMULA_CLICK: f32 = 0.6;
+
+/// When the click at `point` is on a formula glyph, the source token that
+/// prints it, found by lining up the formulas near SyncTeX's `position` with
+/// the characters around the click (as forward search does). Better than the
+/// word matcher's answer in math: it tolerates glyphs PDF text cannot name
+/// (the big integral of TeX's old math fonts) and glyphs set out of source
+/// order (a superscript written before its subscript).
+fn formula_inverse(
+    document: &Document,
+    point: &engine::InversePoint,
+    position: &SourcePosition,
+    precise: bool,
+) -> Option<SourcePosition> {
+    let text = std::fs::read_to_string(&position.file).ok()?;
+    // A prose word the word matcher placed precisely stays where it is.
+    let located = text
+        .split_inclusive('\n')
+        .take(position.line.saturating_sub(1) as usize)
+        .map(str::len)
+        .sum::<usize>()
+        + position.byte_column.saturating_sub(1) as usize;
+    if precise && !engine::in_formula(&text, located.min(text.len())) {
+        return None;
+    }
+    let chars = document
+        .page_chars(point.page.checked_sub(1)? as usize)
+        .ok()?;
+    let (x, y) = (point.x, point.y_from_top);
+    let near: Vec<&(char, Rect)> = chars
+        .iter()
+        .filter(|(_, rect)| (rect.y + rect.height / 2. - y).abs() <= FORMULA_REACH)
+        .collect();
+    let contains = |rect: &Rect, slack: f32| {
+        x >= rect.x - slack
+            && x <= rect.x + rect.width + slack
+            && y >= rect.y - slack
+            && y <= rect.y + rect.height + slack
+    };
+    let clicked = near
+        .iter()
+        .position(|(_, rect)| contains(rect, 0.))
+        .or_else(|| near.iter().position(|(_, rect)| contains(rect, 1.5)))?;
+    let values: Vec<char> = near.iter().map(|(c, _)| *c).collect();
+    let main = crate::live::main_file(&position.file, &text);
+    let main_text = (main != position.file)
+        .then(|| std::fs::read_to_string(&main).ok())
+        .flatten();
+    let extra: Vec<&str> = main_text.as_deref().into_iter().collect();
+    let lines = position.line.saturating_sub(FORMULA_LINES).max(1)..=position.line + FORMULA_LINES;
+    let found = engine::formula_source(&text, &extra, lines, position.line, &values, clicked)?;
+    // A few glyphs of a formula can line up with any text: most of it must
+    // match, or a good many glyphs of a formula taller than the search area.
+    if found.share < FORMULA_CLICK || found.coverage < 0.5 && found.matched < 8 {
+        return None;
+    }
+    // The clicked glyph sits among the others matched (an equation number
+    // far to the right is not part of the formula).
+    let others = found
+        .pdf
+        .iter()
+        .filter(|&&index| index != clicked)
+        .filter_map(|&index| near.get(index).map(|(_, rect)| *rect))
+        .reduce(|a, b| a.union(&b))?;
+    let center = near[clicked].1.x + near[clicked].1.width / 2.;
+    if center < others.x - 12. || center > others.x + others.width + 12. {
+        return None;
+    }
+    // And all of the clicked PDF word: `mod` in a formula is not "modified".
+    let page = document.pages.get(point.page as usize - 1)?;
+    if let Some(word) = page.words.iter().find(|word| contains(&word.rect, 0.)) {
+        let whole = near
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, rect))| inside(rect, &word.rect))
+            .all(|(index, _)| found.pdf.contains(&index));
+        if !whole {
+            return None;
+        }
+    }
+    let line_start = text[..found.byte].rfind('\n').map_or(0, |at| at + 1);
+    let line = text[..found.byte].matches('\n').count() as u32 + 1;
+    Some(SourcePosition {
+        file: position.file.clone(),
+        line,
+        column: text[line_start..found.byte].chars().count() as u32 + 1,
+        byte_column: (found.byte - line_start) as u32 + 1,
     })
 }
 
