@@ -18,7 +18,8 @@ pub struct GotoTab(pub usize);
 
 /// Width of one tab in the tab bar.
 const TAB_WIDTH: f32 = 192.;
-pub(crate) const TAB_BAR_HEIGHT: f32 = 32.;
+/// Height of the tab row: the tabs fill it.
+pub(crate) const TAB_BAR_HEIGHT: f32 = 24.;
 /// Width of the strip of tab marks; the marks themselves are narrower.
 const TAB_MARK_STRIP: f32 = 12.;
 /// Each tab's mark; with many tabs they shrink to fit the window.
@@ -608,16 +609,10 @@ impl Workspace {
             .id("document-tabs")
             .flex()
             .flex_shrink_0()
-            .items_center()
-            .px_2()
             .w_full()
             .h(px(TAB_BAR_HEIGHT))
             .overflow_x_scroll()
-            .border_b_1()
             .track_scroll(&self.tab_scroll)
-            .gap_1()
-            .border_color(rgb(theme.border))
-            .bg(rgb(theme.panel))
             .text_color(rgb(theme.foreground))
             .children(self.tabs.iter().enumerate().map(|(index, (reader, _))| {
                 let reader = reader.read(cx);
@@ -628,19 +623,14 @@ impl Workspace {
                     .id(("tab", index))
                     .flex_shrink_0()
                     .flex()
-                    .gap_2()
-                    .px_2()
-                    .h(px(24.))
+                    .gap_1()
+                    .px_1()
                     .w(px(TAB_WIDTH))
-                    .rounded(px(4.))
                     .items_center()
                     .cursor_pointer()
+                    .bg(rgb(theme.panel))
                     .when(index == self.active, |row| {
                         row.bg(rgb(theme.selection)).text_color(rgb(theme.accent))
-                    })
-                    .hover({
-                        let surface = theme.surface;
-                        move |row| row.bg(rgb(surface))
                     })
                     .when(index < 9, |row| {
                         row.child(
