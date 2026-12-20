@@ -638,31 +638,54 @@ impl Document {
     /// words split only at spaces, which makes a whole line of Chinese one
     /// word, so they are built from characters instead.
     pub(crate) fn page_words(page: &mupdf::Page, bounds: mupdf::Rect) -> Result<Vec<Word>> {
-        let text = page.to_text_page(mupdf::TextPageFlags::empty())?;
         let mut words = Vec::new();
+        for line in Self::text_lines(page, bounds)? {
+            line_words(line, &mut words);
+        }
+        Ok(words)
+    }
+    /// A page's text lines as characters with their boxes, positioned from
+    /// the page's top-left corner, in MuPDF's reading order.
+    fn text_lines(page: &mupdf::Page, bounds: mupdf::Rect) -> Result<Vec<Vec<(char, Rect)>>> {
+        let text = page.to_text_page(mupdf::TextPageFlags::empty())?;
+        let mut lines = Vec::new();
         for block in text.blocks() {
             if block.r#type() != mupdf::text_page::TextBlockType::Text {
                 continue;
             }
             for line in block.lines() {
-                line_words(
-                    line.chars().filter_map(|ch| {
-                        let r = mupdf::Rect::from(ch.quad());
-                        Some((
-                            ch.char()?,
-                            Rect {
-                                x: r.x0 - bounds.x0,
-                                y: r.y0 - bounds.y0,
-                                width: r.x1 - r.x0,
-                                height: r.y1 - r.y0,
-                            },
-                        ))
-                    }),
-                    &mut words,
+                lines.push(
+                    line.chars()
+                        .filter_map(|ch| {
+                            let r = mupdf::Rect::from(ch.quad());
+                            Some((
+                                ch.char()?,
+                                Rect {
+                                    x: r.x0 - bounds.x0,
+                                    y: r.y0 - bounds.y0,
+                                    width: r.x1 - r.x0,
+                                    height: r.y1 - r.y0,
+                                },
+                            ))
+                        })
+                        .collect(),
                 );
             }
         }
-        Ok(words)
+        Ok(lines)
+    }
+    /// The characters of 0-based `page` with their boxes, spaces left out, in
+    /// reading order. Read from the file on each call: forward search into a
+    /// formula needs single glyphs, which the word index does not keep.
+    pub fn page_chars(&self, page: usize) -> Result<Vec<(char, Rect)>> {
+        let native = self.reopen_native()?;
+        let page = native.load_page(page as i32)?;
+        let bounds = page.bounds()?;
+        Ok(Self::text_lines(&page, bounds)?
+            .into_iter()
+            .flatten()
+            .filter(|(c, _)| !c.is_whitespace())
+            .collect())
     }
     fn extract_loaded(page: &mupdf::Page, bounds: mupdf::Rect, output: &Page) -> Result<()> {
         let rect = |r: mupdf::Rect| Rect {

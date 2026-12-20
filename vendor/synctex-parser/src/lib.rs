@@ -25,6 +25,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use tex::*;
+pub use math::{FormulaMatch, formula_glyphs, in_formula};
 pub use tex::{is_spacing_diacritic, word_index_at, words};
 use unicode_normalization::char::is_combining_mark;
 
@@ -491,7 +492,7 @@ pub fn resolve_forward_with_selector(
     select_line_candidate: impl FnOnce(
         &Path,
         &[ForwardCandidate],
-        &ForwardWord,
+        Option<&ForwardWord>,
         ForwardCandidate,
     ) -> Result<ForwardCandidate, String>,
 ) -> io::Result<ForwardRequest> {
@@ -604,12 +605,7 @@ pub fn resolve_forward_with_selector(
     )?;
     let line_candidate = |hint: Option<&ForwardWord>| {
         let anchor = best_guess_forward_candidate(&candidates)?;
-        match hint {
-            Some(hint) => {
-                select_line_candidate(&pdf, &candidates, hint, anchor).map_err(io::Error::other)
-            }
-            None => Ok(anchor),
-        }
+        select_line_candidate(&pdf, &candidates, hint, anchor).map_err(io::Error::other)
     };
     let (selected, word) = if context.anchor_only || warning.is_some() {
         warning.get_or_insert_with(|| "line-only navigation: using the SyncTeX line anchor".into());

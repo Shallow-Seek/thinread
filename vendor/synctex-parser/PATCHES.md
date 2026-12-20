@@ -17,3 +17,16 @@ The change is in `src/lib.rs`.
 `ForwardWord::at` is public: Thinread's live LaTeX preview has no SyncTeX
 file and uses it to pick the word under the editor's cursor from its own
 source map.
+
+The selector passed to `resolve_forward_with_selector` is called even when
+the cursor's line has no prose word (`Option<&ForwardWord>`), so Thinread can
+choose among SyncTeX's boxes (the rows of an `align`) by matching a formula.
+
+`formula_glyphs` and `in_formula` (`src/math.rs`) serve glyph-precise forward
+search into formulas: the formula under the cursor is turned into the glyphs
+it prints, each tied to its source bytes (the atoms inverse search matches),
+aligned with the PDF characters near the SyncTeX box, and the glyphs printed
+by the cursor's token (`2050`, `\sqrt`, `^{14}`) are returned with a score of
+how well the formula still matches the PDF. TeX's cmex big operators, which
+PDF text shows as U+FFFD or as the letter at their code, match `∫`, `∑` and
+the like.

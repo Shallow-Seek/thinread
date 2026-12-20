@@ -4,7 +4,10 @@
 //! `synctex-parser` heuristics, which match the clicked PDF words against the
 //! TeX source (inverse search), and from matching the source words around the
 //! cursor against the PDF words inside the line box SyncTeX returns (forward
-//! search).
+//! search). Inside a formula, forward search matches single glyphs instead:
+//! the formula's printed glyphs are aligned with the PDF's characters there.
+//! A source saved after the PDF was built keeps word and glyph precision when
+//! the PDF's text confirms the match; otherwise only the line is shown.
 use crate::document::{Document, Page, Rect, Word};
 use crate::ipc::{SignalReceiver, SignalSender, signal_channel};
 use anyhow::{Context, Result, bail};
@@ -55,6 +58,11 @@ pub struct Target {
     pub rect: Rect,
     /// First and last word to highlight; one word when the cursor's word was found.
     pub words: Option<(usize, usize)>,
+    /// Boxes of single glyphs to highlight instead of `words`: what the
+    /// cursor's token prints inside a formula (`2050` in `210a+2050v^{14}`).
+    pub glyphs: Vec<Rect>,
+    /// Why the highlight is less precise than the cursor, for the status bar.
+    pub note: Option<String>,
 }
 
 /// Whether `pdf` has a SyncTeX file next to it, in any of the names TeX engines use.
@@ -274,25 +282,67 @@ fn joined_context(
 
 fn forward_now(document: &Document, source: &SourcePosition) -> Result<Target> {
     if let Some(map) = crate::live::source_map(&document.path) {
-        return live_forward(&map, document, source);
+        let mut target = live_forward(&map, document, source)?;
+        let file = source
+            .file
+            .canonicalize()
+            .unwrap_or_else(|_| source.file.clone());
+        if let Some(formula) = map
+            .files
+            .get(&file)
+            .and_then(|text| Formula::at(text, &file, source))
+        {
+            formula.narrow(document, &mut target, MATCHED_FORMULA);
+        }
+        return Ok(target);
     }
-    let line = std::fs::read_to_string(&source.file)
-        .with_context(|| format!("Cannot read {}", source.file.display()))?
+    let text = std::fs::read_to_string(&source.file)
+        .with_context(|| format!("Cannot read {}", source.file.display()))?;
+    let line = text
         .lines()
         .nth(source.line.saturating_sub(1) as usize)
-        .map(str::to_owned)
         .unwrap_or_default();
-    let column = word_column(&line, character_column(&line, source.byte_column));
+    let column = word_column(line, character_column(line, source.byte_column));
+    // Saved after the last build (latexmk may still be compiling): the
+    // source's line and column may no longer match the PDF, so the word or
+    // formula found there must be confirmed by the PDF's own text.
+    let stale = !latexmk_compiled_this(&document.path, &source.file)
+        && newer_than(&source.file, &document.path);
+    let threshold = if stale {
+        UNCHANGED_FORMULA
+    } else {
+        MATCHED_FORMULA
+    };
+    let formula = Formula::at(&text, &source.file, source);
     let result = engine::resolve_forward_with_selector(
         &document.path,
         &source.file,
         source.line,
         column,
         engine::ForwardSource {
-            source_unchanged: latexmk_compiled_this(&document.path, &source.file),
+            source_unchanged: true,
             ..engine::ForwardSource::default()
         },
         |_, candidates, hint, anchor| {
+            // A formula row: SyncTeX may give several boxes (the rows of an
+            // `align`); take the one whose characters match the formula best.
+            if let Some(formula) = &formula {
+                let best = candidates
+                    .iter()
+                    .filter_map(|candidate| {
+                        let page = candidate.page.checked_sub(1)? as usize;
+                        let rect = search_rect(candidate.rect);
+                        let (_, found) = formula.glyphs(document, page, &rect)?;
+                        (found.share >= threshold).then_some((found.matched, *candidate))
+                    })
+                    .max_by_key(|(matched, _)| *matched);
+                if let Some((_, candidate)) = best {
+                    return Ok(candidate);
+                }
+            }
+            let Some(hint) = hint else {
+                return Ok(anchor);
+            };
             // A source line can span several PDF lines; take the one holding the cursor's word.
             Ok(candidates
                 .iter()
@@ -318,13 +368,147 @@ fn forward_now(document: &Document, source: &SourcePosition) -> Result<Target> {
         .context("SyncTeX page out of range")?;
     document.ensure_page_text(page)?;
     let rect = search_rect(result.rect());
-    let words = result
-        .word
+    let word = result.word.as_ref().and_then(|hint| {
+        best_word(content, &rect, hint).filter(|(score, _)| !stale || confirmed(*score, hint))
+    });
+    let mut target = Target {
+        page,
+        rect,
+        words: word
+            .map(|(_, word)| (word, word))
+            .or_else(|| words_in(content, &rect)),
+        glyphs: vec![],
+        note: None,
+    };
+    let narrowed = formula
         .as_ref()
-        .and_then(|hint| best_word(content, &rect, hint))
-        .map(|(_, word)| (word, word))
-        .or_else(|| words_in(content, &rect));
-    Ok(Target { page, rect, words })
+        .is_some_and(|formula| formula.narrow(document, &mut target, threshold));
+    if !narrowed && stale && word.is_none() {
+        target.note =
+            Some("SyncTeX: the PDF is older than the source, so only the line is shown".into());
+    }
+    Ok(target)
+}
+
+/// Share of a formula's stretch of PDF text that must match its source for
+/// forward search to highlight single glyphs in it.
+const MATCHED_FORMULA: f32 = 0.5;
+/// The same, when the source was saved after the PDF was built: the formula
+/// may have changed since, so nearly all of it must still match.
+const UNCHANGED_FORMULA: f32 = 0.85;
+
+/// Whether `path` was modified after `other`.
+fn newer_than(path: &Path, other: &Path) -> bool {
+    let modified = |path: &Path| {
+        std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .ok()
+    };
+    matches!((modified(path), modified(other)), (Some(a), Some(b)) if a > b)
+}
+
+/// Whether a PDF word that scored `score` against the source words around
+/// the cursor (`hint`) is surely the cursor's word: one of its neighbours
+/// matched too, or the line has no neighbours to compare.
+fn confirmed(score: usize, hint: &engine::ForwardWord) -> bool {
+    score >= 2 || hint.words.len() == 1
+}
+
+/// A cursor inside a formula, for glyph-precise forward search.
+struct Formula<'a> {
+    /// The source as the PDF was built from it.
+    text: &'a str,
+    /// The project's main file, whose macros apply, when it is another file.
+    main: Option<String>,
+    /// The cursor's byte offset in `text`.
+    byte: usize,
+    /// Each page's characters, read once.
+    pages: std::cell::RefCell<std::collections::HashMap<usize, Vec<(char, Rect)>>>,
+}
+
+impl<'a> Formula<'a> {
+    /// The cursor at `source` in `text` (the contents of `file`); `None` when
+    /// it is not inside a formula.
+    fn at(text: &'a str, file: &Path, source: &SourcePosition) -> Option<Self> {
+        let byte = text
+            .split_inclusive('\n')
+            .take(source.line.saturating_sub(1) as usize)
+            .map(str::len)
+            .sum::<usize>()
+            .checked_add(source.byte_column.saturating_sub(1) as usize)
+            .filter(|byte| *byte < text.len() && text.is_char_boundary(*byte))?;
+        // Cheap test first: no formula, nothing to do.
+        if !engine::in_formula(text, byte) {
+            return None;
+        }
+        let main = crate::live::main_file(file, text);
+        let main = (main != file)
+            .then(|| std::fs::read_to_string(&main).ok())
+            .flatten();
+        Some(Self {
+            text,
+            main,
+            byte,
+            pages: Default::default(),
+        })
+    }
+
+    /// The boxes of the glyphs the cursor's token prints among the characters
+    /// around the SyncTeX box `rect` on `page`, and how well the formula
+    /// matched them. The box can be a piece of the row (an `align` cell) and
+    /// leave out a fraction's numerator, so the whole width of the page is
+    /// searched, a box's height above and below too.
+    fn glyphs(
+        &self,
+        document: &Document,
+        page: usize,
+        rect: &Rect,
+    ) -> Option<(Vec<Rect>, engine::FormulaMatch)> {
+        let mut pages = self.pages.borrow_mut();
+        let chars = match pages.entry(page) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(document.page_chars(page).ok()?)
+            }
+        };
+        let reach = rect.height.max(8.);
+        let band = Rect {
+            x: f32::MIN / 4.,
+            y: rect.y - reach,
+            width: f32::MAX / 2.,
+            height: rect.height + 2. * reach,
+        };
+        let chars: Vec<&(char, Rect)> = chars.iter().filter(|(_, r)| inside(r, &band)).collect();
+        let values: Vec<char> = chars.iter().map(|(c, _)| *c).collect();
+        let extra: Vec<&str> = self.main.as_deref().into_iter().collect();
+        let found = engine::formula_glyphs(self.text, &extra, self.byte, &values)?;
+        Some((found.glyphs.iter().map(|&at| chars[at].1).collect(), found))
+    }
+
+    /// Narrow `target` to the glyphs of the cursor's token when the formula
+    /// matches its box well enough (`threshold`). Returns whether it did.
+    fn narrow(&self, document: &Document, target: &mut Target, threshold: f32) -> bool {
+        let Some((glyphs, found)) = self.glyphs(document, target.page, &target.rect) else {
+            return false;
+        };
+        if found.share < threshold || glyphs.is_empty() {
+            return false;
+        }
+        // Select the words holding those glyphs, so copying still works.
+        if let Some(page) = document.pages.get(target.page) {
+            let mut holding = page
+                .words
+                .iter()
+                .enumerate()
+                .filter(|(_, word)| glyphs.iter().any(|glyph| inside(glyph, &word.rect)));
+            if let Some((first, _)) = holding.next() {
+                let last = holding.next_back().map_or(first, |(last, _)| last);
+                target.words = Some((first, last));
+            }
+        }
+        target.glyphs = glyphs;
+        true
+    }
 }
 
 /// Whether the live layout `pdf` shows `source` (a canonical path).
@@ -457,6 +641,8 @@ fn live_forward(
             page: row.page,
             rect: map_rect(row),
             words: Some((word, word)),
+            glyphs: vec![],
+            note: None,
         });
     }
     let row = &unit.rows[expected];
@@ -471,6 +657,8 @@ fn live_forward(
         page: row.page,
         rect,
         words,
+        glyphs: vec![],
+        note: None,
     })
 }
 

@@ -333,6 +333,9 @@ pub struct Reader {
     matches: Vec<(usize, usize, usize)>,
     match_index: usize,
     selection: Option<(usize, usize)>,
+    /// Glyphs a forward search found inside a formula, painted in place of
+    /// the selection while the selection is still the one it set.
+    sync_glyphs: Option<SyncGlyphs>,
     selecting: bool,
     count: String,
     display_width: f32,
@@ -606,6 +609,17 @@ const FLASH_FADE: f32 = 0.4;
 
 /// Opacity of something shown briefly: fully visible for `FLASH_HOLD`
 /// seconds, then fading out over `FLASH_FADE`.
+/// Glyphs a forward search found inside a formula (`2050` in
+/// `210a+2050v^{14}`): the reader paints them instead of the words it selected
+/// (`words`, kept so copying works) while that selection lasts.
+struct SyncGlyphs {
+    /// The document's id when they were found; a reload drops them.
+    document: String,
+    page: usize,
+    words: (usize, usize),
+    rects: Vec<omapdf::document::Rect>,
+}
+
 fn flash_opacity(elapsed: f32) -> f32 {
     if elapsed >= FLASH_HOLD + FLASH_FADE {
         return 0.;
@@ -1003,6 +1017,7 @@ impl Reader {
             matches: vec![],
             match_index: 0,
             selection: None,
+            sync_glyphs: None,
             selecting: false,
             count: String::new(),
             display_width: 1.,
@@ -3089,7 +3104,20 @@ impl Reader {
                         this.selection_page = Some(target.page);
                         this.selection_end_page = None;
                         this.selection = target.words;
+                        this.sync_glyphs =
+                            target
+                                .words
+                                .filter(|_| !target.glyphs.is_empty())
+                                .map(|words| SyncGlyphs {
+                                    document: id.clone(),
+                                    page: target.page,
+                                    words,
+                                    rects: target.glyphs.clone(),
+                                });
                         this.focus_rect(target.page, target.rect);
+                        if let Some(note) = target.note {
+                            this.set_status(note);
+                        }
                     }
                     Err(error) => this.set_status(format!("{error:#}")),
                 }
@@ -6623,8 +6651,24 @@ impl Reader {
                         .border_color(rgba((self.appearance.accent << 8) | 180)),
                 );
             }
+            // A forward search into a formula: its glyphs, not whole words.
+            let glyphs = self
+                .sync_glyphs
+                .as_ref()
+                .filter(|glyphs| {
+                    glyphs.page == page_index
+                        && self
+                            .document
+                            .as_ref()
+                            .is_some_and(|doc| doc.id == glyphs.document)
+                        && self.selection == Some(glyphs.words)
+                        && self.selection_page == Some(page_index)
+                        && self.selection_end_page.is_none()
+                })
+                .map(|glyphs| &glyphs.rects);
             let selected_range = self
                 .text_span()
+                .filter(|_| glyphs.is_none())
                 .and_then(|span| span.range(page_index, page.words.len()));
             let page_matches = if self.matches.is_empty() {
                 &[][..]
@@ -6644,6 +6688,10 @@ impl Reader {
             for (rects, color) in [
                 (selected, self.config.selection_color),
                 (matched, self.config.search_color),
+                (
+                    glyphs.map_or(&[][..], Vec::as_slice),
+                    self.config.selection_color,
+                ),
             ] {
                 for &rect in rects {
                     page_view = page_view.child(paint_box(rect, color));

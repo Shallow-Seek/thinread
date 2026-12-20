@@ -2736,10 +2736,415 @@ pub(super) fn source_location_with_context_mode(
         })
 }
 
+/// Thinread: whether `byte` of `source` is inside a formula.
+pub fn in_formula(source: &str, byte: usize) -> bool {
+    let operation = crate::Operation::new(std::time::Duration::from_secs(2));
+    let index = crate::tex::SourceFileIndex::new(source, &operation);
+    regions_with_spans(source, &index.strict_spans)
+        .iter()
+        .any(|region| region.start <= byte && byte < region.end)
+}
+
+/// Thinread: which characters of a PDF formula print the source token at `byte`.
+///
+/// `pdf` holds the formula's characters in the PDF's reading order. The
+/// formula holding `byte` is turned into the glyphs it prints, each tied to
+/// its source bytes (the same atoms inverse search matches), and lined up
+/// with `pdf`: the result tells which characters of `pdf` the cursor's token
+/// prints (`2050` its four digits, `\sqrt` its radical, `^{14}` its exponent)
+/// and how well the formula matched; `None` when `byte` is not in a formula or
+/// it could not be aligned.
+/// `extra_sources` are other files whose macro definitions apply (the
+/// project's main file when `source` is an included chapter).
+pub fn formula_glyphs(
+    source: &str,
+    extra_sources: &[&str],
+    byte: usize,
+    pdf: &[char],
+) -> Option<FormulaMatch> {
+    let operation = crate::Operation::new(std::time::Duration::from_secs(2));
+    let index = std::rc::Rc::new(crate::tex::SourceFileIndex::new(source, &operation));
+    let extra_indices = extra_sources
+        .iter()
+        .map(|extra| std::rc::Rc::new(crate::tex::SourceFileIndex::new(extra, &operation)))
+        .collect();
+    let analysis = crate::tex::SourceAnalysis::with_index(
+        source,
+        index,
+        extra_sources,
+        extra_indices,
+        &operation,
+    );
+    let region = analysis
+        .math_regions()
+        .iter()
+        .find(|region| region.start <= byte && byte < region.end)?
+        .clone();
+    let macros = analysis.macros(crate::tex::WordLocationMode::Strict);
+    let mut unknown = false;
+    let atoms: Vec<Atom> = atoms_with_macros(
+        source,
+        region.clone(),
+        (macros, &operation),
+        0,
+        None,
+        &[],
+        &mut unknown,
+    )?
+    .into_iter()
+    .filter(|atom| !unmatchable_pdf_atom(atom.value))
+    .collect();
+    // Inline math: the prose beside it tells repeated formulas apart.
+    let atoms: Vec<Atom> = inline_context(source, &region, atoms)
+        .into_iter()
+        .filter(|atom| !unmatchable_pdf_atom(atom.value))
+        .collect();
+    let selected = token_atoms(source, &region, byte, &atoms, macros);
+    // PDF characters as atoms, spanning their index in `pdf`.
+    let mut printed = Vec::with_capacity(pdf.len());
+    for (at, &value) in pdf.iter().enumerate() {
+        append(&mut printed, value, at..at + 1);
+    }
+    collapse_pdf_composites(&mut printed);
+    let mut pairs = aligned(&atoms, &printed)?;
+    // A glyph TeX sets out of source order (a radical raised before what
+    // precedes it, a superscript on its own line) is left out of the
+    // alignment: look for it among the unmatched characters close by.
+    for i in 0..atoms.len() {
+        if pairs.iter().any(|(source, _)| *source == i) {
+            continue;
+        }
+        let at = pairs.partition_point(|(source, _)| *source < i);
+        let before = at.checked_sub(1).map(|k| pairs[k].1);
+        let after = pairs.get(at).map(|pair| pair.1);
+        let near = match (before, after) {
+            (Some(b), Some(a)) => (b + a) / 2,
+            (Some(b), None) => b + 1,
+            (None, Some(a)) => a.saturating_sub(1),
+            (None, None) => continue,
+        };
+        let taken = |j: usize| pairs.iter().any(|(_, pdf)| *pdf == j);
+        if let Some(j) = (near.saturating_sub(4)..(near + 5).min(printed.len()))
+            .filter(|&j| same_glyph(atoms[i].value, printed[j].value) && !taken(j))
+            .min_by_key(|&j| j.abs_diff(near))
+        {
+            let at = pairs.partition_point(|(source, _)| *source < i);
+            pairs.insert(at, (i, j));
+        }
+    }
+    // How well they match: the share of the stretch of PDF text matched that
+    // the formula explains, and the share of the cursor line's glyphs found.
+    let line_start = source[..byte].rfind('\n').map_or(0, |at| at + 1);
+    let line_end = source[byte..].find('\n').map_or(source.len(), |at| byte + at);
+    let on_line = |atom: &Atom| line_start <= atom.span.start && atom.span.start < line_end;
+    let line_atoms = atoms.iter().filter(|atom| on_line(atom)).count();
+    let line_found = pairs.iter().filter(|(i, _)| on_line(&atoms[*i])).count();
+    let first = pairs.iter().map(|pair| pair.1).min();
+    let last = pairs.iter().map(|pair| pair.1).max();
+    let density = match (first, last) {
+        (Some(first), Some(last)) => pairs.len() as f32 / (last - first + 1) as f32,
+        _ => 0.,
+    };
+    let share = density.min(line_found as f32 / line_atoms.max(1) as f32);
+    let mut found: Vec<usize> = pairs
+        .iter()
+        .filter(|(source, _)| selected.contains(source))
+        .flat_map(|&(_, pdf)| printed[pdf].span.clone())
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    Some(FormulaMatch {
+        glyphs: found,
+        share,
+        matched: pairs.len(),
+    })
+}
+
+/// Thinread: how a formula lines up with a stretch of PDF characters.
+#[derive(Clone, Debug)]
+pub struct FormulaMatch {
+    /// Indices into the PDF characters of the glyphs the cursor's token
+    /// prints; empty when none of them was found (a glyph without Unicode,
+    /// like the big integral sign of TeX's old math fonts).
+    pub glyphs: Vec<usize>,
+    /// The lesser of the share of the matched stretch of PDF characters that
+    /// the formula explains and the share of the cursor line's glyphs found
+    /// in the PDF: near 1 when the PDF still shows this formula.
+    pub share: f32,
+    /// How many glyphs (formula and the prose beside it) matched.
+    pub matched: usize,
+}
+
+/// The atoms printed by the source token at `byte` inside the formula `region`:
+/// a number, a letter, a control word (with the groups that follow it when it
+/// is the document's own macro or prints nothing itself, as `\frac`), a brace
+/// group from its `{`, or one other character (`^` and `_` also take what
+/// follows). A token that prints nothing (a closing brace, a space) takes the
+/// glyphs nearest to it.
+fn token_atoms(
+    source: &str,
+    region: &Range<usize>,
+    byte: usize,
+    atoms: &[Atom],
+    macros: &MacroTable<'_>,
+) -> Vec<usize> {
+    let bytes = source.as_bytes();
+    let at = |i: usize| bytes.get(i).copied().filter(|_| i < region.end);
+    let mut start = byte;
+    let mut end = byte + source[byte..].chars().next().map_or(1, char::len_utf8);
+    let mut command = false;
+    let letter = |i: usize| at(i).is_some_and(|b| b.is_ascii_alphabetic());
+    if at(byte) == Some(b'\\') {
+        end = byte + 1;
+        while letter(end) {
+            end += 1;
+        }
+        if end == byte + 1 {
+            end = (byte + 2).min(region.end);
+        }
+        command = true;
+    } else if letter(byte) {
+        let mut first = byte;
+        while first > region.start && letter(first - 1) {
+            first -= 1;
+        }
+        if first > region.start && at(first - 1) == Some(b'\\') {
+            start = first - 1;
+            while letter(end) {
+                end += 1;
+            }
+            command = true;
+        }
+    } else if at(byte).is_some_and(|b| b.is_ascii_digit()) {
+        // A number, decimal point and `{,}` thousands separators included.
+        let digit = |i: usize| at(i).is_some_and(|b| b.is_ascii_digit());
+        loop {
+            if start > region.start && digit(start - 1) {
+                start -= 1;
+            } else if start > region.start + 1 && at(start - 1) == Some(b'.') && digit(start - 2) {
+                start -= 2;
+            } else if start >= region.start + 4
+                && source.get(start - 3..start) == Some("{,}")
+                && digit(start - 4)
+            {
+                start -= 4;
+            } else {
+                break;
+            }
+        }
+        loop {
+            if digit(end) {
+                end += 1;
+            } else if at(end) == Some(b'.') && digit(end + 1) {
+                end += 2;
+            } else if source.get(end..end + 3) == Some("{,}") && digit(end + 3) {
+                end += 4;
+            } else {
+                break;
+            }
+        }
+    }
+    let overlapping = |range: &Range<usize>| -> Vec<usize> {
+        (0..atoms.len())
+            .filter(|&i| atoms[i].span.start < range.end && range.start < atoms[i].span.end)
+            .collect()
+    };
+    let own_macro = command && macros.contains_key(&source[start + 1..end]);
+    let found = overlapping(&(start..end));
+    if !found.is_empty() && !own_macro {
+        return found;
+    }
+    if at(start) == Some(b'{')
+        && let Some((_, after)) = group(source, start)
+    {
+        let found = overlapping(&(start..after.min(region.end)));
+        if !found.is_empty() {
+            return found;
+        }
+    }
+    // Nothing printed by the token itself: take the arguments that follow it.
+    if command || matches!(at(start), Some(b'^' | b'_')) {
+        let mut stop = end;
+        if command {
+            while let Some((_, after)) = group(source, stop).filter(|(_, after)| *after <= region.end) {
+                stop = after;
+            }
+        } else {
+            let next = super::skip_source_space(source, end);
+            stop = match group(source, next) {
+                Some((_, after)) => after,
+                None if at(next) == Some(b'\\') => command_end(source, next),
+                None => next + source[next..].chars().next().map_or(1, char::len_utf8),
+            }
+            .min(region.end);
+        }
+        let found = overlapping(&(start..stop));
+        if !found.is_empty() {
+            return found;
+        }
+    }
+    // The glyphs nearest the token, those after it first.
+    let distance = |span: &Range<usize>| {
+        if span.start >= end {
+            (span.start - end) * 2
+        } else {
+            (start.saturating_sub(span.end)) * 2 + 1
+        }
+    };
+    let Some(nearest) = atoms
+        .iter()
+        .filter(|atom| region.contains(&atom.span.start))
+        .map(|atom| distance(&atom.span))
+        .min()
+    else {
+        return vec![];
+    };
+    (0..atoms.len())
+        .filter(|&i| region.contains(&atoms[i].span.start) && distance(&atoms[i].span) == nearest)
+        .collect()
+}
+
+fn command_end(source: &str, start: usize) -> usize {
+    command(source, start).1
+}
+
+/// Whether the source glyph `source` can print as the PDF character `pdf`.
+/// TeX's Type 1 math extension font (cmex) has no Unicode names for its big
+/// operators, so PDF text shows them as U+FFFD (MuPDF) or as the letter at
+/// their code (the display integral `Z`, the text-size sum `P`).
+fn same_glyph(source: char, pdf: char) -> bool {
+    let big_operator = matches!(source, '∫' | '∮' | '∑' | '∏' | '⋃' | '⋂');
+    source == pdf
+        || big_operator && pdf == '\u{fffd}'
+        || matches!(
+            (source, pdf),
+            ('∫', 'R' | 'Z')
+                | ('∮', 'H' | 'I')
+                | ('∑', 'P' | 'X')
+                | ('∏', 'Q' | 'Y')
+                | ('⋃', 'S' | '[')
+                | ('⋂', 'T' | '\\')
+        )
+}
+
+/// Fitting alignment of the formula's glyphs (`source`, all of them) inside
+/// the PDF characters (`pdf`, any stretch of them): a match scores 2, a
+/// mismatch or a glyph skipped on either side costs 1, and PDF characters
+/// before and after the stretch are free. Returns the matched
+/// `(source atom, pdf atom)` pairs; `None` for formulas too long to align.
+fn aligned(source: &[Atom], pdf: &[Atom]) -> Option<Vec<(usize, usize)>> {
+    let (n, m) = (source.len(), pdf.len());
+    if n == 0 || m == 0 || n.saturating_mul(m) > 2_000_000 {
+        return None;
+    }
+    let width = m + 1;
+    let mut table = vec![0i32; (n + 1) * width];
+    for i in 1..=n {
+        table[i * width] = -(i as i32);
+        for j in 1..=m {
+            let pair = if same_glyph(source[i - 1].value, pdf[j - 1].value) {
+                2
+            } else {
+                -1
+            };
+            table[i * width + j] = (table[(i - 1) * width + j - 1] + pair)
+                .max(table[(i - 1) * width + j] - 1)
+                .max(table[i * width + j - 1] - 1);
+        }
+    }
+    let mut j = (1..=m).max_by_key(|&j| (table[n * width + j], std::cmp::Reverse(j)))?;
+    let mut i = n;
+    let mut pairs = Vec::new();
+    while i > 0 && j > 0 {
+        let here = table[i * width + j];
+        let same = same_glyph(source[i - 1].value, pdf[j - 1].value);
+        if here == table[(i - 1) * width + j - 1] + if same { 2 } else { -1 } {
+            if same {
+                pairs.push((i - 1, j - 1));
+            }
+            i -= 1;
+            j -= 1;
+        } else if here == table[(i - 1) * width + j] - 1 {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+    }
+    pairs.reverse();
+    Some(pairs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tests::{collected_text_argument_at, collected_text_lines};
+
+    /// The PDF characters (spaces left out) that forward search highlights for
+    /// a cursor on the first `at` in `source`, `nth` occurrence (0-based).
+    fn highlighted(source: &str, at: &str, nth: usize, pdf: &str) -> String {
+        let byte = source.match_indices(at).nth(nth).unwrap().0;
+        let pdf: Vec<char> = pdf.chars().filter(|c| !c.is_whitespace()).collect();
+        let found = formula_glyphs(source, &[], byte, &pdf).unwrap();
+        assert!(found.share > 0.8, "share {}", found.share);
+        found.glyphs.iter().map(|&i| pdf[i]).collect()
+    }
+
+    #[test]
+    fn forward_glyphs_pick_the_cursor_token() {
+        let source = "\\newcommand{\\annu}[1]{_{\\overline{#1}|}}\nValue\n\\[\n210a\\annu{14}+2050v^{14} \\approx 2{,}429.23,\n\\]\n";
+        let pdf = "Value 210a14| + 2050v14 ≈ 2,429.23,";
+        assert_eq!(highlighted(source, "210a", 0, pdf), "210");
+        assert_eq!(highlighted(source, "50v", 0, pdf), "2050");
+        assert_eq!(highlighted(source, "v^", 0, pdf), "v");
+        assert_eq!(highlighted(source, "^{14}", 0, pdf), "14");
+        assert_eq!(highlighted(source, "{14} ", 0, pdf), "14");
+        // The document's own macro prints its arguments too.
+        assert_eq!(highlighted(source, "\\annu{", 0, pdf), "14|");
+        assert_eq!(highlighted(source, "\\approx", 0, pdf), "≈");
+        assert_eq!(highlighted(source, "429", 0, pdf), "2,429.23");
+    }
+
+    #[test]
+    fn forward_glyphs_in_fractions_and_roots() {
+        let source = "\\[ y = \\frac{a + b}{1 + \\sqrt{x}} \\]\n";
+        let pdf = "y = a + b √ 1+ x";
+        assert_eq!(highlighted(source, "\\sqrt", 0, pdf), "√");
+        assert_eq!(highlighted(source, "x}", 0, pdf), "x");
+        assert_eq!(highlighted(source, "b}", 0, pdf), "b");
+        // `\frac` prints no glyph of its own: its arguments.
+        assert_eq!(highlighted(source, "\\frac", 0, pdf), "a+b√1+x");
+    }
+
+    #[test]
+    fn forward_glyphs_find_big_operators_without_unicode() {
+        let source = "\\[ f(x) = \\int_0^1 g\\,dx + \\sum_k k \\]\n";
+        assert_eq!(highlighted(source, "\\int", 0, "f(x)=\u{fffd}10g dx+ X k k"), "\u{fffd}");
+        assert_eq!(highlighted(source, "\\sum", 0, "f(x)=Z10g dx+ X k k"), "X");
+    }
+
+    #[test]
+    fn forward_glyphs_tell_repeated_inline_formulas_apart() {
+        let source = "Let $x$ be fixed and take $x+1$ next, then $x+1$ again.\n";
+        let pdf = "Let x be fixed and take x+1 next, then x+1 again.";
+        let pdf_chars: Vec<char> = pdf.chars().filter(|c| !c.is_whitespace()).collect();
+        let second = source.match_indices("x+1").nth(1).unwrap().0;
+        let found = formula_glyphs(source, &[], second, &pdf_chars).unwrap();
+        // The `x` after "then", not the one after "take".
+        let then = pdf.replace(' ', "").find("thenx").unwrap() + 4;
+        assert_eq!(found.glyphs, vec![then]);
+    }
+
+    #[test]
+    fn forward_glyphs_share_drops_when_the_formula_changed() {
+        let source = "\\[ g(x) = y^5 - 9z \\]\n";
+        let pdf: Vec<char> = "g(x)=x2+3x−7".chars().collect();
+        let byte = source.find("y^").unwrap();
+        let found = formula_glyphs(source, &[], byte, &pdf).unwrap();
+        assert!(found.share < 0.85, "share {}", found.share);
+        assert!(!in_formula(source, 0) || source.starts_with("\\["));
+        assert!(in_formula(source, byte));
+        assert!(!in_formula("plain words", 3));
+    }
     use crate::tex::{ProseRank, SourceAnalysis, WordLocationMode, WordRangeScope};
 
     /// Strict math refinement of the PDF word at `offset` within `lines`, given its unique
