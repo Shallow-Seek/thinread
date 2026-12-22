@@ -14,13 +14,14 @@
 //!
 //! On failure the script exits non-zero and its last line on stderr is shown.
 
-use crate::document::{Document, Rect};
+use crate::document::{Document, Rect, Word};
 use crate::region::{Region, Slice};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
+use std::time::{Duration, SystemTime};
 
 /// The Ask AI script's name in the configuration folder.
 pub const SCRIPT_NAME: &str = "ask-ai";
@@ -91,6 +92,11 @@ pub struct Request {
     pub context: Option<String>,
     /// A PNG of the selected area (or of a page with no text layer).
     pub image: Option<PathBuf>,
+    /// The whole book's text layer, one marked section per page (see
+    /// `book_text`), for the assistant to search.
+    pub text_file: Option<PathBuf>,
+    /// No page of the book has a text layer: it cannot be searched as text.
+    pub no_text_layer: bool,
     /// What to tell the assistant at the start of a chat (Settings → AI
     /// instructions), if anything. The helper sends it with a chat's first
     /// question, and again after it changes.
@@ -248,6 +254,138 @@ pub fn region_text(doc: &Document, region: &Region, cancel: &AtomicBool) -> Resu
     Ok(parts.join("\n"))
 }
 
+/// How long a book's text file is kept after the last question about it.
+const BOOK_TEXT_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// What a question can tell the assistant about the whole book's text.
+#[derive(Debug, PartialEq)]
+pub enum BookText {
+    /// The text layer, written to this file.
+    File(PathBuf),
+    /// No page has a text layer: nothing is written.
+    Missing,
+    /// Not known now, because reading the text was interrupted.
+    Unknown,
+}
+
+/// Documents (by id) found to have no text layer, so that each question
+/// about them does not read the whole book again.
+static TEXTLESS: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// The book's text layer as a file in `dir`, written the first time a
+/// question is asked about this document and reused until its content
+/// changes (the file is named by the content's hash). A book with no text
+/// layer gets no file. Files not used for a week are removed.
+pub fn book_text(doc: &Document, dir: &Path, cancel: &AtomicBool) -> Result<BookText> {
+    prune_book_texts(dir, SystemTime::now());
+    if TEXTLESS.lock().contains(&doc.id) {
+        return Ok(BookText::Missing);
+    }
+    let path = dir.join(format!("book-{}.txt", doc.id));
+    if path.is_file() {
+        // Used again: keep it another week.
+        if let Ok(file) = std::fs::File::options().write(true).open(&path) {
+            let _ = file.set_modified(SystemTime::now());
+        }
+        return Ok(BookText::File(path));
+    }
+    doc.ensure_all_text_until(cancel)?;
+    if !(0..doc.pages.len()).all(|page| doc.text_ready(page)) {
+        return Ok(BookText::Unknown);
+    }
+    let file = std::path::absolute(&doc.path).unwrap_or_else(|_| doc.path.clone());
+    let Some(text) = book_text_contents(&file, doc.pages.iter().map(|page| &*page.words)) else {
+        TEXTLESS.lock().insert(doc.id.clone());
+        return Ok(BookText::Missing);
+    };
+    let partial = dir.join(format!("book-{}.{}.part", doc.id, std::process::id()));
+    std::fs::write(&partial, text)
+        .and_then(|()| std::fs::rename(&partial, &path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&partial);
+        })
+        .with_context(|| format!("Cannot write {}", path.display()))?;
+    Ok(BookText::File(path))
+}
+
+/// The text file's contents: a header, then each page after a
+/// `=== page N ===` line (N counted from 1, as the reader numbers pages),
+/// with pages that have no text marked. None when no page has text.
+fn book_text_contents<'a>(file: &Path, pages: impl Iterator<Item = &'a [Word]>) -> Option<String> {
+    let mut body = String::new();
+    let mut any = false;
+    for (index, words) in pages.enumerate() {
+        let text = page_lines(words);
+        let number = index + 1;
+        if text.trim().is_empty() {
+            body.push_str(&format!("=== page {number} === (no text layer)\n\n"));
+        } else {
+            any = true;
+            body.push_str(&format!("=== page {number} ===\n{text}\n\n"));
+        }
+    }
+    any.then(|| {
+        format!(
+            "Text layer of {}, as Thinread reads it.\n\
+             Each page starts with a \"=== page N ===\" line; N counts pages from 1.\n\
+             Pages marked \"(no text layer)\" are scans or pictures: their content is not here.\n\n{body}",
+            file.display()
+        )
+    })
+}
+
+/// A page's words as text, one line per text line: a word starts a new
+/// line when its middle lies above or below the line so far.
+fn page_lines(words: &[Word]) -> String {
+    let mut text = String::new();
+    let mut line: Option<(Rect, &str)> = None;
+    for word in words {
+        let middle = word.rect.y + word.rect.height / 2.;
+        match &mut line {
+            Some((rect, previous)) if middle >= rect.y && middle <= rect.y + rect.height => {
+                if !crate::document::glued(previous, &word.text) {
+                    text.push(' ');
+                }
+                *rect = rect.union(&word.rect);
+                *previous = &word.text;
+            }
+            _ => {
+                if line.is_some() {
+                    text.push('\n');
+                }
+                line = Some((word.rect, &word.text));
+            }
+        }
+        text.push_str(&word.text);
+    }
+    text
+}
+
+/// Remove book text files in `dir` last used more than a week before `now`.
+fn prune_book_texts(dir: &Path, now: SystemTime) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !(name.starts_with("book-") && (name.ends_with(".txt") || name.ends_with(".part"))) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| {
+                now.duration_since(modified)
+                    .is_ok_and(|age| age > BOOK_TEXT_KEPT)
+            });
+        if old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// A whole page as an area, about `width` pixels wide: what is sent for a
 /// scanned page with no text layer.
 pub fn page_region(doc: &Document, page: usize, width: u32) -> Result<Region> {
@@ -342,6 +480,64 @@ mod tests {
         assert!(!write_default_script(&config, &data).unwrap());
         assert_eq!(std::fs::read_to_string(script(&config)).unwrap(), "mine");
         assert!(data.join(WRITTEN_MARKER).exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn word(text: &str, x: f32, y: f32, height: f32) -> Word {
+        Word {
+            text: text.into(),
+            rect: Rect {
+                x,
+                y,
+                width: 10.,
+                height,
+            },
+        }
+    }
+
+    #[test]
+    fn page_text_keeps_its_lines() {
+        let words = [
+            word("Hello", 0., 0., 10.),
+            // A raised footnote mark stays on its line.
+            word("1", 11., -2., 6.),
+            word("world", 20., 0., 10.),
+            word("next", 0., 14., 10.),
+            word("中", 12., 14., 10.),
+            word("文", 22., 14., 10.),
+        ];
+        assert_eq!(page_lines(&words), "Hello 1 world\nnext中文");
+        assert_eq!(page_lines(&[]), "");
+    }
+
+    #[test]
+    fn book_text_marks_pages_without_text() {
+        let first = [word("Alice", 0., 0., 10.)];
+        let pages: [&[Word]; 3] = [&first, &[], &first];
+        let text = book_text_contents(Path::new("/b.pdf"), pages.into_iter()).unwrap();
+        assert!(text.starts_with("Text layer of /b.pdf"), "{text}");
+        assert!(text.ends_with(
+            "=== page 1 ===\nAlice\n\n=== page 2 === (no text layer)\n\n=== page 3 ===\nAlice\n\n"
+        ));
+        let empty: [&[Word]; 2] = [&[], &[word(" ", 0., 0., 10.)]];
+        assert_eq!(
+            book_text_contents(Path::new("/b.pdf"), empty.into_iter()),
+            None
+        );
+    }
+
+    #[test]
+    fn unused_book_texts_are_removed_after_a_week() {
+        let root = temporary("prune");
+        for name in ["book-a.txt", "book-b.1.part", "request-1.json"] {
+            std::fs::write(root.join(name), "").unwrap();
+        }
+        prune_book_texts(&root, SystemTime::now());
+        assert!(root.join("book-a.txt").exists());
+        prune_book_texts(&root, SystemTime::now() + BOOK_TEXT_KEPT * 2);
+        assert!(!root.join("book-a.txt").exists());
+        assert!(!root.join("book-b.1.part").exists());
+        assert!(root.join("request-1.json").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

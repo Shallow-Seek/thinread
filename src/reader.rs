@@ -3465,6 +3465,14 @@ impl Reader {
                 }
                 image => image,
             };
+            // The whole book's text, for the assistant to search; a
+            // question still goes without it if it cannot be written.
+            let book_text = omapdf::ask::ask_dir()
+                .and_then(|dir| omapdf::ask::book_text(&doc, &dir, &cancel))
+                .unwrap_or_else(|error| {
+                    log::warn!("Ask AI: no text file for the book: {error:#}");
+                    omapdf::ask::BookText::Unknown
+                });
             let request = omapdf::ask::Request {
                 version: 1,
                 file: std::path::absolute(&doc.path).unwrap_or_else(|_| doc.path.clone()),
@@ -3475,6 +3483,11 @@ impl Reader {
                 selection,
                 context: Some(context).filter(|context| !context.trim().is_empty()),
                 image: None,
+                no_text_layer: book_text == omapdf::ask::BookText::Missing,
+                text_file: match book_text {
+                    omapdf::ask::BookText::File(path) => Some(path),
+                    _ => None,
+                },
                 instructions,
             };
             omapdf::ask::send(&script, request, image)

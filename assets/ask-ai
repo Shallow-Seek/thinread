@@ -234,6 +234,11 @@ function promptText(request, introduce, imageSent) {
   const pages = request.last_page && request.last_page !== request.page
     ? `pages ${request.page}–${request.last_page}` : `page ${request.page}`;
   parts.push(`I am reading "${request.file}", ${pages} of the file.`);
+  if (request.text_file) {
+    parts.push(`The whole book's text layer, as my reader extracted it, is in "${request.text_file}": a "=== page N ===" line starts each page, numbered as above. Search that file (for example with grep) for anything beyond this page rather than reading the PDF. Pages marked "(no text layer)" are scans or pictures, so something not found in the text may still be on them.`);
+  } else if (request.no_text_layer) {
+    parts.push('This book has no text layer (it is scanned), so it cannot be searched as text: only images show its content. If a text search finds nothing, do not conclude that something is absent from the book; ask me to select the page instead.');
+  }
   const selection = (request.selection || '').trim();
   const context = (request.context || '').trim();
   if (request.image) {

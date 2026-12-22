@@ -2430,3 +2430,35 @@ fn text_spans_handle_blank_pages_invalid_endpoints_cancel_and_changed_sources() 
     assert!(span.extract(&doc, &AtomicBool::new(false)).is_err());
     assert!(!doc.text_ready(1));
 }
+
+#[test]
+fn ask_ai_writes_the_book_text_once_and_none_without_a_text_layer() {
+    use omapdf::ask::{BookText, book_text};
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let directory = tempfile::tempdir().unwrap();
+    let cache = directory.path().join("ask");
+    std::fs::create_dir_all(&cache).unwrap();
+    let path = directory.path().join("book.pdf");
+    write_pdf(&path);
+    let doc = Document::open(&path).unwrap();
+    let BookText::File(file) = book_text(&doc, &cache, &cancel).unwrap() else {
+        panic!("no text file");
+    };
+    assert_eq!(file, cache.join(format!("book-{}.txt", doc.id)));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains("=== page 1 ===\nHello research world\n"),
+        "{text}"
+    );
+    // Asked again: the same file.
+    assert_eq!(
+        book_text(&doc, &cache, &cancel).unwrap(),
+        BookText::File(file)
+    );
+
+    // A scan with no text layer: nothing is written.
+    let djvu = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/two-pages.djvu");
+    let doc = Document::open(&djvu).unwrap();
+    assert_eq!(book_text(&doc, &cache, &cancel).unwrap(), BookText::Missing);
+    assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1);
+}

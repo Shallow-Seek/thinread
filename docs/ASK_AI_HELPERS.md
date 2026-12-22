@@ -66,10 +66,22 @@ copy what it needs first. Fields:
 | `context` | string or null | The text layer of the first page, for context. |
 | `image` | string or null | Path of a PNG: the selected area, or a page that has no text layer. |
 | `instructions` | string or null | Text of `ai_instructions.md` (Settings → AI instructions), if not blank. |
+| `text_file` | string or null | Path of the whole book's text layer, for the assistant to search (see below). |
+| `no_text_layer` | bool | True when no page has a text layer: the book cannot be searched as text. |
 
 The subject is the selected area if there is one (`image`, with any text in
 `selection`), else the selected text (`selection`), else the page (`context`
 only, or `image` for a scanned page).
+
+`text_file` is `~/.cache/thinread/ask/book-<content hash>.txt`. Thinread
+writes it the first time a question is asked about a document, never while
+it is only read, and keeps it until the document's content changes (a new
+hash, a new file). A file not used for a week is removed. A
+`=== page N ===` line starts each page, N counted from 1 like `page`; a page
+with no text layer is marked `(no text layer)`, so an assistant should not
+take "not found" as "not in the book". It is null for a book with no text
+layer at all (then `no_text_layer` is true) and when the text could not be
+read in time; unlike the request, it is not deleted after `send`.
 
 Thinread sends `instructions` with every request. It is up to the script to
 pass them on: once at the start of each chat, and again when they change, is
@@ -126,6 +138,7 @@ images, instructions, chats per book, `list` and `pin`). Test a script without T
 ```sh
 printf '%s' '{"version":1,"file":"/tmp/a.pdf","page":1,"last_page":null,
   "question":"Explain this.","new_chat":false,"selection":"Some text",
-  "context":null,"image":null,"instructions":null}' > /tmp/request.json
+  "context":null,"image":null,"instructions":null,
+  "text_file":null,"no_text_layer":false}' > /tmp/request.json
 ~/.config/thinread/ask-ai send /tmp/request.json; echo "exit $?"
 ```
