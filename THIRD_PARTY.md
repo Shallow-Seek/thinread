@@ -8,6 +8,17 @@ GPUI 0.2.2 retains its Apache-2.0 license. Its source is vendored under `vendor/
 
 The portable executable includes the userspace libraries listed in `dist/runtime-manifest.txt`, with their available system-package notices in `licenses/runtime`. They are loaded from the private extracted runtime. The normal hardware-rendering path uses the host ELF loader, glibc libraries, GCC runtime, Wayland/X11 libraries, Vulkan loader and hardware-specific GPU drivers. The AppImage-only optional CPU-rendering path bundles Mesa Lavapipe, its Vulkan loader and native dependencies (including LLVM) in an isolated `software-vulkan` directory. Available Mesa/LLVM/native package notices are retained under `licenses/runtime`. Both rendering paths use host glibc and GCC libraries; hardware GPU drivers and the display compositor remain supplied by the host.
 
+DjVu documents are read with djvu-rs 0.46.0 and its component crates
+(`djvu-bitmap`, `djvu-bzz`, `djvu-iff`, `djvu-iw44`, `djvu-jb2`, `djvu-pixmap`,
+`djvu-zp`), MIT, Copyright (c) 2026 Lev Matyushkin
+(https://github.com/matyushkin/djvu-rs).
+
+SyncTeX files are read with synctex-parser 0.1.3, MIT, Copyright (c) 2026 Jeffrey
+Fetzer, Copyright (c) 2026 David Loiseaux and contributors
+(https://github.com/DavidLapous/synctex-parser). It is vendored with changes under
+`vendor/synctex-parser`; `PATCHES.md` there lists them. Its license is installed
+as `SYNCTEX-PARSER-MIT`.
+
 Library migration statically links SQLite through `rusqlite` 0.32.1 and
 `libsqlite3-sys` 0.30.1 with the bundled feature. The Rust bindings retain their
 MIT license; SQLite is in the public domain (see its bundled amalgamation

@@ -116,6 +116,7 @@ for path in [root/'LICENSE',root/'THIRD_PARTY.md',root/'assets/AGPL-3.0.txt',roo
     name=path.name if path.parent==root else str(path.relative_to(root)).replace('/','-')
     files['licenses/'+name]=path
 files['licenses/realtime-tex/LICENSE']=root/'third_party/realtime-tex/LICENSE'
+files['licenses/synctex-parser/LICENSE']=root/'vendor/synctex-parser/LICENSE'
 for name in ['LICENSE-APACHE','PATCHES.md']:
     files['licenses/gpui/'+name]=root/'vendor/gpui'/name
 # Include third-party license notices for bundled native and runtime code.

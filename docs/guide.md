@@ -12,6 +12,7 @@ Ctrl+click. The editor setup below uses the Linux path `/usr/bin/thinread`.
 - [Keys](#keys)
 - [Configuration and library](#configuration-and-library)
 - [Command line](#command-line)
+- [Log](#log)
 
 ## Live LaTeX preview
 
@@ -181,7 +182,7 @@ Live builds go to `~/.cache/thinread/live/` and can be deleted at any time.
 
 Word-precise navigation between TeX sources and PDFs compiled with `-synctex=1`.
 SyncTeX records only lines; Thinread matches words on both sides to find the
-exact word.
+exact word, and inside a formula the exact symbol.
 
 ### Inverse search
 
@@ -275,7 +276,11 @@ one of these:
 - otherwise the text you selected;
 - otherwise the text of the page you right-clicked. A scanned page with no text layer goes as an image.
 
-It always adds the file's path and the page number. Type the question at the
+It always adds the file's path and the page number. If the book has a text
+layer, it also adds the path of a file with the whole book's text, so the
+assistant can search beyond the page. Thinread writes that file to
+`~/.cache/thinread/ask/` with the first question about a book, and removes it
+after a week without use. Type the question at the
 `Ask AI` prompt; Enter alone asks "Explain this." Each book has one chat, and
 Ask AI keeps asking there. **Ask AI in a new chat…** (`ask_ai_new`) starts a
 new chat for the book, and **Choose AI chat…** (`ai_chats`) lists the chats
@@ -341,7 +346,8 @@ scrolls: drag it, or press the track, to run through the pages.
 | `w` / `f` | Fit width / whole page |
 | `W` | Fit width with the page's empty margins cropped |
 | `L` | Cycle layouts |
-| `t` / `T` | Sidebar (contents or thumbnails) / searchable contents popup |
+| `tc` / `tt` | Table of contents / page thumbnails in the sidebar |
+| `T` | Searchable contents popup |
 | `/` or `Ctrl+f` | Search |
 | `n` / `N` | Next / previous match |
 | `b` / `B` | Add / list bookmarks |
@@ -350,7 +356,8 @@ scrolls: drag it, or press the track, to run through the pages.
 | `Backspace` | Previous location |
 | `Ctrl+o` / `o` | File chooser / enter a path |
 | `O` | Recent documents |
-| `gt` / `gT` | Next / previous document tab |
+| `gt` / `gT` | Next / previous document tab (`3gt`: the third) |
+| `gl` | Show the tab bar |
 | `gq` / `Ctrl+w` | Close the current tab |
 | `j` / `k` | Move down / up in context and page layout menus |
 | `Ctrl+j` / `Ctrl+k` | Move down / up in filtered lists, search results, and command completions |
@@ -385,6 +392,7 @@ Thinread uses the XDG directories:
 | Tab session | `~/.local/share/thinread/library.json.tabs.json` |
 | Last window size | `~/.cache/thinread/viewport-v1.json` |
 | Portable runtime | `~/.cache/thinread/runtime/` |
+| Log | `~/.local/state/thinread/thinread.log` |
 
 Preferences load from `prefs.config`, then `prefs_user.config`; keybindings load
 from `keys.config`, then `keys_user.config`. These files are optional. Settings
@@ -473,3 +481,14 @@ then fades out. It follows horizontal strip layouts along the bottom edge.
 
 These options can also be saved with `set_preference wheel_scroll_glide 1`,
 `set_preference page_separators 1`, and `set_preference scrollbar 1`.
+
+## Log
+
+Thinread, its language server and the forward searches your editor starts all
+write to one log: `~/.local/state/thinread/thinread.log` on Linux,
+`~/Library/Caches/thinread/thinread.log` on macOS. It records each SyncTeX
+search with its result, live preview events, status bar messages, warnings and
+crashes. Set `THINREAD_LOG=debug` for more detail, or `off` to write nothing.
+Past 1 MiB the log is moved to `thinread.log.1` at the next start.
+
+The log contains the paths of your files; check it before you post it.

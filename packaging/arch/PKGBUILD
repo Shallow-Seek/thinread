@@ -51,4 +51,5 @@ package() {
   install -Dm644 assets/fonts/Noto-OFL.txt "$licenses/NOTO-OFL"
   install -Dm644 assets/fonts/Droid-NOTICE "$licenses/DROID-NOTICE"
   install -Dm644 third_party/realtime-tex/LICENSE "$licenses/REALTIME-TEX-MIT"
+  install -Dm644 vendor/synctex-parser/LICENSE "$licenses/SYNCTEX-PARSER-MIT"
 }

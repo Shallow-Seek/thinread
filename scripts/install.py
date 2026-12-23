@@ -42,6 +42,7 @@ files = [
         ('assets/AGPL-3.0.txt', 'MUPDF-AGPL-3.0'),
         ('assets/fonts/Noto-OFL.txt', 'NOTO-OFL'),
         ('assets/fonts/Droid-NOTICE', 'DROID-NOTICE'),
+        ('vendor/synctex-parser/LICENSE', 'SYNCTEX-PARSER-MIT'),
     ]
 ]
 

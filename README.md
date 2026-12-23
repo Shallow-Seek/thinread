@@ -71,8 +71,8 @@ Thinread reopens your tabs and reading positions next time.
 | What you want | How |
 | --- | --- |
 | See each keystroke on the page | Run the code action **Thinread: start live preview** in Neovim or Zed. The paragraph you type is redrawn in about 0.1 s, from the unsaved buffer, exactly as LuaLaTeX sets it. [Set it up](docs/guide.md#live-latex-preview) |
-| Jump from the source to the PDF | Forward search lands on the word under your cursor, not just the line. VimTeX's `\lv` works out of the box. [Neovim and Zed setup](docs/guide.md#synctex-with-neovim-and-zed) |
-| Jump from the PDF to the source | <kbd>Ctrl</kbd>+click a word. Each editor can name its own inverse search, so Neovim and Zed can share one reader |
+| Jump from the source to the PDF | Forward search lands on the word under your cursor, or the symbol inside a formula, not just the line. VimTeX's `\lv` works out of the box. [Neovim and Zed setup](docs/guide.md#synctex-with-neovim-and-zed) |
+| Jump from the PDF to the source | <kbd>Ctrl</kbd>+click a word or a symbol in a formula. Each editor can name its own inverse search, so Neovim and Zed can share one reader |
 
 The live preview is built on [realtime-tex](https://github.com/HenryXiaoYang/realtime-tex)
 by Henry Yang, which retypesets only the paragraph you edit with an unmodified
@@ -90,7 +90,7 @@ documents can run Lua.
 | Find your way around | <kbd>t</kbd><kbd>c</kbd> opens the table of contents, <kbd>t</kbd><kbd>t</kbd> page thumbnails, in a sidebar you can move and resize |
 | Mark what matters | <kbd>h</kbd> highlights in one of 26 colours, <kbd>b</kbd> adds a bookmark, and both can carry comments. Export them into a copy of the PDF |
 | Read scans | DjVu books open with their OCR text layer for search and selection, and their bookmarks as the table of contents |
-| Ask about a passage | **Ask AI…** in the right-click menu sends the selection, an area or the page to an AI assistant. [How it works](docs/guide.md#ask-ai-about-what-you-read) |
+| Ask about a passage | **Ask AI…** in the right-click menu sends the selection, an area or the page to DeepSeek Harness, or to a script of your own, along with the book's text so the assistant can search it. [How it works](docs/guide.md#ask-ai-about-what-you-read) |
 
 The toolbar is hidden; the page number sits in the bottom-right corner. Turn
 it back on in **Settings → Appearance**, along with page separators and a
@@ -122,11 +122,17 @@ Thinread is Rust, with GPUI for the window and MuPDF for the pages. Run
 [Building, packaging and tests](docs/development.md)
 
 Thinread is a fork of [Omapdf](https://github.com/qwlp/omapdf), which wrote
-almost all of the reader, and the live preview runs on
-[realtime-tex](https://github.com/HenryXiaoYang/realtime-tex). Thanks to both
-projects. Report problems in
+almost all of the reader. The live preview runs on
+[realtime-tex](https://github.com/HenryXiaoYang/realtime-tex), DjVu books open
+through [djvu-rs](https://github.com/matyushkin/djvu-rs) by Lev Matyushkin, and
+SyncTeX builds on [synctex-parser](https://github.com/DavidLapous/synctex-parser).
+Thanks to all of them.
+
+Report problems in
 [Issues](https://github.com/Shallow-Seek/thinread/issues) with
-`thinread --version`, your system and the steps to reproduce.
+`thinread --version`, your system and the steps to reproduce. For a sync or
+preview problem, add the relevant lines of the [log](docs/guide.md#log); it
+contains file paths, so look it over first.
 
 [GPL-3.0-or-later](LICENSE) · [Third-party notices](THIRD_PARTY.md) ·
 [Releases](https://github.com/Shallow-Seek/thinread/releases)
