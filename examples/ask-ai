@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// ask-ai: Thinread's Ask AI script, written once into Thinread's
-// configuration folder; edit or replace it as you like. It sends a question
-// about what Thinread shows to a chat of a running DeepSeek Harness web host
-// (`dsh web` with dsh-acp-server mounted).
+// ask-ai: a template for Thinread's Ask AI script. Save it as `ask-ai` in
+// Thinread's configuration folder (~/.config/thinread on Linux), make it
+// executable, and edit it as you like; promptText() below writes the prompt.
+// It sends a question about what Thinread shows to a chat of a running
+// DeepSeek Harness web host (`dsh web` with dsh-acp-server mounted).
 // The conversation itself continues in the browser tab; nothing waits here
 // for the answer.
 //
@@ -230,29 +231,31 @@ function promptText(request, introduce, imageSent) {
   } else if (introduce === 'first' && instructions) {
     parts.push(instructions, '---');
   }
-  parts.push(request.question.trim());
+
   const pages = request.last_page && request.last_page !== request.page
     ? `pages ${request.page}–${request.last_page}` : `page ${request.page}`;
-  parts.push(`I am reading "${request.file}", ${pages} of the file.`);
-  if (request.text_file) {
-    parts.push(`The whole book's text layer, as my reader extracted it, is in "${request.text_file}": a "=== page N ===" line starts each page, numbered as above. Search that file (for example with grep) for anything beyond this page rather than reading the PDF. Pages marked "(no text layer)" are scans or pictures, so something not found in the text may still be on them.`);
-  } else if (request.no_text_layer) {
-    parts.push('This book has no text layer (it is scanned), so it cannot be searched as text: only images show its content. If a text search finds nothing, do not conclude that something is absent from the book; ask me to select the page instead.');
-  }
+
+  parts.push(request.question.trim());
+
   const selection = (request.selection || '').trim();
   const context = (request.context || '').trim();
   if (request.image) {
     parts.push(imageSent
-      ? `The attached image is the area I selected on ${pages}.`
-      : `I selected an area on ${pages}, but its image could not be attached (the current model takes no images): open the page to see it.`);
-    if (selection) parts.push(`Text layer inside that area:\n\n${quote(cut(selection, MAX_SELECTION))}`);
+      ? `The above question is about the attached image I cropped`
+      : `I selected an area on ${pages}, but its image could not be attached`);
+    if (selection) parts.push(`Text layer of the attached image:\n\n${quote(cut(selection, MAX_SELECTION))}`);
   } else if (selection) {
-    parts.push(`Passage from ${pages}:\n\n${quote(cut(selection, MAX_SELECTION))}`);
+    parts.push(`The above question is about the following quoted: \n${quote(cut(selection, MAX_SELECTION))}`);
   }
-  if (context && context !== selection) {
-    parts.push(request.image || selection
-      ? `Surrounding text on this page, context only (do not quote it back unless needed):\n\n${quote(cut(context, MAX_CONTEXT))}`
-      : `The page I'm on, from its text layer:\n\n${quote(cut(context, MAX_CONTEXT))}`);
+
+  parts.push(`from ${pages} of [${path.basename(request.file)}](<file://${request.file}>)`);
+
+  if (context) {
+    parts.push(`Text on this page(context):\n\n${quote(cut(context, MAX_CONTEXT))}`);
+  }
+
+  if (request.text_file) {
+    parts.push(`\nThe whole book's text layer is extracted to "${request.text_file}": a "=== page N ===" line starts each page, numbered as above. Pages marked "(no text layer)" are scans or pictures.`);
   }
   return parts.join('\n\n');
 }
@@ -317,7 +320,6 @@ async function send(requestFile) {
       const list = [{ type: 'text', text: promptText(request, introduce, image !== null) }];
       debug(`instructions: ${introduce || 'already given'}; prompt starts: ${list[0].text.slice(0, 60).replace(/\n/g, ' ')}`);
       if (image) list.push({ type: 'image', mimeType: 'image/png', data: image });
-      list.push({ type: 'resource_link', uri: `file://${request.file}`, name: path.basename(request.file) });
       return list;
     };
 

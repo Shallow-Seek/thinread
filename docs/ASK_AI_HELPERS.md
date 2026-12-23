@@ -13,15 +13,14 @@ The script decides where the question goes, and the conversation continues
 there. It can be any program in any language: Thinread runs the file
 directly, so it must be executable, and a script needs a `#!` line.
 
-Thinread writes the default script there on its first start, and never again:
-from then on it is yours to edit, replace or delete. (A note beside the
-library, `ask-ai-written` (on Linux in `~/.local/share/thinread`), records that it was
-written; delete that note to have Thinread write the default once more, if
-`ask-ai` is missing.) Without the script Ask AI does nothing.
+Thinread does not install a script, and never changes the one you put there.
+Without one, Ask AI only says that it is missing.
 
-The default script sends the question to a chat of a running DeepSeek Harness
-(`dsh web` with `dsh-acp-server`), and the answer shows in its browser tab. It
-needs Node.js. Its source is `assets/ask-ai` in Thinread's repository.
+[`examples/ask-ai`](../examples/ask-ai) is a template to start from
+([how to download it](guide.md#ask-ai-about-what-you-read)). It sends the
+question to a chat of a running DeepSeek Harness (`dsh web` with
+`dsh-acp-server`), and the answer shows in its browser tab. It needs Node.js
+22.7 or newer.
 
 It does not speak standard ACP: it uses DeepSeek Harness's HTTP transport and
 its own methods to queue a question in a chat that lives on in the browser.
@@ -87,7 +86,7 @@ file. Unlike the request, the file is not deleted after `send`.
 
 Thinread sends `instructions` with every request. It is up to the script to
 pass them on: once at the start of each chat, and again when they change, is
-what the default script does. A script that cannot tell chats apart should
+what the template does. A script that cannot tell chats apart should
 send them every time.
 
 Print one line, such as `Sent: continue in the browser`. Keep it short: it is
@@ -111,7 +110,7 @@ through `pin`.
 
 Remember `CHAT_ID` as the chat `BOOK`'s next questions go to, and print a
 confirmation line. Keeping that book → chat map is the script's job;
-the default script keeps it in `~/.local/share/thinread/dsh-chats.json`.
+the template keeps it in `~/.local/share/thinread/dsh-chats.json`.
 
 ## A minimal script
 
@@ -131,10 +130,10 @@ list) echo '[]' ;;
 esac
 ```
 
-Save it as `~/.config/thinread/ask-ai` in place of the default and make it
-executable (`chmod +x`).
+Save it as `~/.config/thinread/ask-ai` and make it executable
+(`chmod +x`).
 
-For a complete script, see the default one, `assets/ask-ai` (Node:
+For a complete script, see the template, `examples/ask-ai` (Node:
 images, instructions, chats per book, `list` and `pin`). Test a script without Thinread by writing a request by hand:
 
 ```sh

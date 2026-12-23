@@ -23,57 +23,13 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime};
 
-/// The Ask AI script's name in the configuration folder.
+/// The Ask AI script's name in the configuration folder. The user puts it
+/// there (`examples/ask-ai` is a template); Thinread never writes it.
 pub const SCRIPT_NAME: &str = "ask-ai";
-
-/// The script Thinread writes there the first time it starts: the DeepSeek
-/// Harness bridge.
-const DEFAULT_SCRIPT: &str = include_str!("../assets/ask-ai");
-
-/// Notes, beside the library, that the default script has been written, so
-/// that a script the user deletes stays deleted.
-const WRITTEN_MARKER: &str = "ask-ai-written";
 
 /// Where the Ask AI script is.
 pub fn script(config_directory: &Path) -> PathBuf {
     config_directory.join(SCRIPT_NAME)
-}
-
-/// Write the default script into `config_directory`, once: after the first
-/// time (noted in `data_directory`) the file is the user's to edit, replace
-/// or delete. A script already there is left alone. Returns whether it wrote
-/// the script.
-pub fn write_default_script(config_directory: &Path, data_directory: &Path) -> Result<bool> {
-    let marker = data_directory.join(WRITTEN_MARKER);
-    if marker.exists() {
-        return Ok(false);
-    }
-    let path = script(config_directory);
-    let wrote = if path.symlink_metadata().is_ok() {
-        false
-    } else {
-        std::fs::create_dir_all(config_directory)
-            .with_context(|| format!("Cannot create {}", config_directory.display()))?;
-        std::fs::write(&path, DEFAULT_SCRIPT)
-            .with_context(|| format!("Cannot write {}", path.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
-        }
-        true
-    };
-    std::fs::create_dir_all(data_directory)
-        .with_context(|| format!("Cannot create {}", data_directory.display()))?;
-    std::fs::write(
-        &marker,
-        format!(
-            "Thinread wrote its default Ask AI script to {} and will not write it again.\n",
-            path.display()
-        ),
-    )
-    .with_context(|| format!("Cannot write {}", marker.display()))?;
-    Ok(wrote)
 }
 
 /// What `send` reads from REQUEST.json. Pages are 1-based positions in the
@@ -460,36 +416,10 @@ mod tests {
     }
 
     #[test]
-    fn default_script_is_written_once() {
-        let root = temporary("once");
-        let (config, data) = (root.join("config"), root.join("data"));
-        assert!(write_default_script(&config, &data).unwrap());
-        let path = script(&config);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), DEFAULT_SCRIPT);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o755);
-        }
-        // Deleted by the user: it stays deleted.
-        std::fs::remove_file(&path).unwrap();
-        assert!(!write_default_script(&config, &data).unwrap());
-        assert!(!path.exists());
-        let error = run(&path, &[]).unwrap_err().to_string();
+    fn missing_script_is_reported() {
+        let root = temporary("missing");
+        let error = run(&script(&root), &[]).unwrap_err().to_string();
         assert!(error.starts_with("No Ask AI script at "), "{error}");
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn existing_script_is_kept() {
-        let root = temporary("kept");
-        let (config, data) = (root.join("config"), root.join("data"));
-        std::fs::create_dir_all(&config).unwrap();
-        std::fs::write(script(&config), "mine").unwrap();
-        assert!(!write_default_script(&config, &data).unwrap());
-        assert_eq!(std::fs::read_to_string(script(&config)).unwrap(), "mine");
-        assert!(data.join(WRITTEN_MARKER).exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

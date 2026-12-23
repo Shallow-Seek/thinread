@@ -16,7 +16,7 @@ license=('GPL-3.0-or-later' 'AGPL-3.0-only')
 depends=('glibc>=2.35' 'gcc-libs' 'libxcb' 'wayland' 'vulkan-icd-loader' 'fontconfig')
 optdepends=('xdg-desktop-portal: desktop file chooser integration'
             'texlive-luatex: live LaTeX preview (thinread --lsp)'
-            'nodejs: ask_ai through DeepSeek Harness (the default ask-ai script)')
+            'nodejs: ask_ai through DeepSeek Harness (the ask-ai template script)')
 # The portable executable carries its runtime as an embedded payload.
 options=('!strip' '!debug')
 

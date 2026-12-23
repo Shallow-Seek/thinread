@@ -3367,6 +3367,10 @@ impl Reader {
     /// selected text, else the current page), then ask for the question,
     /// unless the command came with one.
     fn begin_ask(&mut self, new_chat: bool, question: &str, cx: &mut Context<Self>) {
+        // Say that the script is missing before a question is typed.
+        if self.ask_script().is_none() {
+            return;
+        }
         let Some(doc) = self.document.as_ref() else {
             self.set_status("Open a document first".into());
             return;
@@ -3512,13 +3516,20 @@ impl Reader {
     }
 
     /// The Ask AI script in the configuration folder, or None (with a
-    /// message) when there is no configuration folder.
+    /// message) when the user has put none there.
     fn ask_script(&mut self) -> Option<std::path::PathBuf> {
-        let script = self.config.directory.as_deref().map(omapdf::ask::script);
-        if script.is_none() {
+        let Some(script) = self.config.directory.as_deref().map(omapdf::ask::script) else {
             self.set_status("No configuration folder for the Ask AI script".into());
+            return None;
+        };
+        if script.symlink_metadata().is_err() {
+            self.set_status(format!(
+                "Ask AI needs a script at {} (see Ask AI in the guide)",
+                script.display()
+            ));
+            return None;
         }
-        script
+        Some(script)
     }
 
     /// `ai_chats`: list the chats this book's questions can go to.

@@ -294,19 +294,35 @@ chat's next question after you change them.
 
 Thinread hands the question to the script `ask-ai` in its configuration
 folder (`~/.config/thinread/ask-ai` on Linux, `~/Library/Application
-Support/thinread/ask-ai` on macOS). Thinread writes that script on its first
-start and never touches it again, so you can edit, replace or delete it.
-Without it, Ask AI does nothing; remove its items from the right-click menu in
-`menu_user.config` if you don't use it.
+Support/thinread/ask-ai` on macOS). Thinread does not install one: until you
+put a script there, Ask AI only says that it is missing. If you don't use
+Ask AI, remove its items from the right-click menu in `menu_user.config`.
 
-The script Thinread writes sends the question to DeepSeek Harness running as
-`dsh web` with the `dsh-acp-server` plugin. The answer shows in its browser
-tab. The script needs Node.js. It reads the token from `~/.dsh/acp-token` or
+To start from the template, [`examples/ask-ai`](../examples/ask-ai), download
+it and make it executable. This replaces any `ask-ai` already there. On Linux:
+
+```sh
+curl -fL --create-dirs -o ~/.config/thinread/ask-ai https://raw.githubusercontent.com/Shallow-Seek/thinread/main/examples/ask-ai
+chmod +x ~/.config/thinread/ask-ai
+```
+
+On macOS:
+
+```sh
+curl -fL --create-dirs -o ~/Library/Application\ Support/thinread/ask-ai https://raw.githubusercontent.com/Shallow-Seek/thinread/main/examples/ask-ai
+chmod +x ~/Library/Application\ Support/thinread/ask-ai
+```
+
+The template sends the question to DeepSeek Harness running as `dsh web` with
+the `dsh-acp-server` plugin, and the answer shows in its browser tab. It needs
+Node.js 22.7 or newer. It reads the token from `~/.dsh/acp-token` or
 `DSH_ACP_TOKEN`, and the address from `DSH_ACP_URL` (default
-`http://127.0.0.1:3080`).
+`http://127.0.0.1:3080`). Edit it as you like; its `promptText` function
+writes the prompt. Thinread never changes the script, so download the template
+again if you want a newer version of it.
 
-DeepSeek Harness is the only assistant Thinread supports. To send questions
-elsewhere, replace `ask-ai` with a program of your own, in any language, that
+DeepSeek Harness is the only assistant with a ready-made script. To send
+questions elsewhere, make `ask-ai` a program of your own, in any language, that
 handles `send REQUEST.json`, `list BOOK` and `pin BOOK ID`;
 [ASK_AI_HELPERS.md](ASK_AI_HELPERS.md) describes the protocol.
 

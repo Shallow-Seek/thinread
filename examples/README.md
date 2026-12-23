@@ -20,6 +20,10 @@ python3 scripts/generate_examples.py
 The large fixture exercises page-count and indexing behavior. Its compressed size
 is about 1 MB; it does not simulate a scan-heavy document hundreds of MB in size.
 
+`ask-ai` is not a fixture: it is a template for the
+[Ask AI script](../docs/guide.md#ask-ai-about-what-you-read), covered by the
+project source license.
+
 The Rust programs in this directory are development utilities covered by the
 project source license. For example:
 

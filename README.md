@@ -90,11 +90,30 @@ documents can run Lua.
 | Find your way around | <kbd>t</kbd><kbd>c</kbd> opens the table of contents, <kbd>t</kbd><kbd>t</kbd> page thumbnails, in a sidebar you can move and resize |
 | Mark what matters | <kbd>h</kbd> highlights in one of 26 colours, <kbd>b</kbd> adds a bookmark, and both can carry comments. Export them into a copy of the PDF |
 | Read scans | DjVu books open with their OCR text layer for search and selection, and their bookmarks as the table of contents |
-| Ask about a passage | **Ask AI…** in the right-click menu sends the selection, an area or the page to DeepSeek Harness, or to a script of your own, along with the book's text so the assistant can search it. [How it works](docs/guide.md#ask-ai-about-what-you-read) |
+| Ask about a passage | **Ask AI…** in the right-click menu sends the selection, an area or the page to your AI assistant, along with the book's text so it can search it. It needs a script, which you add once: [set it up](#set-up-ask-ai) |
 
 The toolbar is hidden; the page number sits in the bottom-right corner. Turn
 it back on in **Settings → Appearance**, along with page separators and a
 scrollbar. [The interface in detail](docs/guide.md#interface)
+
+### Set up Ask AI
+
+Thinread talks to no AI service itself: Ask AI runs a script named `ask-ai` in
+your configuration folder, and does nothing until you put one there. The
+template [`examples/ask-ai`](examples/ask-ai) sends questions to
+DeepSeek Harness (`dsh web` with the `dsh-acp-server` plugin) and needs
+Node.js 22.7 or newer. On Linux, download it with:
+
+```sh
+curl -fL --create-dirs -o ~/.config/thinread/ask-ai https://raw.githubusercontent.com/Shallow-Seek/thinread/main/examples/ask-ai
+chmod +x ~/.config/thinread/ask-ai
+```
+
+This replaces any `ask-ai` already there. On macOS the folder is
+`~/Library/Application Support/thinread`. The script is yours to edit: change
+the wording of the prompt in `promptText`, or replace it with a
+[script of your own](docs/ASK_AI_HELPERS.md) for another assistant.
+[How Ask AI works](docs/guide.md#ask-ai-about-what-you-read)
 
 ## Keys
 
