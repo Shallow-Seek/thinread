@@ -6705,6 +6705,37 @@ impl Reader {
                 }
             }
             drop(overlays);
+            let library = self.library.read();
+            if self.show_highlights
+                && let Some(state) = self
+                    .document
+                    .as_ref()
+                    .and_then(|doc| library.documents.get(&doc.id))
+            {
+                // Invisible boxes over the highlights with a note: resting on one shows it.
+                let noted = state
+                    .highlights
+                    .iter()
+                    .filter(|h| h.page == page_index)
+                    .filter_map(|h| Some((h, h.note.as_ref().filter(|n| !n.trim().is_empty())?)))
+                    .flat_map(|(h, note)| {
+                        omapdf::highlight::line_boxes(&h.rects)
+                            .into_iter()
+                            .map(move |rect| (rect, SharedString::from(note.clone())))
+                    });
+                for (i, (rect, label)) in noted.enumerate() {
+                    let appearance = self.appearance.clone();
+                    page_view = page_view.child(paint_box(rect, 0).id(("note", i)).tooltip(
+                        move |_, cx| {
+                            cx.new(|_| crate::helper::Hint {
+                                label: label.clone(),
+                                appearance: appearance.clone(),
+                            })
+                            .into()
+                        },
+                    ));
+                }
+            }
             for (i, link) in page.links.iter().enumerate() {
                 let target = link.target.clone();
                 let rect = link.rect;
