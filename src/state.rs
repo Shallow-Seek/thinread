@@ -445,6 +445,27 @@ impl Library {
         meta: &AnnotationMeta,
         note: &str,
     ) -> bool {
+        self.edit_highlight(document, meta, |highlight| {
+            highlight.note = (!note.is_empty()).then(|| note.to_owned());
+        })
+    }
+
+    /// Recolour a logical highlight on every page it spans, keeping its note.
+    pub fn set_highlight_kind(
+        &mut self,
+        document: &str,
+        meta: &AnnotationMeta,
+        kind: char,
+    ) -> bool {
+        self.edit_highlight(document, meta, |highlight| highlight.kind = kind)
+    }
+
+    fn edit_highlight(
+        &mut self,
+        document: &str,
+        meta: &AnnotationMeta,
+        edit: impl Fn(&mut Highlight),
+    ) -> bool {
         let Some(state) = self.documents.get_mut(document) else {
             return false;
         };
@@ -458,7 +479,7 @@ impl Library {
                     .as_ref()
                     .is_some_and(|group| highlight.meta.group.as_ref() == Some(group))
             {
-                highlight.note = (!note.is_empty()).then(|| note.to_owned());
+                edit(highlight);
                 highlight.meta.creation_time = edited.creation_time.clone();
                 highlight.meta.modification_time = edited.modification_time.clone();
                 highlight.meta.revision = edited.revision;

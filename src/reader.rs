@@ -6195,7 +6195,8 @@ impl Reader {
         let highlight = self.library.read().documents[&doc.id]
             .highlights
             .iter()
-            .position(|h| {
+            // The last one is drawn on top.
+            .rposition(|h| {
                 h.page == page && omapdf::highlight::line_boxes(&h.rects).iter().any(contains)
             });
         if let Some(word) = word {
@@ -6212,6 +6213,9 @@ impl Reader {
             self.selection = None;
             self.selection_page = None;
         }
+        let recolor = highlight
+            .zip(pdf_point)
+            .is_some_and(|(index, point)| !self.selects_other_range(index, page, point));
         self.page = page;
         self.motion.cancel();
         self.tracking_scroll = false;
@@ -6226,6 +6230,7 @@ impl Reader {
             link,
             reference,
             highlight,
+            recolor,
             active: 0,
         });
         let items = self.context_items();
@@ -6234,6 +6239,56 @@ impl Reader {
                 .iter()
                 .position(|item| matches!(item, MenuItem::Action { enabled: true, .. }))
                 .unwrap_or(0);
+        }
+        cx.notify();
+    }
+    /// Whether the clicked point lies in a selection of several words that does
+    /// not simply cover the highlight, so a colour is meant for the selection.
+    fn selects_other_range(&self, index: usize, page: usize, [x, y]: [f32; 2]) -> bool {
+        let (Some(doc), Some(span)) = (&self.document, self.text_span()) else {
+            return false;
+        };
+        if span.anchor == span.focus {
+            return false;
+        }
+        let Some(fragments) = span.cached(doc) else {
+            return true;
+        };
+        let clicked = fragments
+            .iter()
+            .filter(|fragment| fragment.page == page)
+            .flat_map(|fragment| omapdf::highlight::line_boxes(&fragment.rects))
+            .any(|r| x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height);
+        let library = self.library.read();
+        let state = &library.documents[&doc.id];
+        let highlight = &state.highlights[index];
+        clicked
+            && !state.highlight_groups().iter().any(|parts| {
+                parts.iter().any(|part| std::ptr::eq(*part, highlight))
+                    && omapdf::selection::matches_highlight(&fragments, parts)
+            })
+    }
+    /// A colour swatch: recolour the clicked highlight, or highlight the selection.
+    fn pick_highlight_color(&mut self, kind: char, cx: &mut Context<Self>) {
+        let Some(menu) = self.context_menu.take() else {
+            return;
+        };
+        if !menu.recolor {
+            self.highlight(kind, cx);
+            return;
+        }
+        let Some(id) = self.document.as_ref().map(|doc| doc.id.clone()) else {
+            return;
+        };
+        let meta = menu.highlight.and_then(|index| {
+            let library = self.library.read();
+            let highlight = library.documents.get(&id)?.highlights.get(index)?;
+            Some(highlight.meta.clone())
+        });
+        if meta.is_some_and(|meta| self.library.write().set_highlight_kind(&id, &meta, kind)) {
+            self.highlight_type = kind;
+            self.persist();
+            self.set_status("Highlight colour changed".into());
         }
         cx.notify();
     }
@@ -6443,8 +6498,7 @@ impl Reader {
                                 .border_1()
                                 .border_color(rgb(theme.border))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.context_menu = None;
-                                    this.highlight(kind as char, cx);
+                                    this.pick_highlight_color(kind as char, cx);
                                 }))
                         }))
                         .into_any_element(),

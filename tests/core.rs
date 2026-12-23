@@ -2462,3 +2462,46 @@ fn ask_ai_writes_the_book_text_once_and_none_without_a_text_layer() {
     assert_eq!(book_text(&doc, &cache, &cancel).unwrap(), BookText::Missing);
     assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1);
 }
+
+#[test]
+fn recolouring_a_highlight_covers_every_page_and_keeps_its_note() {
+    use omapdf::{
+        document::Rect,
+        selection::{Fragment, highlights, matches_highlight},
+    };
+    let word = |x: f32| Rect {
+        x,
+        y: 20.,
+        width: 30.,
+        height: 12.,
+    };
+    let fragment = |page, xs: &[f32]| Fragment {
+        page,
+        text: "words".into(),
+        rects: xs.iter().copied().map(word).collect(),
+    };
+    let passage = vec![fragment(0, &[10., 45.]), fragment(1, &[10.])];
+    let mut library = Library::default();
+    let state = library.documents.entry("book".into()).or_default();
+    state.highlights = highlights(vec![fragment(0, &[10.])], 'g');
+    state.highlights.extend(highlights(passage.clone(), 'a'));
+
+    let groups = state.highlight_groups();
+    assert!(matches_highlight(&passage, &groups[1]));
+    assert!(!matches_highlight(&passage[..1], &groups[1]));
+    assert!(!matches_highlight(&passage, &groups[0]));
+    let part = [fragment(0, &[45.]), fragment(1, &[10.])];
+    assert!(!matches_highlight(&part, &groups[1]));
+
+    let meta = state.highlights[1].meta.clone();
+    assert!(library.set_highlight_note("book", &meta, "keep me"));
+    assert!(library.set_highlight_kind("book", &meta, 'b'));
+    let marks = &library.documents["book"].highlights;
+    assert_eq!(marks.iter().map(|h| h.kind).collect::<String>(), "gbb");
+    assert!(
+        marks[1..]
+            .iter()
+            .all(|h| h.note.as_deref() == Some("keep me"))
+    );
+    assert_eq!(marks[0].note, None);
+}

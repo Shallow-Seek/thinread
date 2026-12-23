@@ -116,6 +116,26 @@ pub fn text(fragments: &[Fragment]) -> String {
     }
     text
 }
+/// Whether a selection covers the same lines as a logical highlight's parts.
+/// Compares line boxes, as imported highlights may not store word rectangles.
+pub fn matches_highlight(fragments: &[Fragment], parts: &[&Highlight]) -> bool {
+    let near = |a: f32, b: f32| (a - b).abs() < 1.;
+    fragments.len() == parts.len()
+        && fragments.iter().all(|fragment| {
+            let selected = crate::highlight::line_boxes(&fragment.rects);
+            parts.iter().any(|part| {
+                let marked = crate::highlight::line_boxes(&part.rects);
+                part.page == fragment.page
+                    && selected.len() == marked.len()
+                    && selected.iter().zip(&marked).all(|(a, b)| {
+                        near(a.x, b.x)
+                            && near(a.y, b.y)
+                            && near(a.width, b.width)
+                            && near(a.height, b.height)
+                    })
+            })
+        })
+}
 pub fn highlights(fragments: Vec<Fragment>, kind: char) -> Vec<Highlight> {
     let parent = AnnotationMeta::new();
     let grouped = fragments.len() > 1;

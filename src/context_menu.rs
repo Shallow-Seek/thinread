@@ -60,6 +60,8 @@ pub struct MenuState {
     pub link: Option<String>,
     pub reference: Option<(usize, usize)>,
     pub highlight: Option<usize>,
+    /// A colour swatch recolours `highlight` instead of adding a new one.
+    pub recolor: bool,
     pub active: usize,
 }
 #[derive(Clone)]
@@ -289,6 +291,7 @@ mod tests {
             link: None,
             reference: None,
             highlight: None,
+            recolor: false,
             active: 0,
         }
     }
