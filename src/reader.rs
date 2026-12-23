@@ -2883,7 +2883,10 @@ impl Reader {
         }
         self.prompt = Some(prompt);
         self.reset_completion();
-        self.input = TextBuffer::default();
+        self.input = TextBuffer {
+            multiline: matches!(prompt, Prompt::Ask | Prompt::AskNew | Prompt::HighlightNote),
+            ..Default::default()
+        };
         cx.notify();
     }
 
@@ -3400,7 +3403,6 @@ impl Reader {
                 },
                 cx,
             );
-            self.input.multiline = true;
             let unsent = std::mem::take(&mut self.ask_unsent);
             self.input.replace(None, &unsent, false);
         } else {
@@ -3909,7 +3911,6 @@ impl Reader {
         let note = highlight.note.clone().unwrap_or_default();
         self.prompt(Prompt::HighlightNote, cx);
         self.input.replace(None, &note, false);
-        self.input.selection = 0..self.input.text.len();
     }
 
     fn save_highlight_note(&mut self, note: &str, cx: &mut Context<Self>) {
@@ -5134,14 +5135,9 @@ impl Reader {
                 };
                 self.panel_scroll
                     .scroll_to_item(self.panel_index, ScrollStrategy::Top);
-            } else if matches!(prompt, Prompt::Ask | Prompt::AskNew)
-                && key.key == "enter"
-                && key.modifiers.shift
-            {
+            } else if self.input.multiline && key.key == "enter" && key.modifiers.shift {
                 self.input.replace(None, "\n", false);
-            } else if matches!(prompt, Prompt::Ask | Prompt::AskNew)
-                && matches!(key.key.as_str(), "up" | "down")
-            {
+            } else if self.input.multiline && matches!(key.key.as_str(), "up" | "down") {
                 self.input.move_line(key.key == "up", key.modifiers.shift);
             } else if key.key == "backspace" || (key.modifiers.control && key.key == "w") {
                 if key.modifiers.control || key.modifiers.alt {
@@ -5485,7 +5481,7 @@ impl Reader {
                                 highlight
                                     .note
                                     .as_ref()
-                                    .map(|note| format!(" · {note}"))
+                                    .map(|note| format!(" · {}", note.replace('\n', " ")))
                                     .unwrap_or_default()
                             ),
                             Some(Location {
@@ -9244,7 +9240,7 @@ impl Render for Reader {
                 Prompt::ExportImage => "New PNG image: ",
                 Prompt::Password => "Password (Enter unlock · Esc cancel): ",
                 Prompt::EmbedAnnotations => "New annotated PDF: ",
-                Prompt::HighlightNote => "Highlight note: ",
+                Prompt::HighlightNote => "Highlight note (Enter saves · Shift+Enter new line): ",
                 Prompt::Ask => "Ask AI (Enter sends · Shift+Enter new line): ",
                 Prompt::AskNew => "Ask AI in a new chat (Enter sends · Shift+Enter new line): ",
                 Prompt::ImportLibrary => "Import library: ",
@@ -9732,16 +9728,13 @@ impl Render for Reader {
                                     ))
                                     .into_any_element()
                                 } else {
-                                    // The Ask hint is a placeholder: typing replaces it.
-                                    let prefix = if matches!(
-                                        self.prompt,
-                                        Some(Prompt::Ask | Prompt::AskNew)
-                                    ) && !self.input.text.is_empty()
-                                    {
-                                        ""
-                                    } else {
-                                        prefix
-                                    };
+                                    // A multi-line prompt's hint is a placeholder: typing replaces it.
+                                    let prefix =
+                                        if self.input.multiline && !self.input.text.is_empty() {
+                                            ""
+                                        } else {
+                                            prefix
+                                        };
                                     self.input_text(prefix)
                                 }
                             } else {

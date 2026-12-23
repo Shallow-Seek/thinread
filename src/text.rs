@@ -7,7 +7,7 @@ pub struct TextBuffer {
     pub text: String,
     pub selection: Range<usize>,
     pub marked: Option<Range<usize>>,
-    /// Keep line breaks (the Ask AI prompt); other prompts turn them into
+    /// Keep line breaks (the Ask AI and highlight note prompts); other prompts turn them into
     /// spaces.
     pub multiline: bool,
     /// The cursor is at the start of `selection`, not its end (a selection

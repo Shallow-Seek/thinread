@@ -383,7 +383,8 @@ scrolls: drag it, or press the track, to run through the pages.
 | `F7` / `F8` / `F11` | Visual scrolling / dark mode / fullscreen |
 | `?` | Help |
 
-Right-click a highlight and choose **Edit highlight note** to give it a note.
+Right-click a highlight and choose **Edit highlight note** to give it a note:
+`Enter` saves, `Shift+Enter` starts a new line.
 Rest the pointer on the highlight to read the note in a tooltip.
 
 See [default keybindings](../assets/keys.config) and the
