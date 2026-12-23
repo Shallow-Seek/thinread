@@ -95,7 +95,8 @@ pub struct Request {
     /// The whole book's text layer, one marked section per page (see
     /// `book_text`), for the assistant to search.
     pub text_file: Option<PathBuf>,
-    /// No page of the book has a text layer: it cannot be searched as text.
+    /// The book has no text layer (at most a few stray pages have text): it
+    /// cannot be searched as text.
     pub no_text_layer: bool,
     /// What to tell the assistant at the start of a chat (Settings → AI
     /// instructions), if anything. The helper sends it with a chat's first
@@ -257,12 +258,18 @@ pub fn region_text(doc: &Document, region: &Region, cancel: &AtomicBool) -> Resu
 /// How long a book's text file is kept after the last question about it.
 const BOOK_TEXT_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
 
+/// A book has a text layer when at least one page in this many has text.
+/// Scans often carry a stray text page, such as a cover sheet or a page of
+/// file details added by whoever shared them, which does not make the book
+/// searchable.
+const TEXT_PAGES_MIN: usize = 20;
+
 /// What a question can tell the assistant about the whole book's text.
 #[derive(Debug, PartialEq)]
 pub enum BookText {
     /// The text layer, written to this file.
     File(PathBuf),
-    /// No page has a text layer: nothing is written.
+    /// The book has no text layer (see `TEXT_PAGES_MIN`): nothing is written.
     Missing,
     /// Not known now, because reading the text was interrupted.
     Unknown,
@@ -282,7 +289,8 @@ pub fn book_text(doc: &Document, dir: &Path, cancel: &AtomicBool) -> Result<Book
     if TEXTLESS.lock().contains(&doc.id) {
         return Ok(BookText::Missing);
     }
-    let path = dir.join(format!("book-{}.txt", doc.id));
+    // "v2": earlier versions also wrote files for scans with a stray text page.
+    let path = dir.join(format!("book-{}.v2.txt", doc.id));
     if path.is_file() {
         // Used again: keep it another week.
         if let Ok(file) = std::fs::File::options().write(true).open(&path) {
@@ -311,21 +319,23 @@ pub fn book_text(doc: &Document, dir: &Path, cancel: &AtomicBool) -> Result<Book
 
 /// The text file's contents: a header, then each page after a
 /// `=== page N ===` line (N counted from 1, as the reader numbers pages),
-/// with pages that have no text marked. None when no page has text.
+/// with pages that have no text marked. None when the book has no text layer
+/// (see `TEXT_PAGES_MIN`).
 fn book_text_contents<'a>(file: &Path, pages: impl Iterator<Item = &'a [Word]>) -> Option<String> {
     let mut body = String::new();
-    let mut any = false;
+    let (mut total, mut with_text) = (0, 0);
     for (index, words) in pages.enumerate() {
         let text = page_lines(words);
         let number = index + 1;
+        total = number;
         if text.trim().is_empty() {
             body.push_str(&format!("=== page {number} === (no text layer)\n\n"));
         } else {
-            any = true;
+            with_text += 1;
             body.push_str(&format!("=== page {number} ===\n{text}\n\n"));
         }
     }
-    any.then(|| {
+    (with_text > 0 && with_text * TEXT_PAGES_MIN >= total).then(|| {
         format!(
             "Text layer of {}, as Thinread reads it.\n\
              Each page starts with a \"=== page N ===\" line; N counts pages from 1.\n\
@@ -524,6 +534,19 @@ mod tests {
             book_text_contents(Path::new("/b.pdf"), empty.into_iter()),
             None
         );
+    }
+
+    #[test]
+    fn a_stray_text_page_is_not_a_text_layer() {
+        let text = [word("Alice", 0., 0., 10.)];
+        let contents = |total: usize| {
+            let pages = (1..=total).map(|page| if page == total { &text[..] } else { &[] });
+            book_text_contents(Path::new("/b.pdf"), pages)
+        };
+        assert!(contents(1).is_some());
+        assert!(contents(TEXT_PAGES_MIN).is_some());
+        assert_eq!(contents(TEXT_PAGES_MIN + 1), None);
+        assert_eq!(contents(489), None);
     }
 
     #[test]

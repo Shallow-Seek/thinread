@@ -2444,7 +2444,7 @@ fn ask_ai_writes_the_book_text_once_and_none_without_a_text_layer() {
     let BookText::File(file) = book_text(&doc, &cache, &cancel).unwrap() else {
         panic!("no text file");
     };
-    assert_eq!(file, cache.join(format!("book-{}.txt", doc.id)));
+    assert_eq!(file, cache.join(format!("book-{}.v2.txt", doc.id)));
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(
         text.contains("=== page 1 ===\nHello research world\n"),
