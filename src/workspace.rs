@@ -750,7 +750,6 @@ impl Workspace {
                 .w(px(TAB_MARK_STRIP))
                 .flex()
                 .flex_col()
-                .gap(px(4.))
                 .children(self.tabs.iter().enumerate().map(|(index, (reader, _))| {
                     let hint = tab_hint(reader.read(cx));
                     let active = index == self.active;
@@ -767,7 +766,7 @@ impl Workspace {
                         .child(
                             div()
                                 .h_full()
-                                .w(px(if active { 8. } else { 5. }))
+                                .w(px(if active { 6. } else { 4. }))
                                 .bg(rgb(tab_mark_color(index)))
                                 .opacity(if active { 1. } else { 0.45 })
                                 .group_hover(group, |mark| mark.opacity(0.85)),
