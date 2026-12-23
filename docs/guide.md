@@ -386,6 +386,8 @@ scrolls: drag it, or press the track, to run through the pages.
 Right-click a highlight and choose **Edit highlight note** to give it a note:
 `Enter` saves, `Shift+Enter` starts a new line.
 Rest the pointer on the highlight to read the note in a tooltip.
+The highlight list (`H`) shows each note under its text; rest the pointer on
+a row to read a long note in full. The filter searches notes too.
 
 See [default keybindings](../assets/keys.config) and the
 [command reference](COMMANDS.md) for more actions.

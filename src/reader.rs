@@ -104,6 +104,26 @@ fn ai_chat_label(chat: &omapdf::ask::Chat) -> String {
     format!("{mark} {} · {}", chat.ago, chat.title)
 }
 
+/// A highlight's row in the Highlights list: the pages and highlighted text
+/// on the first line, then the note, if any, with its own line breaks.
+fn highlight_label(pages: &str, text: &str, note: Option<&str>) -> String {
+    let mut label = format!("{pages} · {}", text.replace('\n', " "));
+    if let Some(note) = note.map(str::trim).filter(|note| !note.is_empty()) {
+        label.push('\n');
+        label.push_str(note);
+    }
+    label
+}
+
+/// Whether the filter's characters all appear in `value`, in order.
+fn filter_matches(value: &str, filter: &str) -> bool {
+    let mut chars = value.chars().flat_map(char::to_lowercase);
+    filter
+        .chars()
+        .flat_map(char::to_lowercase)
+        .all(|term| chars.any(|ch| ch == term))
+}
+
 #[derive(Clone, Default)]
 enum RegionAction {
     #[default]
@@ -5474,16 +5494,7 @@ impl Reader {
                             .collect::<Vec<_>>()
                             .join(" ");
                         rows.push((
-                            format!(
-                                "{} · {}{}",
-                                pages,
-                                text,
-                                highlight
-                                    .note
-                                    .as_ref()
-                                    .map(|note| format!(" · {}", note.replace('\n', " ")))
-                                    .unwrap_or_default()
-                            ),
+                            highlight_label(&pages, &text, highlight.note.as_deref()),
                             Some(Location {
                                 document: id.clone(),
                                 page: highlight.page,
@@ -5587,17 +5598,7 @@ impl Reader {
             &self.panel_filter
         };
         if !filter.is_empty() && panel != Panel::Toc {
-            let terms: Vec<_> = filter.to_lowercase().chars().collect();
-            let matches = |value: &str| {
-                let mut terms = terms.iter();
-                let mut next = terms.next();
-                for ch in value.to_lowercase().chars() {
-                    if next == Some(&ch) {
-                        next = terms.next();
-                    }
-                }
-                next.is_none()
-            };
+            let matches = |value: &str| filter_matches(value, filter);
             rows.retain(|(label, _)| {
                 matches(label)
                     || (panel == Panel::Commands && matches(omapdf::commands::description(label)))
@@ -7382,7 +7383,13 @@ impl Reader {
                                 };
                                 let mut row = div()
                                     .id(("row", i))
-                                    .h(px(36.))
+                                    // Rows of a uniform list share one height,
+                                    // so every highlight has room for a note.
+                                    .h(px(if panel == Some(Panel::Highlights) {
+                                        56.
+                                    } else {
+                                        36.
+                                    }))
                                     .px_2()
                                     .py_2()
                                     .rounded(this.corner_radius(4.))
@@ -7443,6 +7450,36 @@ impl Reader {
                                                 .text_color(rgb(theme.muted))
                                                 .child((entry.page + 1).to_string()),
                                         );
+                                } else if panel == Some(Panel::Highlights) {
+                                    let (text, note) = match label.split_once('\n') {
+                                        Some((text, note)) => (text, Some(note)),
+                                        None => (label.as_str(), None),
+                                    };
+                                    row = row.w_full().child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(div().truncate().child(text.to_owned()))
+                                            .when_some(note, |v, note| {
+                                                v.child(
+                                                    div()
+                                                        .truncate()
+                                                        .text_color(rgb(theme.accent))
+                                                        .child(note.replace('\n', " ")),
+                                                )
+                                            }),
+                                    );
+                                    if let Some(note) = note {
+                                        let note = SharedString::from(note.to_owned());
+                                        let appearance = theme.clone();
+                                        row = row.tooltip(move |_, cx| {
+                                            cx.new(|_| crate::helper::Hint {
+                                                label: note.clone(),
+                                                appearance: appearance.clone(),
+                                            })
+                                            .into()
+                                        });
+                                    }
                                 } else {
                                     row = row.child(
                                         div().min_w_0().text_ellipsis().child(label.clone()),
@@ -10140,5 +10177,20 @@ mod reveal_tests {
             super::file_uri(std::path::Path::new("/b/数学 a,b.djvu")),
             "file:///b/%E6%95%B0%E5%AD%A6%20a%2Cb.djvu"
         );
+    }
+}
+
+#[cfg(test)]
+mod highlight_list_tests {
+    use super::{filter_matches, highlight_label};
+
+    #[test]
+    fn a_note_follows_the_text_on_its_own_line_and_can_be_filtered() {
+        let label = highlight_label("p3", "two\nlines", Some("Check this\nagain\n"));
+        assert_eq!(label, "p3 · two lines\nCheck this\nagain");
+        assert!(filter_matches(&label, "check"));
+        assert!(!filter_matches(&label, "missing"));
+        assert_eq!(highlight_label("p3", "text", Some(" ")), "p3 · text");
+        assert_eq!(highlight_label("p3", "text", None), "p3 · text");
     }
 }
