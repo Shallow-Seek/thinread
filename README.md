@@ -101,7 +101,7 @@ Extensions page. What changes:
 | Typing `\left(` | Adds `)` | Adds `\right)` |
 | Brackets close by themselves before `)` `,` `.` | No | Yes |
 | texlab settings | The ones it knows | All of them |
-| Thinread | Set up by hand | Built in, with the live preview |
+| Live preview with live error messages | No | Yes, with Thinread |
 
 <sub>Time from launch to colours in a short file: the median of 7 launches of Zed
 1.34.0 on an Intel i7-12700K under Linux. [Why it's faster](editors/zed/README.md#loading-time)</sub>
