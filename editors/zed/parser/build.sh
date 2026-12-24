@@ -1,7 +1,8 @@
 #!/bin/sh
 # Rebuilds the parsers in ../grammars/. Only needed when a commit in
-# ../extension.toml or table_lexer.py changes. Needs git, python3, a C compiler
-# for this computer, and WASI SDK: https://github.com/WebAssembly/wasi-sdk
+# ../extension.toml, verb.patch or table_lexer.py changes. Needs git, python3, a C
+# compiler for this computer, the tree-sitter command (0.27, with Node.js), and
+# WASI SDK: https://github.com/WebAssembly/wasi-sdk
 #
 #   WASI_SDK_PATH=/path/to/wasi-sdk parser/build.sh
 set -eu
@@ -31,6 +32,9 @@ fetch bibtex
 compile bibtex "$work/bibtex/src/parser.c"
 
 fetch latex
+# Teaches the parser \verb|...|, whose contents it took for text and math.
+git -C "$work/latex" apply "$PWD/verb.patch"
+(cd "$work/latex" && tree-sitter generate --abi 14)
 python3 table_lexer.py --check "$work/latex/src/parser.c" >"$work/check.c"
 "${CC:-cc}" -O1 -w -I "$work/latex/src" -o "$work/check" "$work/check.c"
 "$work/check"

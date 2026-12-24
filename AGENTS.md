@@ -104,10 +104,12 @@ files are embedded by `build.rs`. Neovim registers the server in
 `editors/zed` is "Thinread LaTeX" (`thinread-latex`): the LaTeX and BibTeX
 languages, texlab, LuaLaTeX builds on save, SyncTeX and `thinread --lsp`. It is
 distributed only from GitHub: `install.sh` downloads
-`prebuilt/thinread-latex.tar.gz`. After any change there, run `cargo test` and
-`build.sh`, and commit the archive with the change (`rust-wasm` or the
-`wasm32-wasip2` target is needed). `parser/build.sh` rebuilds the parsers and
-needs WASI SDK; `parser/table_lexer.py` makes the LaTeX one quick to load.
+`prebuilt/thinread-latex.tar.gz`. After any change there, run `cargo test` (also
+in `colour-test/`, which compares the colours of sample files) and `build.sh`,
+and commit the archive with the change (`rust-wasm` or the `wasm32-wasip2`
+target is needed). `parser/build.sh` rebuilds the parsers and needs WASI SDK and
+the tree-sitter command; `parser/verb.patch` adds `\verb` to the LaTeX one, and
+`parser/table_lexer.py` makes it quick to load.
 
 It replaces a private fork in `~/Applications/zed-latex-thinread`, based on
 rzukic/zed-latex, which has no licence: never copy or adapt code from either,

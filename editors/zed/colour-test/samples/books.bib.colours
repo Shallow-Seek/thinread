@@ -1,0 +1,9 @@
+‹comment:% A comment
+›‹keyword:@string›‹punctuation.bracket:{›‹constant:cup› ‹operator:=› "‹string:Cambridge›"‹punctuation.bracket:}›
+‹keyword:@book›‹punctuation.bracket:{›‹constant:knuth84›‹punctuation.delimiter:,›
+  ‹property:title› ‹operator:=› ‹punctuation.bracket:{›‹string:The› ‹punctuation.bracket:{›‹function:\TeX›‹punctuation.bracket:}›‹string:book›‹punctuation.bracket:}›‹punctuation.delimiter:,›
+  ‹property:year› ‹operator:=› ‹number:1984›‹punctuation.delimiter:,›
+  ‹property:month› ‹operator:=› ‹variable:jan› ‹operator:#› "‹string:~1›"‹punctuation.delimiter:,›
+  ‹property:publisher› ‹operator:=› ‹variable:cup›‹punctuation.delimiter:,›
+  ‹property:url› ‹operator:=› ‹punctuation.bracket:{›‹link_uri:https://a.b/c_d›‹punctuation.bracket:}›‹punctuation.delimiter:,›
+‹punctuation.bracket:}›

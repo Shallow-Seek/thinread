@@ -161,7 +161,15 @@
 (_ right_command: _ @punctuation.bracket)
 (_ right_delimiter: _ @punctuation.bracket)
 
+; A name is one piece, also with - or _ in it: \label{sec:my-long_name}
+(label_definition name: (_ text: (_ [(operator) @constant (subscript "_" @constant)])))
+(label_reference names: (_ text: (_ [(operator) @constant (subscript "_" @constant)])))
+(label_reference_range from: (_ text: (_ [(operator) @constant (subscript "_" @constant)])))
+(label_reference_range to: (_ text: (_ [(operator) @constant (subscript "_" @constant)])))
+(citation keys: (_ text: (_ [(operator) @constant (subscript "_" @constant)])))
+
 ; TEXT TAKEN AS IT IS
+; \verb|...| is source_code too: parser/verb.patch adds it to the parser.
 
 (verbatim_environment verbatim: _ @text.literal)
 (source_code) @text.literal

@@ -1,0 +1,42 @@
+% !TeX program = lualatex
+% An ordinary comment
+\documentclass[12pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,tikz}
+\usetikzlibrary{arrows,calc}
+\addbibresource{refs.bib}
+\newcommand{\R}[2][x]{\mathbb{R}^{#1}}
+\newtheorem{lemma}[theorem]{Lemma}
+\title{A \emph{short} title}
+\author{Some One \and Two}
+\begin{document}
+\maketitle
+\part[Short]{A part}
+\section*{Sums of $x$ in \textbf{bold}}\label{sec:my_sums}
+Text, \emph{emphasis}, \textbf{strong}, \textcolor{red}{red} and \LaTeX{}.
+See \eqref{eq:one}, \cref{sec:my_sums,fig:a-b}, \cite[p.~3]{knuth-84,lamport} and \url{https://a.b/c_d}.
+Inline $a_1^2 + \frac{1}{2} \leq \alpha \text{ if } b$ and \(x\).
+\begin{equation}\label{eq:one}
+  f(x) = \left( \frac{a}{b} \right) \cdot y_i
+\end{equation}
+\[ \sum_{i=1}^n i \]
+\begin{tabular}{ll} a & b \\ \end{tabular}
+\begin{itemize}
+  \item One % why
+  \item[b] Two
+\end{itemize}
+\input{chapters/one} \includegraphics[width=3cm]{img/a.png}
+\begin{frame}{A slide} \frametitle{Its title} \end{frame}
+\todo[inline]{fix this}
+\iffalse hidden $x$ \fi \ifx a b \else c \fi
+% Code: nothing in it is text or math
+\begin{verbatim}
+raw \x{} $a_b$
+\end{verbatim}
+\begin{lstlisting}
+def f(): pass
+\end{lstlisting}
+Use \verb|x_y|, \verb*+a $b% {+ and \Verb!\foo{!, then $x_1$.
+\verb|one|\verb|two_2| next, \texttt{\verb"q_"} and \[ \verb|z^2| \]
+A \verb{a_1}, and one that isn't closed: \verb|open, then text.
+\end{document}

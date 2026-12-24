@@ -1,0 +1,13 @@
+[package]
+name = "colour-test"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dev-dependencies]
+streaming-iterator = "0.1"
+tree-sitter = { version = "0.27", features = ["wasm"] }
+
+# Apart from the extension: building that needs no WebAssembly runtime.
+[workspace]

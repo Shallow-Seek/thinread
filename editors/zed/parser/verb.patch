@@ -1,0 +1,43 @@
+diff --git a/grammar.js b/grammar.js
+index 758941a..abf33c4 100644
+--- a/grammar.js
++++ b/grammar.js
+@@ -681,9 +681,35 @@ module.exports = grammar({
+ 
+     generic_command: $ =>
+       prec.right(
+-        seq(
+-          field('command', $.command_name),
+-          repeat(field('arg', $.curly_group)),
++        choice(
++          seq(
++            field('command', $.command_name),
++            repeat(field('arg', $.curly_group)),
++          ),
++          // \verb|...|, with the same character on both sides
++          seq(
++            field(
++              'command',
++              alias(
++                choice('\\verb', '\\verb*', '\\Verb', '\\Verb*'),
++                $.command_name,
++              ),
++            ),
++            choice(
++              field('code', alias($._verb_text, $.source_code)),
++              repeat(field('arg', $.curly_group)),
++            ),
++          ),
++        ),
++      ),
++
++    _verb_text: $ =>
++      token.immediate(
++        choice(
++          ...Array.from('!"#$&\'()+,-./:;<=>?@[]^_`|~').map(mark => {
++            const c = '\\u{' + mark.charCodeAt(0).toString(16) + '}';
++            return new RegExp(c + '[^\\r\\n' + c + ']*' + c, 'u');
++          }),
+         ),
+       ),
+ 

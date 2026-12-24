@@ -87,12 +87,15 @@ pdfLaTeX, and only when asked:
 | `languages/` | Rules for colours, outline, indentation and so on, and the task |
 | `src/` | Starts texlab and `thinread --lsp`; texlab's default settings |
 | `grammars/` | The parsers, built by `parser/build.sh` |
+| `parser/verb.patch` | Teaches the LaTeX parser `\verb` |
 | `parser/table_lexer.py` | Makes the LaTeX parser quick to load |
+| `colour-test/` | Checks the colours of sample files |
 | `prebuilt/` | The archive that `install.sh` installs |
 
-After any change, run `cargo test` and `./build.sh` (Rust with the
-`wasm32-wasip2` target; Arch: `rust-wasm`), and commit the archive with the
-change. `./install.sh` then installs it.
+After any change, run `cargo test` here and in `colour-test/`, then `./build.sh`
+(Rust with the `wasm32-wasip2` target; Arch: `rust-wasm`), and commit the archive
+with the change. `UPDATE=1 cargo test` in `colour-test/` accepts new colours:
+look at what `git diff` shows first. `./install.sh` then installs it.
 
 ### Loading time
 
@@ -107,7 +110,8 @@ median of 7 launches with each extension (Intel i7-12700K, Linux, short file):
 | Parser ready, after Zed asks for it | 367 ms | 45 ms |
 | Colours, after launch | 875 ms | 416 ms |
 
-`zed: install dev extension` works too, but builds the parser without this. In
+`zed: install dev extension` works too, but builds the parser without this and
+without `\verb`. In
 the `.scm` files, rules that name fields and use `_` for the nodes load fastest.
 
 ### Licences

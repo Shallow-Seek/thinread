@@ -1,0 +1,13 @@
+‹keyword:\documentclass›‹punctuation.bracket:{›‹string:exam›‹punctuation.bracket:}›
+‹keyword:\begin›‹punctuation.bracket:{›‹type:document›‹punctuation.bracket:}›
+‹keyword:\begin›‹punctuation.bracket:{›‹type:questions›‹punctuation.bracket:}›
+‹punctuation.list_marker:\question›‹punctuation.bracket:[›5‹punctuation.bracket:]› Find the limit ‹number:$x$›.
+‹keyword:\begin›‹punctuation.bracket:{›‹type:parts›‹punctuation.bracket:}›
+  ‹punctuation.list_marker:\part›‹punctuation.bracket:[›2‹punctuation.bracket:]› First
+  ‹punctuation.list_marker:\part› Second
+  ‹keyword:\begin›‹punctuation.bracket:{›‹type:subparts›‹punctuation.bracket:}› ‹punctuation.list_marker:\subpart› Third ‹keyword:\end›‹punctuation.bracket:{›‹type:subparts›‹punctuation.bracket:}›
+‹keyword:\end›‹punctuation.bracket:{›‹type:parts›‹punctuation.bracket:}›
+‹punctuation.list_marker:\titledquestion›‹punctuation.bracket:{›‹title:Series›‹punctuation.bracket:}[›3‹punctuation.bracket:]› Sum it.
+‹keyword:\begin›‹punctuation.bracket:{›‹type:solution›‹punctuation.bracket:}› It is ‹number:$1$›. ‹keyword:\end›‹punctuation.bracket:{›‹type:solution›‹punctuation.bracket:}›
+‹keyword:\end›‹punctuation.bracket:{›‹type:questions›‹punctuation.bracket:}›
+‹keyword:\end›‹punctuation.bracket:{›‹type:document›‹punctuation.bracket:}›

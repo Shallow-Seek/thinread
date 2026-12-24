@@ -1,0 +1,42 @@
+‹attribute:% !TeX program = lualatex›
+‹comment:% An ordinary comment›
+‹keyword:\documentclass›‹punctuation.bracket:[›‹variable:12pt›,‹variable:a4paper›‹punctuation.bracket:]{›‹string:article›‹punctuation.bracket:}›
+‹keyword:\usepackage›‹punctuation.bracket:[›‹variable:margin›‹operator:=›1in‹punctuation.bracket:]{›‹string:geometry›‹punctuation.bracket:}›
+‹keyword:\usepackage›‹punctuation.bracket:{›‹string:amsmath›,‹string:tikz›‹punctuation.bracket:}›
+‹keyword:\usetikzlibrary›‹punctuation.bracket:{›‹string:arrows›,‹string:calc›‹punctuation.bracket:}›
+‹keyword:\addbibresource›‹punctuation.bracket:{›‹string.special:refs.bib›‹punctuation.bracket:}›
+‹function:\newcommand›‹punctuation.bracket:{›‹function:\R›‹punctuation.bracket:}[›‹attribute:2›‹punctuation.bracket:][›x‹punctuation.bracket:]{›‹function:\mathbb›‹punctuation.bracket:{›R‹punctuation.bracket:}›‹operator:^›‹punctuation.bracket:{›‹variable.special:#1›‹punctuation.bracket:}}›
+‹function:\newtheorem›‹punctuation.bracket:{›‹constant:lemma›‹punctuation.bracket:}[›‹constant:theorem›‹punctuation.bracket:]{›‹title:Lemma›‹punctuation.bracket:}›
+‹keyword:\title›‹punctuation.bracket:{›‹title:A ›‹function:\emph›‹punctuation.bracket:{›‹emphasis:short›‹punctuation.bracket:}›‹title: title›‹punctuation.bracket:}›
+‹keyword:\author›‹punctuation.bracket:{›‹title:Some One› ‹function:\and› ‹title:Two›‹punctuation.bracket:}›
+‹keyword:\begin›‹punctuation.bracket:{›‹type:document›‹punctuation.bracket:}›
+‹function:\maketitle›
+‹keyword:\part›‹punctuation.bracket:[›‹title:Short›‹punctuation.bracket:]{›‹title:A part›‹punctuation.bracket:}›
+‹keyword:\section*›‹punctuation.bracket:{›‹title:Sums of ›‹number:$x$›‹title: in ›‹function:\textbf›‹punctuation.bracket:{›‹emphasis.strong:bold›‹punctuation.bracket:}}›‹function:\label›‹punctuation.bracket:{›‹constant:sec:my_sums›‹punctuation.bracket:}›
+Text, ‹function:\emph›‹punctuation.bracket:{›‹emphasis:emphasis›‹punctuation.bracket:}›, ‹function:\textbf›‹punctuation.bracket:{›‹emphasis.strong:strong›‹punctuation.bracket:}›, ‹function:\textcolor›‹punctuation.bracket:{›‹constant:red›‹punctuation.bracket:}{›red‹punctuation.bracket:}› and ‹function:\LaTeX›‹punctuation.bracket:{}›.
+See ‹function:\eqref›‹punctuation.bracket:{›‹constant:eq:one›‹punctuation.bracket:}›, ‹function:\cref›‹punctuation.bracket:{›‹constant:sec:my_sums›,‹constant:fig:a-b›‹punctuation.bracket:}›, ‹function:\cite›‹punctuation.bracket:[›p.~3‹punctuation.bracket:]{›‹constant:knuth-84›,‹constant:lamport›‹punctuation.bracket:}› and ‹function:\url›‹punctuation.bracket:{›‹link_uri:https://a.b/c_d›‹punctuation.bracket:}›.
+Inline ‹number:$a›‹operator:_›‹number:1›‹operator:^›‹number:2 ›‹operator:+› ‹function:\frac›‹punctuation.bracket:{›‹number:1›‹punctuation.bracket:}{›‹number:2›‹punctuation.bracket:}› ‹function:\leq› ‹function:\alpha› ‹function:\text›‹punctuation.bracket:{›‹embedded: if ›‹punctuation.bracket:}›‹number: b$› and ‹number:\(x\)›.
+‹keyword:\begin›‹punctuation.bracket:{›‹type:equation›‹punctuation.bracket:}›‹function:\label›‹punctuation.bracket:{›‹constant:eq:one›‹punctuation.bracket:}›
+  ‹number:f›(‹number:x›) ‹operator:=› ‹punctuation.bracket:\left(› ‹function:\frac›‹punctuation.bracket:{›‹number:a›‹punctuation.bracket:}{›‹number:b›‹punctuation.bracket:}› ‹punctuation.bracket:\right)› ‹function:\cdot› ‹number:y›‹operator:_›‹number:i›
+‹keyword:\end›‹punctuation.bracket:{›‹type:equation›‹punctuation.bracket:}›
+‹number:\[ ›‹function:\sum›‹operator:_›‹punctuation.bracket:{›‹number:i›‹operator:=›‹number:1›‹punctuation.bracket:}›‹operator:^›‹number:n i \]›
+‹keyword:\begin›‹punctuation.bracket:{›‹type:tabular›‹punctuation.bracket:}{›ll‹punctuation.bracket:}› a ‹punctuation.delimiter:&› b ‹function:\\› ‹keyword:\end›‹punctuation.bracket:{›‹type:tabular›‹punctuation.bracket:}›
+‹keyword:\begin›‹punctuation.bracket:{›‹type:itemize›‹punctuation.bracket:}›
+  ‹punctuation.list_marker:\item› One ‹comment:% why›
+  ‹punctuation.list_marker:\item›‹punctuation.bracket:[›b‹punctuation.bracket:]› Two
+‹keyword:\end›‹punctuation.bracket:{›‹type:itemize›‹punctuation.bracket:}›
+‹keyword:\input›‹punctuation.bracket:{›‹string.special:chapters/one›‹punctuation.bracket:}› ‹keyword:\includegraphics›‹punctuation.bracket:[›‹variable:width›‹operator:=›3cm‹punctuation.bracket:]{›‹string.special:img/a.png›‹punctuation.bracket:}›
+‹keyword:\begin›‹punctuation.bracket:{›‹type:frame›‹punctuation.bracket:}{›‹title:A slide›‹punctuation.bracket:}› ‹function:\frametitle›‹punctuation.bracket:{›‹title:Its title›‹punctuation.bracket:}› ‹keyword:\end›‹punctuation.bracket:{›‹type:frame›‹punctuation.bracket:}›
+‹function:\todo›‹punctuation.bracket:[›‹comment:inline›‹punctuation.bracket:]{›‹comment:fix this›‹punctuation.bracket:}›
+‹comment:\iffalse hidden $x$ \fi› ‹keyword:\ifx› a b ‹keyword:\else› c ‹keyword:\fi›
+‹comment:% Code: nothing in it is text or math›
+‹keyword:\begin›‹punctuation.bracket:{›‹type:verbatim›‹punctuation.bracket:}›‹text.literal:
+raw \x{} $a_b$
+›‹keyword:\end›‹punctuation.bracket:{›‹type:verbatim›‹punctuation.bracket:}›
+‹keyword:\begin›‹punctuation.bracket:{›‹type:lstlisting›‹punctuation.bracket:}›‹text.literal:
+def f(): pass
+›‹keyword:\end›‹punctuation.bracket:{›‹type:lstlisting›‹punctuation.bracket:}›
+Use ‹function:\verb›‹text.literal:|x_y|›, ‹function:\verb*›‹text.literal:+a $b% {+› and ‹function:\Verb›‹text.literal:!\foo{!›, then ‹number:$x›‹operator:_›‹number:1$›.
+‹function:\verb›‹text.literal:|one|›‹function:\verb›‹text.literal:|two_2|› next, ‹function:\texttt›‹punctuation.bracket:{›‹function:\verb›‹text.literal:"q_"›‹punctuation.bracket:}› and ‹number:\[ ›‹function:\verb›‹text.literal:|z^2|›‹number: \]›
+A ‹function:\verb›‹punctuation.bracket:{›a‹operator:_›1‹punctuation.bracket:}›, and one that isn't closed: ‹function:\verb›|open, then text.
+‹keyword:\end›‹punctuation.bracket:{›‹type:document›‹punctuation.bracket:}›

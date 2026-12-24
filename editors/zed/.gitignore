@@ -1,4 +1,5 @@
 /target/
+/colour-test/target/
 /dist/
 # Written here by "zed: install dev extension"; the parsers' .wasm are committed.
 /extension.wasm

@@ -1,6 +1,6 @@
 id = "thinread-latex"
 name = "Thinread LaTeX"
-version = "0.3.1"
+version = "0.3.2"
 schema_version = 1
 authors = ["Thinread"]
 description = "LaTeX and BibTeX: colours, outline, indentation, texlab, LuaLaTeX builds, and SyncTeX and live preview in Thinread."
@@ -14,7 +14,8 @@ languages = ["LaTeX", "BibTeX"]
 name = "Thinread Live"
 languages = ["LaTeX"]
 
-# The released copy has these parsers with a faster lexer; see parser/build.sh.
+# The released copy has these parsers with a faster lexer, and with \verb in the
+# LaTeX one; see parser/build.sh.
 [grammars.latex]
 repository = "https://github.com/497e0bdf29873/tree-sitter-latex"
 commit = "858af2c24547c8ab9386281ece6ead6936dbc8d1"
