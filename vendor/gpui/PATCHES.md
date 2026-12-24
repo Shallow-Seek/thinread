@@ -64,3 +64,10 @@ width was never cut when its container later shrank it, and showed no
 ellipsis. `elements/text.rs` now records the width each layout was truncated to
 and measures again when the available width changes. Tabs sized to their titles
 rely on this.
+
+macOS title bar: `TitlebarOptions::hidden` hides the title bar and its buttons
+while keeping the titled, closable, resizable style mask, so window managers
+still tile and resize the window (`titlebar: None` drops the resizable style).
+Such a window also gets square corners, by overriding the private
+`-[NSWindow _cornerMask]` that AppKit clips titled windows to.
+Changes are in `platform.rs` and `platform/mac/window.rs`.

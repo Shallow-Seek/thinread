@@ -432,6 +432,10 @@ previous_page K
 execute_command <C-p>
 ```
 
+On macOS, windows have no title bar and square corners. For the system title
+bar with the close, minimize and zoom buttons, and rounded corners, put
+`show_titlebar 1` in `prefs_user.config` and reopen Thinread.
+
 The right-click menu lists the items in [menu.config](../assets/menu.config).
 Put your own list in `menu_user.config` (Settings → Right-click menu starts it
 from the default): one command per line, as in the command palette, with an

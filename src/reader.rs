@@ -4837,6 +4837,10 @@ impl Reader {
                     match cx.open_window(
                         WindowOptions {
                             window_bounds: Some(WindowBounds::Windowed(bounds)),
+                            titlebar: Some(TitlebarOptions {
+                                hidden: !self.config.titlebar,
+                                ..Default::default()
+                            }),
                             app_id: Some("io.thinread.helper".into()),
                             ..Default::default()
                         },

@@ -36,6 +36,8 @@ pub struct Config {
     pub restore_position: bool,
     pub statusbar: bool,
     pub toolbar: bool,
+    /// Whether macOS draws its title bar on Thinread's windows.
+    pub titlebar: bool,
     pub sidebar_width: f32,
     /// The sidebar's greatest height in pixels; 0 lets it reach the window's
     /// bottom. It is shorter when its contents are.
@@ -95,6 +97,7 @@ impl Default for Config {
             restore_position: true,
             statusbar: true,
             toolbar: false,
+            titlebar: false,
             sidebar_width: 260.,
             sidebar_height: 0.,
             sidebar_x: 8.,
@@ -223,6 +226,7 @@ impl Config {
             "restore_last_position" => self.restore_position = boolean()?,
             "show_statusbar" => self.statusbar = boolean()?,
             "show_toolbar" => self.toolbar = boolean()?,
+            "show_titlebar" => self.titlebar = boolean()?,
             "sidebar_width" => self.sidebar_width = numeric(160., 600.)?,
             "sidebar_height" => self.sidebar_height = numeric(0., 4000.)?,
             "sidebar_x" => self.sidebar_x = numeric(0., 10000.)?,

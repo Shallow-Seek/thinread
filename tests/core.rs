@@ -52,6 +52,15 @@ fn original_key_syntax_sequences_modifiers_and_overrides() {
 }
 
 #[test]
+fn title_bar_is_hidden_unless_configured() {
+    let mut config = omapdf::config::Config::default();
+    assert!(!config.titlebar);
+    config.parse_preferences("show_titlebar 1").unwrap();
+    assert!(config.titlebar);
+    assert!(config.parse_preferences("show_titlebar yes").is_err());
+}
+
+#[test]
 fn omapdf_preferences_roundtrip_preserves_unknown_options_and_comments() {
     use omapdf::config::Config;
     let directory = tempfile::tempdir().unwrap();

@@ -53,6 +53,10 @@ use std::{
 use util::ResultExt;
 
 const WINDOW_STATE_IVAR: &str = "windowState";
+/// Whether the window has square corners. AppKit asks for the corner mask while
+/// the window is still being created and while its state may be locked, so this
+/// lives on the object itself.
+const SQUARE_CORNERS_IVAR: &str = "squareCorners";
 
 static mut WINDOW_CLASS: *const Class = ptr::null();
 static mut PANEL_CLASS: *const Class = ptr::null();
@@ -285,7 +289,12 @@ unsafe fn build_window_class(name: &'static str, superclass: &Class) -> *const C
     unsafe {
         let mut decl = ClassDecl::new(name, superclass).unwrap();
         decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
+        decl.add_ivar::<BOOL>(SQUARE_CORNERS_IVAR);
         decl.add_method(sel!(dealloc), dealloc_window as extern "C" fn(&Object, Sel));
+        decl.add_method(
+            sel!(_cornerMask),
+            corner_mask as extern "C" fn(&Object, Sel) -> id,
+        );
 
         decl.add_method(
             sel!(canBecomeMainWindow),
@@ -410,6 +419,7 @@ struct MacWindowState {
     synthetic_drag_counter: usize,
     traffic_light_position: Option<Point<Pixels>>,
     transparent_titlebar: bool,
+    hidden_titlebar: bool,
     previous_modifiers_changed_event: Option<PlatformInput>,
     keystroke_for_do_command: Option<Keystroke>,
     do_command_handled: Option<bool>,
@@ -426,7 +436,27 @@ struct MacWindowState {
 }
 
 impl MacWindowState {
+    /// Hides the view that holds the titlebar and its buttons. AppKit may show
+    /// it again when it lays the window out, so this runs wherever the traffic
+    /// lights are repositioned.
+    fn hide_titlebar(&self) {
+        if !self.hidden_titlebar || self.is_fullscreen() {
+            return;
+        }
+        unsafe {
+            let close_button: id = msg_send![
+                self.native_window,
+                standardWindowButton: NSWindowButton::NSWindowCloseButton
+            ];
+            // Messages to nil return nil, so a missing view is harmless.
+            let titlebar: id = msg_send![close_button, superview];
+            let container: id = msg_send![titlebar, superview];
+            let _: () = msg_send![container, setHidden: YES];
+        }
+    }
+
     fn move_traffic_light(&self) {
+        self.hide_titlebar();
         if let Some(traffic_light_position) = self.traffic_light_position {
             if self.is_fullscreen() {
                 // Moving traffic lights while fullscreen doesn't work,
@@ -613,7 +643,7 @@ impl MacWindow {
                     style_mask |= NSWindowStyleMask::NSMiniaturizableWindowMask;
                 }
 
-                if titlebar.appears_transparent {
+                if titlebar.appears_transparent || titlebar.hidden {
                     style_mask |= NSWindowStyleMask::NSFullSizeContentViewWindowMask;
                 }
             } else {
@@ -628,6 +658,10 @@ impl MacWindow {
                     msg_send![PANEL_CLASS, alloc]
                 }
             };
+
+            if titlebar.as_ref().is_some_and(|titlebar| titlebar.hidden) {
+                (*native_window).set_ivar::<BOOL>(SQUARE_CORNERS_IVAR, YES);
+            }
 
             let display = display_id
                 .and_then(MacDisplay::find_by_id)
@@ -716,7 +750,8 @@ impl MacWindow {
                     .and_then(|titlebar| titlebar.traffic_light_position),
                 transparent_titlebar: titlebar
                     .as_ref()
-                    .is_none_or(|titlebar| titlebar.appears_transparent),
+                    .is_none_or(|titlebar| titlebar.appears_transparent || titlebar.hidden),
+                hidden_titlebar: titlebar.as_ref().is_some_and(|titlebar| titlebar.hidden),
                 previous_modifiers_changed_event: None,
                 keystroke_for_do_command: None,
                 do_command_handled: None,
@@ -757,7 +792,7 @@ impl MacWindow {
                 });
             }
 
-            if titlebar.is_none_or(|titlebar| titlebar.appears_transparent) {
+            if titlebar.is_none_or(|titlebar| titlebar.appears_transparent || titlebar.hidden) {
                 native_window.setTitlebarAppearsTransparent_(YES);
                 native_window.setTitleVisibility_(NSWindowTitleVisibility::NSWindowTitleHidden);
             }
@@ -1608,6 +1643,26 @@ unsafe fn drop_window_state(object: &Object) {
 
 extern "C" fn yes(_: &Object, _: Sel) -> BOOL {
     YES
+}
+
+/// AppKit clips titled windows to this private mask, rounding their corners.
+/// A window without a titlebar gets a solid one, which leaves them square.
+extern "C" fn corner_mask(this: &Object, _: Sel) -> id {
+    unsafe {
+        if *this.get_ivar::<BOOL>(SQUARE_CORNERS_IVAR) != YES {
+            return msg_send![super(this, class!(NSWindow)), _cornerMask];
+        }
+        let size = NSSize::new(1., 1.);
+        let image: id = msg_send![class!(NSImage), alloc];
+        let image: id = msg_send![image, initWithSize: size];
+        let _: () = msg_send![image, lockFocus];
+        let black: id = msg_send![class!(NSColor), blackColor];
+        let _: () = msg_send![black, set];
+        let _: () =
+            msg_send![class!(NSBezierPath), fillRect: NSRect::new(NSPoint::new(0., 0.), size)];
+        let _: () = msg_send![image, unlockFocus];
+        image.autorelease()
+    }
 }
 
 extern "C" fn dealloc_window(this: &Object, _: Sel) {

@@ -215,6 +215,7 @@ fn open_workspace(
             ))),
             titlebar: Some(TitlebarOptions {
                 title: Some("Thinread".into()),
+                hidden: !config.titlebar,
                 ..Default::default()
             }),
             app_id: Some("io.thinread".into()),

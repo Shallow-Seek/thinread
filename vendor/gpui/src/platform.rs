@@ -1226,6 +1226,7 @@ impl Default for WindowOptions {
                 title: Default::default(),
                 appears_transparent: Default::default(),
                 traffic_light_position: Default::default(),
+                hidden: Default::default(),
             }),
             focus: true,
             show: true,
@@ -1255,6 +1256,11 @@ pub struct TitlebarOptions {
 
     /// The position of the macOS traffic light buttons
     pub traffic_light_position: Option<Point<Pixels>>,
+
+    /// Hide the whole titlebar, buttons included, give its space to the
+    /// content and leave the window's corners square (macOS only). The window keeps its style, so it can still be
+    /// resized, closed and tiled by window managers.
+    pub hidden: bool,
 }
 
 /// The kind of window to create
