@@ -61,23 +61,17 @@ kpsewhich -format=map pdftex.map
 
 ### Live preview in Zed
 
-The preview needs Zed's **LaTeX** extension (install it from Zed's Extensions
-page); it provides the LaTeX language and texlab.
-
-Then install Thinread's extension, which starts `thinread --lsp` for LaTeX
-files. A ready-made copy is committed, so you don't need Rust or a wasm
-toolchain: copy two files into Zed's installed-extensions folder.
+Install **Thinread LaTeX**, Thinread's extension for Zed. It provides the LaTeX
+language, texlab, builds, SyncTeX and the live preview, needs no Rust, and
+replaces Zed's LaTeX extension. Close Zed and run:
 
 ```sh
-mkdir -p ~/.local/share/zed/extensions/installed
-cp -r editors/zed/prebuilt/thinread-live ~/.local/share/zed/extensions/installed/
+curl -fsSL https://raw.githubusercontent.com/Shallow-Seek/thinread/main/editors/zed/install.sh | sh
 ```
 
-Restart Zed. **Thinread Live** appears on the Extensions page
-(`zed: extensions`), where you can also uninstall it. With Flatpak Zed or a
-custom data folder the destination differs; see
-[editors/zed/README.md](../editors/zed/README.md). The extension runs `thinread`
-from `PATH`, or `/usr/bin/thinread`.
+[editors/zed/README.md](../editors/zed/README.md) has the details, other ways to
+install it, and how to change its defaults. The extension runs `thinread` from
+`PATH`, or `/usr/bin/thinread`.
 
 To start the preview, open a `.tex` file, press `Ctrl+.` (code actions) and
 choose **Thinread: start live preview**.
@@ -176,7 +170,7 @@ These come from realtime-tex ([details](https://github.com/HenryXiaoYang/realtim
   launcher often doesn't read your shell profile. Start the editor from a
   terminal, or set `RTEX_TEXLIVE_BIN`.
 - **The code action is missing.** The server isn't attached to the buffer.
-  In Zed, check that the LaTeX extension is installed and the file's language
+  In Zed, check that Thinread LaTeX is installed and the file's language
   is LaTeX; in Neovim, check `:checkhealth vim.lsp`.
 - **The document fails in the preview but builds with pdfLaTeX.** It needs
   LuaLaTeX; the editor shows the error, and the preview keeps the last good
@@ -234,10 +228,22 @@ vim.g.vimtex_view_general_options = '--synctex-forward @line:@col:@tex @pdf'
 
 ### SyncTeX in Zed
 
-With Zed's LaTeX extension, set texlab's forward search in Zed's
-`settings.json`. Stock texlab passes only the line; the patched texlab in
+With [Thinread LaTeX](../editors/zed/README.md) nothing needs setting up: saving
+builds with LuaLaTeX and shows the place in Thinread, and Ctrl+click returns to
+Zed. Stock texlab passes on only the line; the patched texlab in
 `packaging/texlab` (`make texlab-package`, pacman package `texlab-wordsync`)
-adds `%c`, the cursor's byte column, and follows the cursor as it moves. texlab
+adds `%c`, the cursor's byte column, so Thinread finds the word, and follows the
+cursor as it moves.
+
+The extension's task **Thinread: show here** neither saves nor builds. To run it
+with VimTeX's `\lv` in vim mode, add to `~/.config/zed/keymap.json`:
+
+```json
+{ "context": "Editor && vim_mode == normal && extension == tex",
+  "bindings": { "\\ l v": ["task::Spawn", { "task_name": "Thinread: show here" }] } }
+```
+
+With another LaTeX extension, give texlab the forward search yourself. texlab
 drops a lone `%`, so Thinread's placeholders are written `%%{...}`:
 
 ```json
@@ -249,27 +255,6 @@ drops a lone `%`, so Thinread's placeholders are written `%%{...}`:
              "--inverse-search", "zeditor %%{file}:%%{line}:%%{column}", "%p"]
   }
 } } } }
-```
-
-Setting `forwardSearch` stops the extension from turning on build-on-save,
-hence the `build` switches. Without the patch, `%c` arrives as `c` and the
-forward search falls back to the line.
-
-For a "show here" key that neither saves nor builds, add a task that runs the
-forward search without a PDF. `$ZED_COLUMN` is already a byte column. In
-`~/.config/zed/tasks.json`:
-
-```json
-[{ "label": "Thinread: show here",
-   "command": "setsid -f thinread --synctex-forward \"$ZED_ROW:$ZED_COLUMN:$ZED_FILE\" >/dev/null 2>&1",
-   "allow_concurrent_runs": true, "reveal": "never", "hide": "always" }]
-```
-
-and in `keymap.json`, with vim mode, VimTeX's `\lv`:
-
-```json
-{ "context": "Editor && vim_mode == normal && extension == tex",
-  "bindings": { "\\ l v": ["task::Spawn", { "task_name": "Thinread: show here" }] } }
 ```
 
 ## Ask AI about what you read

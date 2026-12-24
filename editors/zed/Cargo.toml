@@ -1,6 +1,6 @@
 [package]
-name = "thinread-live"
-version = "0.1.0"
+name = "thinread-latex"
+version = "0.3.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -11,6 +11,12 @@ path = "src/lib.rs"
 
 [dependencies]
 zed_extension_api = "0.7.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
 
 # Built by Zed on its own, not as part of the reader.
 [workspace]

@@ -1,61 +1,108 @@
-# Thinread Live for Zed
+# Thinread LaTeX for Zed
 
-This extension runs `thinread --lsp` beside texlab, so Zed can show a live
-preview of a LaTeX document in Thinread while you type. Thinread must be
-installed first (`thinread` on `PATH`, or `/usr/bin/thinread`).
+One extension for writing LaTeX in Zed with Thinread. It replaces Zed's LaTeX
+extension and the earlier "Thinread Live", and needs no LaTeX settings.
 
-## Install the ready-made extension
+- **Colours, outline, indentation and bracket pairs** for LaTeX and BibTeX. The
+  outline lists sections, theorems, figures and tables, Beamer slides, and the
+  questions and parts of the `exam` class.
+- **Save to build** with LuaLaTeX (`latexmk -lualatex`). Thinread then shows the
+  place you are editing, and Ctrl+click there returns to Zed.
+- **[texlab](https://github.com/latex-lsp/texlab)** for completion, references
+  and errors: the one on your `PATH`, or else one the extension downloads.
+- **Live preview** in Thinread as you type, once you start it.
 
-You don't need Rust. Copy the folder `prebuilt/thinread-live/` with its two
-files into Zed's installed-extensions folder:
+## Install
 
-```text
-<Zed data folder>/extensions/installed/thinread-live/
-  extension.toml
-  extension.wasm
-```
-
-Zed's data folder depends on how Zed was installed:
-
-| Zed install | Zed data folder |
-| --- | --- |
-| Linux (package, tarball, script) | `$XDG_DATA_HOME/zed`, which is `~/.local/share/zed` when `XDG_DATA_HOME` is unset |
-| Linux, Flatpak (`dev.zed.Zed`) | `~/.var/app/dev.zed.Zed/data/zed` |
-| Started with `zed --user-data-dir <dir>` | `<dir>` |
-
-If you're unsure, find the folder that already holds an `extensions/installed`
-directory: every extension installed from Zed's Extensions page is in it.
-
-From a checkout of this repository, on a usual Linux install:
+You need Zed, Thinread, and TeX Live with `latexmk` and LuaLaTeX. You don't
+need Rust. Close Zed and run:
 
 ```sh
-mkdir -p ~/.local/share/zed/extensions/installed
-cp -r editors/zed/prebuilt/thinread-live ~/.local/share/zed/extensions/installed/
+curl -fsSL https://raw.githubusercontent.com/Shallow-Seek/thinread/main/editors/zed/install.sh | sh
 ```
 
-Then restart Zed. "Thinread Live" appears in the Extensions page
-(`zed: extensions`) and can be uninstalled from there.
+Start Zed and open a `.tex` file. To update, run the same command again. To
+remove it, uninstall "Thinread LaTeX" on the Extensions page (`zed: extensions`).
 
-## Use it
+The script moves the extensions this one replaces to
+`<Zed data folder>/replaced-extensions` and changes no settings. It knows the
+data folder of Zed on Linux (also Flatpak) and macOS; for another, put
+`ZED_DATA=<folder>` before `sh`. From a clone of this repository,
+`editors/zed/install.sh` installs the clone's copy.
 
-1. Open a `.tex` file. The Thinread Live server starts but compiles nothing.
-2. Open code actions (`Ctrl+.`) and choose **Thinread: start live preview**.
-   Thinread opens the document in a live tab and redraws it as you type.
-3. **Thinread: show live preview** brings the tab back at the cursor if you
-   closed it; **Thinread: stop live preview** turns it off and closes its tab. The preview is
-   not remembered: start it again after you reopen Zed.
+By hand: unpack [`prebuilt/thinread-latex.tar.gz`](prebuilt/thinread-latex.tar.gz)
+into `<Zed data folder>/extensions/installed/` (`~/.local/share/zed` on Linux,
+`~/Library/Application Support/Zed` on macOS), and remove the folders `latex`
+and `thinread-live` there.
 
-If nothing happens, `zed: open log` shows the server's errors.
+## Use
 
-## Build it yourself instead
+- **Save** builds the PDF and shows the place in Thinread.
+- **Live preview**: open code actions (`Ctrl+.`) and choose **Thinread: start
+  live preview**. **Thinread: show live preview** brings back its tab, and
+  **Thinread: stop live preview** ends it. It isn't remembered: start it again
+  after you reopen Zed.
+- **Show the place without building**: run the task **Thinread: show here**
+  (`task: spawn`). An extension can't add a shortcut; for VimTeX's `\lv` in vim
+  mode, add this to `keymap.json`:
 
-With Rust and the `wasm32-wasip2` target (Arch: `rust-wasm`), run
-`zed: install dev extension` in Zed and choose this `editors/zed` folder. Zed
-builds it from source.
+  ```json
+  { "context": "Editor && vim_mode == normal && extension == tex",
+    "bindings": { "\\ l v": ["task::Spawn", { "task_name": "Thinread: show here" }] } }
+  ```
 
-## Updating the ready-made files
+  If your own `tasks.json` has a task of that name, delete it: Zed would run both.
 
-After changing `src/` or `extension.toml`, run `./build-prebuilt.sh` and
-commit `prebuilt/thinread-live/` with the change. It builds the wasm without
-the build machine's paths in it and adds the `[lib]` section Zed needs to load
-an extension that has no `Cargo.toml` beside it.
+If nothing happens, `zed: open log` shows the servers' errors.
+
+## Change the defaults
+
+Everything under `lsp.texlab.settings.texlab` in Zed's `settings.json` goes to
+texlab ([all its settings](https://github.com/latex-lsp/texlab/wiki/Configuration)),
+and what you set wins over the extension's defaults. For example, to build with
+pdfLaTeX, and only when asked:
+
+```json
+"lsp": { "texlab": { "settings": { "texlab": {
+  "build": {
+    "args": ["-pdf", "-interaction=nonstopmode", "-synctex=1", "%f"],
+    "onSave": false
+  }
+} } } }
+```
+
+- A `latexmkrc` or `.latexmkrc` in the project's folder that sets `$pdf_mode`
+  chooses the engine for that project.
+- `"forwardSearchAfter": false` in `build` builds on save without showing the PDF.
+- `lsp.texlab.binary.path` names another texlab. Stock texlab passes on only the
+  line, so Thinread shows the line; with the patched one in
+  [`packaging/texlab`](../../packaging/texlab) it finds the word.
+- An executable script `~/.config/zed/thinread-select-word` is run for
+  Ctrl+click instead of `zeditor file:line:column`, with the file, the line and
+  the column as arguments.
+
+## Develop
+
+| File | What it is |
+| --- | --- |
+| `languages/` | Rules for colours, outline, indentation and so on, and the task |
+| `src/` | Starts texlab and `thinread --lsp`; texlab's default settings |
+| `grammars/` | The parsers, built by `parser/build.sh` |
+| `parser/table_lexer.py` | Makes the LaTeX parser quick to load |
+| `prebuilt/` | The archive that `install.sh` installs |
+
+After any change, run `cargo test` and `./build.sh` (Rust with the
+`wasm32-wasip2` target; Arch: `rust-wasm`), and commit the archive with the
+change. `./install.sh` then installs it.
+
+**Loading time.** Zed shows no colours until the parser and all `.scm` files are
+loaded. Zed translates the parser to machine code at every start, and nearly all
+of that went into one function, the lexer; `table_lexer.py` turns it into data
+(230 ms before, 5 ms after, measured alone). It is checked against the original
+for every state and character. `zed: install dev extension` works too, but builds
+the parser without this. In the `.scm` files, rules that name fields and use `_`
+for the nodes load fastest.
+
+**Licences.** GPL-3.0-or-later, like Thinread. The parsers are MIT, and the
+highlight rules follow nvim-treesitter's (Apache-2.0):
+[`licenses/README.md`](licenses/README.md).

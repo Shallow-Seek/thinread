@@ -1,0 +1,22 @@
+// Tasks for LaTeX files. "show here" shows the cursor's place in Thinread
+// without saving or building: in the live tab while the live preview runs,
+// otherwise in the project's PDF, which Thinread finds itself.
+//
+// The place goes in through the environment, so that no file name can be taken
+// for a piece of shell script. $ZED_COLUMN counts bytes, as Thinread does.
+// Zed closes the task's terminal at once: setsid, or the trap on macOS, keeps
+// Thinread out of that.
+[
+  {
+    "label": "Thinread: show here",
+    "command": "sh",
+    "args": [
+      "-c",
+      "script=$HOME/.config/zed/thinread-select-word; if [ -x \"$script\" ]; then back=\"$script %{file} %{line} %{column}\"; else back=\"$(command -v zeditor || command -v zedit || command -v zed || echo zeditor) %{file}:%{line}:%{column}\"; fi; set -- thinread --synctex-forward \"$THINREAD_PLACE\" --inverse-search \"$back\"; if command -v setsid >/dev/null; then setsid -f \"$@\" >/dev/null 2>&1; else trap '' HUP; \"$@\" >/dev/null 2>&1 & fi"
+    ],
+    "env": { "THINREAD_PLACE": "$ZED_ROW:$ZED_COLUMN:$ZED_FILE" },
+    "allow_concurrent_runs": true,
+    "reveal": "never",
+    "hide": "always"
+  }
+]

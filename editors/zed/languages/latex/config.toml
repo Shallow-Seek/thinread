@@ -1,0 +1,27 @@
+name = "LaTeX"
+grammar = "latex"
+path_suffixes = ["tex", "ltx", "latex", "sty", "cls", "clo", "dtx", "ins", "tikz"]
+line_comments = ["% "]
+# Close a bracket when one of these (or a space, or nothing) follows the cursor.
+autoclose_before = "$)]}.,;:'\\&"
+# Zed takes the first pair that fits, so \left( stands before (.
+brackets = [
+    { start = "\\left(", end = "\\right)", close = true, newline = true, not_in = ["comment"] },
+    { start = "\\left[", end = "\\right]", close = true, newline = true, not_in = ["comment"] },
+    { start = "\\left\\{", end = "\\right\\}", close = true, newline = true, not_in = ["comment"] },
+    { start = "\\left|", end = "\\right|", close = true, newline = false, not_in = ["comment"] },
+    { start = "\\[", end = "\\]", close = true, newline = true, not_in = ["comment", "math"] },
+    { start = "\\(", end = "\\)", close = true, newline = false, not_in = ["comment", "math"] },
+    { start = "\\{", end = "\\}", close = true, newline = false, not_in = ["comment"] },
+    { start = "{", end = "}", close = true, newline = true, not_in = ["comment"] },
+    { start = "[", end = "]", close = true, newline = false, not_in = ["comment"] },
+    { start = "(", end = ")", close = true, newline = false },
+    { start = "$", end = "$", close = true, newline = false, not_in = ["comment", "math"] },
+    { start = "``", end = "''", close = true, newline = false, not_in = ["comment", "math"] },
+]
+# These handle an environment while it is being typed; indents.scm handles
+# finished ones. The long group matches every environment name except the ones
+# indents.scm leaves out (doc*, filec*, lst*, mint*, verb*, Verb*), as these
+# patterns can't look ahead.
+increase_indent_pattern = '^(?:[^%\\]|\\.)*?(?:\\begin\{(?:[^dflmvV}]|d[^o}]|do[^c}]|f[^i}]|fi[^l}]|fil[^e}]|file[^c}]|l[^s}]|ls[^t}]|m[^i}]|mi[^n}]|min[^t}]|[vV][^e}]|[vV]e[^r}]|[vV]er[^b}])[^}]*\}(?:[^\\]|\\[^e]|\\e[^n]|\\en[^d])*|\\\[\s*)$'
+decrease_indent_pattern = '^\s*(?:\\end\{(?:[^dflmvV}]|d[^o}]|do[^c}]|f[^i}]|fi[^l}]|fil[^e}]|file[^c}]|l[^s}]|ls[^t}]|m[^i}]|mi[^n}]|min[^t}]|[vV][^e}]|[vV]e[^r}]|[vV]er[^b}])[^}]*\}|\\\])'

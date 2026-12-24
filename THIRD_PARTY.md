@@ -40,6 +40,12 @@ are embedded in the executable and written to the cache when a preview starts.
 Its license is installed as `REALTIME-TEX-MIT`. The preview runs the host's
 LuaLaTeX (TeX Live); nothing else needs it.
 
+The Zed extension in `editors/zed` is distributed apart from the reader. It
+contains the MIT-licensed parsers tree-sitter-latex (changed) and
+tree-sitter-bibtex, Copyright (c) Patrick Förster, and highlight rules that follow
+nvim-treesitter's (Apache-2.0). `editors/zed/licenses` lists them, and the
+extension's archive includes those notices.
+
 Thinread is a fork of Omapdf, a GPL-3.0-or-later reader by qwlp. Upstream source
 and authorship: https://github.com/qwlp/omapdf . Thinread keeps Omapdf's license
 and notices; its internal library is still named `omapdf`.

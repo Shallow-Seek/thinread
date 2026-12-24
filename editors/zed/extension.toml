@@ -1,11 +1,24 @@
-id = "thinread-live"
-name = "Thinread Live"
-version = "0.1.0"
+id = "thinread-latex"
+name = "Thinread LaTeX"
+version = "0.3.0"
 schema_version = 1
 authors = ["Thinread"]
-description = "Live LaTeX preview in Thinread: shows unsaved changes as you type (runs `thinread --lsp` beside texlab)."
+description = "LaTeX and BibTeX: colours, outline, indentation, texlab, LuaLaTeX builds, and SyncTeX and live preview in Thinread."
 repository = "https://github.com/Shallow-Seek/thinread"
+
+[language_servers.texlab]
+name = "texlab"
+languages = ["LaTeX", "BibTeX"]
 
 [language_servers.thinread-live]
 name = "Thinread Live"
 languages = ["LaTeX"]
+
+# The released copy has these parsers with a faster lexer; see parser/build.sh.
+[grammars.latex]
+repository = "https://github.com/497e0bdf29873/tree-sitter-latex"
+commit = "858af2c24547c8ab9386281ece6ead6936dbc8d1"
+
+[grammars.bibtex]
+repository = "https://github.com/latex-lsp/tree-sitter-bibtex"
+commit = "ccfd77db0ed799b6c22c214fe9d2937f47bc8b34"

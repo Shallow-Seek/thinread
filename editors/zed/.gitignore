@@ -1,3 +1,5 @@
 /target/
-# Written here by "zed: install dev extension"; the committed copy is in prebuilt/.
+/dist/
+# Written here by "zed: install dev extension"; the parsers' .wasm are committed.
 /extension.wasm
+/grammars/*/

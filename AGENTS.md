@@ -68,7 +68,8 @@ VimTeX (`~/.config/nvim/lua/plugins/vimtex.lua`) launches `/usr/bin/thinread`
 for forward search. Zed does too, through texlab (`lsp.texlab` in
 `~/.config/zed/settings.json`), passing `--inverse-search` so Ctrl+click
 returns to Zed. A Zed task "Thinread: show here" (`~/.config/zed/tasks.json`,
-bound to `\lv` in vim normal mode in `keymap.json`) runs
+bound to `\lv` in vim normal mode in `keymap.json`; the extension has the same
+task) runs
 `thinread --synctex-forward` without a PDF, so it neither saves nor builds;
 Thinread then finds the main file's PDF itself. Its word precision needs the patched texlab in
 `packaging/texlab`, installed as the pacman package `texlab-wordsync`: build it
@@ -96,13 +97,36 @@ PDF over the control socket (`live_open`, `live_reload`). The reader keeps one
 library entry per live project and leaves Recent alone. rtex's TeX support
 files are embedded by `build.rs`. Neovim registers the server in
 `~/.config/nvim/lua/plugins/lspconfig.lua`; Zed through the extension in
-`editors/zed` (it needs the `rust-wasm` package to build). A ready-made copy
-for users without Rust is committed in `editors/zed/prebuilt/thinread-live/`:
-after changing `editors/zed/src` or its `extension.toml`, run
-`editors/zed/build-prebuilt.sh` and commit the result with the change. On this
-machine Zed instead loads "LaTeX + Thinread" (`thinread-latex`), a private fork
-of the LaTeX extension that also starts `thinread --lsp`, built from
-`~/Applications/zed-latex-thinread`.
+`editors/zed`.
+
+## Zed extension
+
+`editors/zed` is "Thinread LaTeX" (`thinread-latex`): the LaTeX and BibTeX
+languages, texlab, LuaLaTeX builds on save, SyncTeX and `thinread --lsp`. It is
+distributed only from GitHub: `install.sh` downloads
+`prebuilt/thinread-latex.tar.gz`. After any change there, run `cargo test` and
+`build.sh`, and commit the archive with the change (`rust-wasm` or the
+`wasm32-wasip2` target is needed). `parser/build.sh` rebuilds the parsers and
+needs WASI SDK; `parser/table_lexer.py` makes the LaTeX one quick to load.
+
+It replaces a private fork in `~/Applications/zed-latex-thinread`, based on
+rzukic/zed-latex, which has no licence: never copy or adapt code from either,
+except the parts written for Thinread. Keep `licenses/` complete.
+
+What to know before changing the rules:
+
+- Zed waits for every `.scm` file before it shows colours. Rules that name
+  fields but use `_` for nodes load fastest, but can match more; compare results
+  on real files.
+- Zed follows at most 64 unfinished matches, so no rule may start at the
+  document environment and wait for something inside.
+- Zed doesn't call `language_server_command` when the settings give a binary
+  path, so nothing else may depend on it.
+- Zed closes a hidden task's terminal at once; "Thinread: show here" must detach
+  (`setsid -f`) before its shell ends.
+- Close Zed before swapping extensions, or open files lose their servers.
+
+## Live preview internals
 
 While a preview runs, the LSP publishes LaTeX's errors as diagnostics
 (`src/live_errors.rs`), from the engine's report on each layout pass. A pass

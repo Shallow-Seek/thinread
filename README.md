@@ -74,6 +74,15 @@ Thinread reopens your tabs and reading positions next time.
 | Jump from the source to the PDF | Forward search lands on the word under your cursor, or the symbol inside a formula, not just the line. VimTeX's `\lv` works out of the box. [Neovim and Zed setup](docs/guide.md#synctex-with-neovim-and-zed) |
 | Jump from the PDF to the source | <kbd>Ctrl</kbd>+click a word or a symbol in a formula. Each editor can name its own inverse search, so Neovim and Zed can share one reader |
 
+For Zed, one extension does all of this, with no LaTeX settings: LuaLaTeX builds
+on save, texlab, SyncTeX and the live preview. Close Zed and run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Shallow-Seek/thinread/main/editors/zed/install.sh | sh
+```
+
+[What it does and how to change it](editors/zed/README.md)
+
 The live preview is built on [realtime-tex](https://github.com/HenryXiaoYang/realtime-tex)
 by Henry Yang, which retypesets only the paragraph you edit with an unmodified
 LuaTeX; without it there would be no live preview. It needs TeX Live with
