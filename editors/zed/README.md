@@ -1,7 +1,7 @@
 # Thinread LaTeX for Zed
 
-One extension for writing LaTeX in Zed with Thinread. It replaces Zed's LaTeX
-extension and the earlier "Thinread Live", and needs no LaTeX settings.
+One extension for writing LaTeX in Zed with Thinread. It replaces the
+LaTeX extension from Zed's Extensions page and the earlier "Thinread Live", and needs no LaTeX settings.
 
 - **Colours, outline, indentation and bracket pairs** for LaTeX and BibTeX. The
   outline lists sections, theorems, figures and tables, Beamer slides, and the
@@ -94,14 +94,24 @@ After any change, run `cargo test` and `./build.sh` (Rust with the
 `wasm32-wasip2` target; Arch: `rust-wasm`), and commit the archive with the
 change. `./install.sh` then installs it.
 
-**Loading time.** Zed shows no colours until the parser and all `.scm` files are
-loaded. Zed translates the parser to machine code at every start, and nearly all
-of that went into one function, the lexer; `table_lexer.py` turns it into data
-(230 ms before, 5 ms after, measured alone). It is checked against the original
-for every state and character. `zed: install dev extension` works too, but builds
-the parser without this. In the `.scm` files, rules that name fields and use `_`
-for the nodes load fastest.
+### Loading time
 
-**Licences.** GPL-3.0-or-later, like Thinread. The parsers are MIT, and the
+Zed shows no colours until the parser and all `.scm` files are loaded. Zed
+translates the parser to machine code at every start, and nearly all of that
+went into one function, the lexer. `table_lexer.py` turns it into data, checked
+against the original for every state and character. Measured in Zed 1.34.0, the
+median of 7 launches with each extension (Intel i7-12700K, Linux, short file):
+
+| | LaTeX 0.2.3 | Thinread LaTeX |
+| --- | --- | --- |
+| Parser ready, after Zed asks for it | 367 ms | 45 ms |
+| Colours, after launch | 875 ms | 416 ms |
+
+`zed: install dev extension` works too, but builds the parser without this. In
+the `.scm` files, rules that name fields and use `_` for the nodes load fastest.
+
+### Licences
+
+GPL-3.0-or-later, like Thinread. The parsers are MIT, and the
 highlight rules follow nvim-treesitter's (Apache-2.0):
 [`licenses/README.md`](licenses/README.md).

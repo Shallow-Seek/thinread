@@ -90,8 +90,24 @@ Then open a `.tex` file:
 - <kbd>Ctrl</kbd>+<kbd>.</kbd> → **Thinread: start live preview** shows your
   typing on the page as you go.
 
-It replaces Zed's own LaTeX extension. Jumping to the exact word, not just the
-line, also needs a [patched texlab](docs/guide.md#synctex-in-zed).
+It replaces the [LaTeX extension](https://github.com/rzukic/zed-latex) from Zed's
+Extensions page. What changes:
+
+| | LaTeX 0.2.3 | Thinread LaTeX |
+| --- | --- | --- |
+| Colours appear after starting Zed | 0.88 s | **0.42 s** |
+| Outline | Sections | Also theorems, figures and tables, Beamer slides, exam questions and their parts |
+| Indentation | Same as the line above | Follows environments and `\[ \]`, but not `verbatim` or code |
+| Typing `\left(` | Adds `)` | Adds `\right)` |
+| Brackets close by themselves before `)` `,` `.` | No | Yes |
+| texlab settings | The ones it knows | All of them |
+| Thinread | Set up by hand | Built in, with the live preview |
+
+<sub>Time from launch to colours in a short file: the median of 7 launches of Zed
+1.34.0 on an Intel i7-12700K under Linux. [Why it's faster](editors/zed/README.md#loading-time)</sub>
+
+Jumping to the exact word, not just the line, also needs a
+[patched texlab](docs/guide.md#synctex-in-zed).
 [Shortcuts, settings and how to undo it](editors/zed/README.md)
 
 ### In Neovim

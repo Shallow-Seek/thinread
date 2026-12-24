@@ -63,7 +63,7 @@ kpsewhich -format=map pdftex.map
 
 Install **Thinread LaTeX**, Thinread's extension for Zed. It provides the LaTeX
 language, texlab, builds, SyncTeX and the live preview, needs no Rust, and
-replaces Zed's LaTeX extension. Close Zed and run:
+replaces the LaTeX extension from Zed's Extensions page. Close Zed and run:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Shallow-Seek/thinread/main/editors/zed/install.sh | sh
