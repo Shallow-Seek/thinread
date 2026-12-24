@@ -12,7 +12,7 @@
     "command": "sh",
     "args": [
       "-c",
-      "script=$HOME/.config/zed/thinread-select-word; if [ -x \"$script\" ]; then back=\"$script %{file} %{line} %{column}\"; else back=\"$(command -v zeditor || command -v zedit || command -v zed || echo zeditor) %{file}:%{line}:%{column}\"; fi; set -- thinread --synctex-forward \"$THINREAD_PLACE\" --inverse-search \"$back\"; if command -v setsid >/dev/null; then setsid -f \"$@\" >/dev/null 2>&1; else trap '' HUP; \"$@\" >/dev/null 2>&1 & fi"
+      "zed=$(command -v zeditor || command -v zedit || command -v zed || echo zeditor); set -- thinread --synctex-forward \"$THINREAD_PLACE\" --inverse-search \"$zed %{file}:%{line}:%{column}\"; if command -v setsid >/dev/null; then setsid -f \"$@\" >/dev/null 2>&1; else trap '' HUP; \"$@\" >/dev/null 2>&1 & fi"
     ],
     "env": { "THINREAD_PLACE": "$ZED_ROW:$ZED_COLUMN:$ZED_FILE" },
     "allow_concurrent_runs": true,

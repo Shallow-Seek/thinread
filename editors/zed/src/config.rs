@@ -11,27 +11,18 @@ pub struct Found {
     pub thinread: Option<String>,
     /// Zed's command, which opens `file:line:column`.
     pub zed: Option<String>,
-    /// A script of the user's that inverse search runs in place of that command.
-    pub select_word: Option<String>,
     /// The project's latexmkrc chooses the TeX engine.
     pub engine_chosen: bool,
 }
 
 impl Found {
     pub fn on(worktree: &zed::Worktree) -> Self {
-        let home = worktree
-            .shell_env()
-            .into_iter()
-            .find_map(|(name, value)| (name == "HOME").then_some(value));
         Self {
             thinread: worktree.which("thinread"),
             // Many Linux packages call it zeditor, since ZFS has a `zed` too.
             zed: ["zeditor", "zedit", "zed"]
                 .into_iter()
                 .find_map(|name| worktree.which(name)),
-            select_word: home.and_then(|home| {
-                worktree.which(&format!("{home}/.config/zed/thinread-select-word"))
-            }),
             engine_chosen: ["latexmkrc", ".latexmkrc"].into_iter().any(|name| {
                 worktree
                     .read_text_file(name)
@@ -119,18 +110,12 @@ fn forward_search(found: &Found) -> Vec<String> {
     // texlab replaces %l, %c, %f and %p, and drops a lone %, so Thinread's own
     // %{...} is written %%{...}. Only a patched texlab (packaging/texlab) knows
     // %c, the column: from the others Thinread gets a `c` and uses the line.
-    let inverse_search = match &found.select_word {
-        Some(script) => format!("{script} %%{{file}} %%{{line}} %%{{column}}"),
-        None => format!(
-            "{} %%{{file}}:%%{{line}}:%%{{column}}",
-            found.zed.as_deref().unwrap_or("zeditor")
-        ),
-    };
+    let zed = found.zed.as_deref().unwrap_or("zeditor");
     vec![
         "--synctex-forward".into(),
         "%l:%c:%f".into(),
         "--inverse-search".into(),
-        inverse_search,
+        format!("{zed} %%{{file}}:%%{{line}}:%%{{column}}"),
         "%p".into(),
     ]
 }
@@ -227,18 +212,6 @@ mod tests {
         assert_eq!(
             settings["texlab"]["build"]["args"],
             json!(["-interaction=nonstopmode", "-synctex=1", "%f"])
-        );
-    }
-
-    #[test]
-    fn runs_the_users_script_for_inverse_search() {
-        let found = Found {
-            select_word: Some("/home/me/.config/zed/thinread-select-word".into()),
-            ..found()
-        };
-        assert_eq!(
-            forward_search(&found)[3],
-            "/home/me/.config/zed/thinread-select-word %%{file} %%{line} %%{column}"
         );
     }
 }

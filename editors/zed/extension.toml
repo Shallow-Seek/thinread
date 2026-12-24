@@ -1,6 +1,6 @@
 id = "thinread-latex"
 name = "Thinread LaTeX"
-version = "0.3.0"
+version = "0.3.1"
 schema_version = 1
 authors = ["Thinread"]
 description = "LaTeX and BibTeX: colours, outline, indentation, texlab, LuaLaTeX builds, and SyncTeX and live preview in Thinread."

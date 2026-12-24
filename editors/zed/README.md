@@ -77,9 +77,6 @@ pdfLaTeX, and only when asked:
 - `lsp.texlab.binary.path` names another texlab. Stock texlab passes on only the
   line, so Thinread shows the line; with the patched one in
   [`packaging/texlab`](../../packaging/texlab) it finds the word.
-- An executable script `~/.config/zed/thinread-select-word` is run for
-  Ctrl+click instead of `zeditor file:line:column`, with the file, the line and
-  the column as arguments.
 
 ## Develop
 
