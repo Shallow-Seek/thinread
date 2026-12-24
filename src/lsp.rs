@@ -7,7 +7,11 @@
 //! starts its preview in the running editor. Start and show open the preview
 //! at the cursor, as a forward search would: the code action carries the
 //! cursor's 1-based line and byte column after the URI.
-use crate::{ipc::Request, live};
+use crate::{
+    ipc::Request,
+    live,
+    live_errors::{self, Errors},
+};
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
 use rtex_core::{Event, Session, SessionConfig, session::CompileStatus};
@@ -93,6 +97,40 @@ fn uri_path(uri: &str) -> Option<PathBuf> {
     }
     use std::os::unix::ffi::OsStringExt;
     Some(PathBuf::from(std::ffi::OsString::from_vec(decoded)))
+}
+
+/// `/home/a b/x.tex` → `file:///home/a%20b/x.tex`.
+fn path_uri(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut uri = String::from("file://");
+    for &byte in path.as_os_str().as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri
+}
+
+/// Shows `errors` in the editor in place of the `shown` ones.
+fn publish(output: &Output, shown: &mut Errors, errors: Errors) {
+    let send = |file: &Path, diagnostics: &[Value]| {
+        send(
+            output,
+            &json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+                    "params": {"uri": path_uri(file), "diagnostics": diagnostics}}),
+        );
+    };
+    for file in shown.keys().filter(|file| !errors.contains_key(*file)) {
+        send(file, &[]);
+    }
+    for (file, diagnostics) in &errors {
+        if shown.get(file) != Some(diagnostics) {
+            send(file, diagnostics);
+        }
+    }
+    *shown = errors;
 }
 
 /// A source position to show once the preview is on screen.
@@ -282,6 +320,8 @@ struct Server {
     output: Output,
     /// The editor's text of every open `.tex` buffer.
     documents: Arc<Mutex<HashMap<PathBuf, String>>>,
+    /// When the text of a buffer last changed.
+    typed: Arc<Mutex<Instant>>,
     lives: Vec<Live>,
     reader: Arc<Mutex<Reader>>,
 }
@@ -337,13 +377,15 @@ impl Server {
             let (session, show, stop) = (session.clone(), show_flag.clone(), stop.clone());
             let jump = jump.clone();
             let documents = self.documents.clone();
+            let typed = self.typed.clone();
             let output = self.output.clone();
             let reader = self.reader.clone();
             std::thread::Builder::new()
                 .name("live-session".into())
                 .spawn(move || {
                     run_session(
-                        &main, &root, &session, &show, &jump, &stop, &documents, &output, &reader,
+                        &main, &root, &session, &show, &jump, &stop, &documents, &typed, &output,
+                        &reader,
                     )
                 })
         };
@@ -385,6 +427,7 @@ impl Server {
         let mut documents = self.documents.lock();
         self.feed(path, &text);
         documents.insert(path.to_path_buf(), text);
+        *self.typed.lock() = Instant::now();
     }
 
     /// A buffer closed, perhaps without saving: rtex still holds its last
@@ -531,6 +574,7 @@ fn run_session(
     jump: &Mutex<Option<Jump>>,
     stop: &AtomicBool,
     documents: &Mutex<HashMap<PathBuf, String>>,
+    typed: &Mutex<Instant>,
     output: &Output,
     reader: &Mutex<Reader>,
 ) {
@@ -573,11 +617,14 @@ fn run_session(
     let pdf = live::layout_pdf(&build, main);
     let overlay_dir = build.join("overlay");
     let mut overlays = crate::live_overlay::Overlays::default();
-    let mut reported_failure = false;
     // The reader draws each retypeset paragraph over the page at once (an
     // overlay); a layout once typing pauses then moves what follows it.
     const QUIET: Duration = Duration::from_millis(150);
     let mut live_since: Option<Instant> = None;
+    // Half-typed text is full of errors: new ones wait for a longer pause.
+    const SETTLED: Duration = Duration::from_millis(700);
+    let mut shown_errors = Errors::new();
+    let mut new_errors: Option<Errors> = None;
     let send_overlay = |overlays: &mut crate::live_overlay::Overlays| {
         if overlays.is_empty() {
             reader.lock().overlay(&pdf, None);
@@ -594,7 +641,16 @@ fn run_session(
             live_since = None;
             session.request_layout();
         }
-        let timeout = if live_since.is_some() { 50 } else { 200 };
+        if let Some(errors) = new_errors.take_if(|errors| {
+            live_errors::only_fewer(errors, &shown_errors) || typed.lock().elapsed() >= SETTLED
+        }) {
+            publish(output, &mut shown_errors, errors);
+        }
+        let timeout = if live_since.is_some() || new_errors.is_some() {
+            50
+        } else {
+            200
+        };
         for event in session.poll(Duration::from_millis(timeout)) {
             match event {
                 Event::ParagraphUpdate {
@@ -625,19 +681,10 @@ fn run_session(
                     ..
                 } => {
                     if matches!(compile, CompileStatus::Failed) || pages_total == 0 {
+                        // Its diagnostics say why; the reader keeps the last layout.
                         log::debug!("live layout of {} failed", main.display());
-                        if !reported_failure {
-                            reported_failure = true;
-                            show_message(
-                                output,
-                                true,
-                                "Thinread live preview: LuaLaTeX could not build the document; \
-                                 the preview keeps the last good layout",
-                            );
-                        }
                         continue;
                     }
-                    reported_failure = false;
                     log::debug!(
                         "live layout of {}: {pages_total} pages, {} changed",
                         main.display(),
@@ -671,10 +718,37 @@ fn run_session(
                     }
                     overlays.prepare_fonts(&pages_changed);
                 }
+                // Each layout reports all its errors; a paragraph's come sooner
+                // but name no file.
+                Event::Diagnostics { source, items } if source == "background" => {
+                    let documents = documents.lock();
+                    let text = |path: &Path| {
+                        documents
+                            .get(path)
+                            .cloned()
+                            .or_else(|| std::fs::read_to_string(path).ok())
+                    };
+                    let open: Vec<_> = documents
+                        .keys()
+                        .filter(|path| path.starts_with(root))
+                        .cloned()
+                        .collect();
+                    // The engine's two alternating output folders.
+                    let logs = ["pass-0", "pass-1"].map(|pass| {
+                        let job = Path::new(main.file_name().unwrap_or_default());
+                        build.join("bg").join(pass).join(job.with_extension("log"))
+                    });
+                    if let Some(errors) =
+                        live_errors::collect(&items, &logs, main, root, text, &open)
+                    {
+                        new_errors = Some(errors);
+                    }
+                }
                 _ => {}
             }
         }
     }
+    publish(output, &mut shown_errors, Errors::new());
 }
 
 /// Runs the server on stdin and stdout until the editor sends `exit`.
@@ -687,6 +761,7 @@ pub fn run(library: Option<PathBuf>) -> Result<()> {
     let mut server = Server {
         output,
         documents: Arc::default(),
+        typed: Arc::new(Mutex::new(Instant::now())),
         lives: Vec::new(),
         reader: Arc::new(Mutex::new(reader)),
     };
@@ -721,6 +796,13 @@ mod tests {
             Some(PathBuf::from("/home/a b/厄.tex"))
         );
         assert_eq!(uri_path("untitled:1"), None);
+    }
+
+    #[test]
+    fn encodes_file_uris() {
+        let path = Path::new("/home/a b/厄 100%.tex");
+        assert_eq!(path_uri(path), "file:///home/a%20b/%E5%8E%84%20100%25.tex");
+        assert_eq!(uri_path(&path_uri(path)).as_deref(), Some(path));
     }
 
     #[test]
@@ -761,6 +843,7 @@ mod tests {
         let mut server = Server {
             output,
             documents: Arc::default(),
+            typed: Arc::new(Mutex::new(Instant::now())),
             lives: Vec::new(),
             reader: Arc::new(Mutex::new(Reader {
                 library: None,

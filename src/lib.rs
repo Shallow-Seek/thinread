@@ -15,6 +15,7 @@ pub mod ipc;
 pub mod layout;
 pub mod legacy_sqlite;
 pub mod live;
+pub mod live_errors;
 pub mod live_overlay;
 pub mod logging;
 pub mod lsp;

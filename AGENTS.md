@@ -100,8 +100,15 @@ files are embedded by `build.rs`. Neovim registers the server in
 for users without Rust is committed in `editors/zed/prebuilt/thinread-live/`:
 after changing `editors/zed/src` or its `extension.toml`, run
 `editors/zed/build-prebuilt.sh` and commit the result with the change. On this
-machine that copy is what Zed loads, from
-`~/.local/share/zed/extensions/installed/thinread-live/`.
+machine Zed instead loads "LaTeX + Thinread" (`thinread-latex`), a private fork
+of the LaTeX extension that also starts `thinread --lsp`, built from
+`~/Applications/zed-latex-thinread`.
+
+While a preview runs, the LSP publishes LaTeX's errors as diagnostics
+(`src/live_errors.rs`), from the engine's report on each layout pass. A pass
+that writes no layout names no file or line: its log is read at once, before
+the next pass overwrites it. New errors wait until typing pauses; fixed ones
+clear at once.
 
 Each retypeset paragraph is drawn at once: `src/live_overlay.rs` writes
 its display list as an overlay PDF (one page per layout page: white boxes

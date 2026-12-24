@@ -70,7 +70,7 @@ Thinread reopens your tabs and reading positions next time.
 
 | What you want | How |
 | --- | --- |
-| See each keystroke on the page | Run the code action **Thinread: start live preview** in Neovim or Zed. The paragraph you type is redrawn in about 0.1 s, from the unsaved buffer, exactly as LuaLaTeX sets it. [Set it up](docs/guide.md#live-latex-preview) |
+| See each keystroke on the page | Run the code action **Thinread: start live preview** in Neovim or Zed. The paragraph you type is redrawn in about 0.1 s, from the unsaved buffer, exactly as LuaLaTeX sets it, and LaTeX's errors are underlined in the editor before you save. [Set it up](docs/guide.md#live-latex-preview) |
 | Jump from the source to the PDF | Forward search lands on the word under your cursor, or the symbol inside a formula, not just the line. VimTeX's `\lv` works out of the box. [Neovim and Zed setup](docs/guide.md#synctex-with-neovim-and-zed) |
 | Jump from the PDF to the source | <kbd>Ctrl</kbd>+click a word or a symbol in a formula. Each editor can name its own inverse search, so Neovim and Zed can share one reader |
 

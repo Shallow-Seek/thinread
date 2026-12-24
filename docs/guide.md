@@ -120,6 +120,12 @@ goes to the live tab while the preview runs, and to the compiled PDF once you
 stop it. Ctrl+click in the live tab jumps back to the source. Forward search
 never starts the preview: only the code actions turn it on and off.
 
+LaTeX's errors appear in the editor while the preview runs, without saving:
+the text is underlined about a second after you stop typing, with LaTeX's
+message, and cleared once it is fixed. A `{` that is never closed is marked
+where it opens. They are labelled "Thinread live", to tell them from the
+errors texlab reports after a build. Warnings are left to texlab.
+
 The preview does not replace your build. Your editor or `latexmk` still writes
 the real PDF; the preview writes its own under `~/.cache/thinread/live/`.
 
@@ -173,7 +179,8 @@ These come from realtime-tex ([details](https://github.com/HenryXiaoYang/realtim
   In Zed, check that the LaTeX extension is installed and the file's language
   is LaTeX; in Neovim, check `:checkhealth vim.lsp`.
 - **The document fails in the preview but builds with pdfLaTeX.** It needs
-  LuaLaTeX; build it once with `lualatex` to see the error.
+  LuaLaTeX; the editor shows the error, and the preview keeps the last good
+  pages.
 - **Updates are slow.** See [Faster updates](#faster-updates).
 
 Live builds go to `~/.cache/thinread/live/` and can be deleted at any time.
