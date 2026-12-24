@@ -25,7 +25,9 @@ Start Zed and open a `.tex` file. To update, run the same command again. To
 remove it, uninstall "Thinread LaTeX" on the Extensions page (`zed: extensions`).
 
 The script moves the extensions this one replaces to
-`<Zed data folder>/replaced-extensions` and changes no settings. It knows the
+`<Zed data folder>/replaced-extensions` and changes no settings. To undo it,
+close Zed and move them back to `<Zed data folder>/extensions/installed`, in
+place of `thinread-latex`. It knows the
 data folder of Zed on Linux (also Flatpak) and macOS; for another, put
 `ZED_DATA=<folder>` before `sh`. From a clone of this repository,
 `editors/zed/install.sh` installs the clone's copy.

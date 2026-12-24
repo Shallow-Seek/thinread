@@ -68,20 +68,40 @@ Thinread reopens your tabs and reading positions next time.
 
 ## Write LaTeX with it
 
-| What you want | How |
+| What you want | What Thinread does |
 | --- | --- |
-| See each keystroke on the page | Run the code action **Thinread: start live preview** in Neovim or Zed. The paragraph you type is redrawn in about 0.1 s, from the unsaved buffer, exactly as LuaLaTeX sets it, and LaTeX's errors are underlined in the editor before you save. [Set it up](docs/guide.md#live-latex-preview) |
-| Jump from the source to the PDF | Forward search lands on the word under your cursor, or the symbol inside a formula, not just the line. VimTeX's `\lv` works out of the box. [Neovim and Zed setup](docs/guide.md#synctex-with-neovim-and-zed) |
-| Jump from the PDF to the source | <kbd>Ctrl</kbd>+click a word or a symbol in a formula. Each editor can name its own inverse search, so Neovim and Zed can share one reader |
+| See each keystroke on the page | The live preview redraws the paragraph you type in about 0.1 s, before you save, exactly as LuaLaTeX sets it. LaTeX's errors are underlined in the editor |
+| Jump from the source to the PDF | Shows the word under your cursor, or the symbol inside a formula, not just the line |
+| Jump from the PDF to the source | <kbd>Ctrl</kbd>+click a word or a symbol in a formula. Neovim and Zed can share one reader |
 
-For Zed, one extension does all of this, with no LaTeX settings: LuaLaTeX builds
-on save, texlab, SyncTeX and the live preview. Close Zed and run:
+### In Zed
+
+One extension sets up everything: colours and outline, completion and errors
+from texlab, LuaLaTeX builds, both jumps and the live preview. You need TeX Live.
+Close Zed and run:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Shallow-Seek/thinread/main/editors/zed/install.sh | sh
 ```
 
-[What it does and how to change it](editors/zed/README.md)
+Then open a `.tex` file:
+
+- **Save** builds the PDF and shows your place in Thinread.
+- <kbd>Ctrl</kbd>+<kbd>.</kbd> → **Thinread: start live preview** shows your
+  typing on the page as you go.
+
+It replaces Zed's own LaTeX extension. Jumping to the exact word, not just the
+line, also needs a [patched texlab](docs/guide.md#synctex-in-zed).
+[Shortcuts, settings and how to undo it](editors/zed/README.md)
+
+### In Neovim
+
+Three VimTeX settings make `\lv` and <kbd>Ctrl</kbd>+click work, and a few lines
+of LSP configuration add the live preview:
+[jumps](docs/guide.md#synctex-in-neovim-with-vimtex) ·
+[live preview](docs/guide.md#live-preview-in-neovim)
+
+### About the live preview
 
 The live preview is built on [realtime-tex](https://github.com/HenryXiaoYang/realtime-tex)
 by Henry Yang, which retypesets only the paragraph you edit with an unmodified
