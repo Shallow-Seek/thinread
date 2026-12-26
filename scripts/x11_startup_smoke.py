@@ -134,7 +134,7 @@ def main():
                 if args.expect_software_renderer:
                     log.flush()
                     log.seek(0)
-                    assert 'using bundled software Vulkan renderer' in log.read(), 'CPU fallback was not selected'
+                    assert 'Using the bundled software Vulkan renderer' in log.read(), 'CPU fallback was not selected'
                 print('X11 window opened and survived 12 seconds with IPv4/IPv6 sockets denied')
             except Exception:
                 log.flush()
