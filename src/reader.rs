@@ -5765,7 +5765,7 @@ impl Reader {
             std::fs::create_dir_all(directory)?;
             if !path.exists() {
                 let content = match name {
-                    "prefs_reference.config" => include_str!("../assets/prefs.config"),
+                    "prefs_reference.config" => omapdf::config::DEFAULT_PREFERENCES,
                     "keys_reference.config" => include_str!("../assets/keys.config"),
                     "menu_user.config" => include_str!("../assets/menu.config"),
                     // Sent as is at the start of an AI chat: no comment line.

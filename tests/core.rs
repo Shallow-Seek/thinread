@@ -58,6 +58,11 @@ fn title_bar_is_hidden_unless_configured() {
     config.parse_preferences("show_titlebar 1").unwrap();
     assert!(config.titlebar);
     assert!(config.parse_preferences("show_titlebar yes").is_err());
+    // Only macOS lists it among the defaults: it does nothing elsewhere.
+    assert_eq!(
+        omapdf::config::DEFAULT_PREFERENCES.contains("show_titlebar"),
+        cfg!(target_os = "macos")
+    );
 }
 
 #[test]

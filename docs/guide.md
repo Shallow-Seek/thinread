@@ -459,7 +459,8 @@ ask_ai
 copy_file_path         Copy path
 ```
 
-See [default preferences](../assets/prefs.config) for supported names and values.
+See [default preferences](../assets/prefs.config), and
+[those only for macOS](../assets/prefs-macos.config), for supported names and values.
 Booleans use `0` or `1`; colors use three RGB values between `0` and `1`.
 Library saves are atomic. Importing a library backs up the current library before
 merging. Source databases are opened read-only.

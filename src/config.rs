@@ -5,6 +5,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The bundled preferences with their comments. Those that only work on macOS
+/// are listed there alone.
+#[cfg(not(target_os = "macos"))]
+pub const DEFAULT_PREFERENCES: &str = include_str!("../assets/prefs.config");
+#[cfg(target_os = "macos")]
+pub const DEFAULT_PREFERENCES: &str = concat!(
+    include_str!("../assets/prefs.config"),
+    include_str!("../assets/prefs-macos.config")
+);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub layout: crate::layout::LayoutMode,
@@ -115,7 +125,7 @@ impl Default for Config {
             .parse_keys(include_str!("../assets/keys.config"))
             .expect("Valid bundled keys");
         config
-            .parse_preferences(include_str!("../assets/prefs.config"))
+            .parse_preferences(DEFAULT_PREFERENCES)
             .expect("Valid Thinread defaults");
 
         config
