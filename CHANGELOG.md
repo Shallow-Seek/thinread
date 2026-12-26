@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.17
+
+- Add the macOS port for Apple Silicon to the main source tree: Cmd works for
+  Ctrl shortcuts, touchpad pinch zooms, and Finder opens PDF and DjVu files.
+  Windows have no title bar unless `show_titlebar` is 1.
+  `packaging/macos/build-app.sh` builds the app.
+- Show LaTeX's errors in the editor while the live preview runs, underlined
+  where they occur and cleared once fixed.
+- Replace the Thinread Live extension for Zed with Thinread LaTeX, which also
+  provides colours, outline, texlab, LuaLaTeX builds and SyncTeX.
+
 ## 0.0.16
 
 - Release unused GPU textures, share library data across tabs, and keep the

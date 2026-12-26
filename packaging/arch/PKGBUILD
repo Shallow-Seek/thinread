@@ -7,7 +7,7 @@
 # `make package` copies this file to dist/arch and runs makepkg there, so the
 # version line makepkg writes back never touches the checkout.
 pkgname=thinread
-pkgver=0.0.16
+pkgver=0.0.17
 pkgrel=1
 pkgdesc='Minimal Wayland PDF and DjVu reader with word-precise SyncTeX (a fork of Omapdf)'
 arch=('x86_64' 'aarch64')
