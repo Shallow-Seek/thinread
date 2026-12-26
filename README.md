@@ -26,23 +26,31 @@
 
 | Your system | How to install |
 | --- | --- |
-| **macOS** (Apple Silicon, macOS 11+) | Download `Thinread-<version>-macos-arm64.dmg` from the [latest release](https://github.com/Shallow-Seek/thinread/releases/latest), open it and drag Thinread into Applications |
-| **Arch Linux** | Build a pacman package and install it with `pacman -U` (steps below) |
-| **Other Linux** | `make portable && sudo make install` installs under `/usr/local`; `sudo make uninstall` removes it. [What the build needs](docs/development.md#build-and-run) |
+| **macOS** (Apple Silicon, macOS 11+) | Download the app and drag it into Applications: [steps](#macos) |
+| **Arch Linux** | Build a pacman package: [steps](#arch-linux) |
+| **Other Linux** | Build it and run `make install`: [steps](#other-linux) |
 
-<details>
-<summary><b>macOS: the first launch asks for "Open Anyway"</b></summary>
+### macOS
 
-The app isn't notarized by Apple, so macOS blocks it the first time. Click
-**Done** in the warning (not Move to Trash), open **System Settings → Privacy &
-Security**, scroll to the message about Thinread and click **Open Anyway**.
-From then on it opens normally. On a Mac, Cmd does what Ctrl does on Linux, and
-Cmd+click does what Ctrl+click does.
+1. Download `Thinread-<version>-macos-arm64.dmg` from the
+   [latest release](https://github.com/Shallow-Seek/thinread/releases/latest),
+   open it and drag Thinread into Applications.
+2. Open Thinread. The app isn't notarized by Apple, so macOS blocks it the first
+   time: click **Done** in the warning (not Move to Trash), open **System
+   Settings → Privacy & Security**, scroll to the message about Thinread and
+   click **Open Anyway**. From then on it opens normally.
+3. Add the `thinread` command, which the terminal, Zed and Neovim use. Run this
+   once in Terminal; it asks for your password:
 
-</details>
+   ```sh
+   sudo mkdir -p /usr/local/bin
+   sudo ln -sf /Applications/Thinread.app/Contents/MacOS/thinread /usr/local/bin/thinread
+   ```
 
-<details>
-<summary><b>Arch Linux: build and install the package</b></summary>
+To upgrade, replace the app in Applications with the new one; the command keeps
+working.
+
+### Arch Linux
 
 Clone with the realtime-tex submodule, which the live preview is built from
 (in an existing checkout, run `git submodule update --init` first):
@@ -59,12 +67,29 @@ This installs `/usr/bin/thinread`, its launcher entry and icon. To upgrade, run
 `sudo pacman -R thinread`. Thinread is not in the AUR, so `paru -Syu` won't
 update it.
 
-</details>
+### Other Linux
 
-**First read**　Open a PDF or DjVu file with `thinread paper.pdf`, from your
+With [what the build needs](docs/development.md#build-and-run) installed:
+
+```sh
+git clone --recurse-submodules https://github.com/Shallow-Seek/thinread.git
+cd thinread
+make portable
+sudo make install
+```
+
+This installs `/usr/local/bin/thinread`, its launcher entry and icon.
+`sudo make uninstall` removes them.
+
+### First read
+
+Open a PDF or DjVu file with `thinread paper.pdf`, from Finder or your Linux
 launcher, or by dropping it on the window. Scroll with <kbd>j</kbd> and
 <kbd>k</kbd>, search with <kbd>/</kbd>, and press <kbd>?</kbd> for help.
 Thinread reopens your tabs and reading positions next time.
+
+**On a Mac, press Cmd where this page says Ctrl**, and Cmd+click where it says
+Ctrl+click.
 
 ## Write LaTeX with it
 
@@ -77,7 +102,10 @@ Thinread reopens your tabs and reading positions next time.
 ### In Zed
 
 One extension sets up everything: colours and outline, completion and errors
-from texlab, LuaLaTeX builds, both jumps and the live preview. You need TeX Live.
+from texlab, LuaLaTeX builds, both jumps and the live preview. You need TeX Live
+and the `thinread` command; on a Mac, that is [step 3](#macos) of the
+installation. Jumping back to Zed also needs the `zed` command, which on a Mac
+you add by running `cli: install cli binary` from Zed's command palette.
 Close Zed and run:
 
 ```sh
@@ -147,15 +175,21 @@ Thinread talks to no AI service itself: Ask AI runs a script named `ask-ai` in
 your configuration folder, and does nothing until you put one there. The
 template [`examples/ask-ai`](examples/ask-ai) sends questions to
 DeepSeek Harness (`dsh web` with the `dsh-acp-server` plugin) and needs
-Node.js 22.7 or newer. On Linux, download it with:
+Node.js 22.7 or newer. Download it on Linux with:
 
 ```sh
 curl -fL --create-dirs -o ~/.config/thinread/ask-ai https://raw.githubusercontent.com/Shallow-Seek/thinread/main/examples/ask-ai
 chmod +x ~/.config/thinread/ask-ai
 ```
 
-This replaces any `ask-ai` already there. On macOS the folder is
-`~/Library/Application Support/thinread`. The script is yours to edit: change
+or on macOS with:
+
+```sh
+curl -fL --create-dirs -o ~/Library/Application\ Support/thinread/ask-ai https://raw.githubusercontent.com/Shallow-Seek/thinread/main/examples/ask-ai
+chmod +x ~/Library/Application\ Support/thinread/ask-ai
+```
+
+This replaces any `ask-ai` already there. The script is yours to edit: change
 the wording of the prompt in `promptText`, or replace it with a
 [script of your own](docs/ASK_AI_HELPERS.md) for another assistant.
 [How Ask AI works](docs/guide.md#ask-ai-about-what-you-read)
@@ -174,8 +208,10 @@ the wording of the prompt in `promptText`, or replace it with a
 | <kbd>:</kbd> · <kbd>Ctrl</kbd>+<kbd>p</kbd> | Command prompt · palette |
 | <kbd>Ctrl</kbd>+<kbd>,</kbd> · <kbd>F8</kbd> | Settings · dark mode |
 
-Rebind any key in `~/.config/thinread/keys_user.config`, and set preferences
-in `prefs_user.config` beside it; edits apply while Thinread runs.
+Rebind any key in `keys_user.config`, and set preferences in
+`prefs_user.config` beside it; edits apply while Thinread runs. Both are in
+`~/.config/thinread/` on Linux and `~/Library/Application Support/thinread/` on
+macOS.
 [All keys](docs/guide.md#keys) · [Configuration](docs/guide.md#configuration-and-library) ·
 [Command line](docs/guide.md#command-line) · [Commands](docs/COMMANDS.md)
 

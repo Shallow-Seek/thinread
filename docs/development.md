@@ -2,9 +2,12 @@
 
 Thinread is Rust: GPUI draws the window and MuPDF renders the pages. Most of
 the reader comes from [Omapdf](https://github.com/qwlp/omapdf), whose source
-layout it keeps. The Linux build is described here; the macOS app on the
-[releases page](https://github.com/Shallow-Seek/thinread/releases/latest) is
-built separately.
+layout it keeps. Both builds need the realtime-tex submodule: clone with
+`--recurse-submodules`, or run `git submodule update --init` in an existing
+checkout.
+
+- [Build and run on Linux](#build-and-run)
+- [Build on macOS](#build-on-macos)
 
 ## Build and run
 
@@ -63,6 +66,22 @@ To install the portable build, launcher entry and icon, see [Quick start](../REA
 
 On Wayland, pinch with two fingers on a touchpad to zoom beneath the cursor, or
 on a touchscreen to zoom around the midpoint of your fingers.
+
+## Build on macOS
+
+You need a Mac with Apple Silicon, a Rust toolchain and Xcode. GPUI compiles its
+shaders with Xcode's Metal compiler; if the build can't find `metal`, recent
+versions of Xcode install it with `xcodebuild -downloadComponent MetalToolchain`.
+
+```sh
+packaging/macos/build-app.sh
+```
+
+This writes `dist/Thinread.app`, signed only for local use. Add `--debug` for a
+quicker, unoptimized build. To install it, quit Thinread, drag the app into
+Applications in place of the old one, and
+[add the `thinread` command](../README.md#macos) if you haven't yet. macOS may
+ask again for access to folders such as Desktop after each rebuild.
 
 ## Continuous integration
 

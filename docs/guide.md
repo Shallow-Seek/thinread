@@ -3,7 +3,8 @@
 Everything the [README](../README.md) leaves out: the live LaTeX preview,
 SyncTeX, Ask AI, the interface, keys, configuration and the command line.
 On macOS, press Cmd where this guide says Ctrl, and Cmd+click where it says
-Ctrl+click. The editor setup below uses the Linux path `/usr/bin/thinread`.
+Ctrl+click. The editor setup below runs the `thinread` command, which on macOS
+you add in [step 3 of the installation](../README.md#macos).
 
 - [Live LaTeX preview](#live-latex-preview)
 - [SyncTeX with Neovim and Zed](#synctex-with-neovim-and-zed)
@@ -71,7 +72,8 @@ curl -fsSL https://raw.githubusercontent.com/Shallow-Seek/thinread/main/editors/
 
 [editors/zed/README.md](../editors/zed/README.md) has the details, other ways to
 install it, and how to change its defaults. The extension runs `thinread` from
-`PATH`, or `/usr/bin/thinread`.
+`PATH`, or `/usr/bin/thinread` if it isn't there. On macOS there is no
+`/usr/bin/thinread`, so [add the command](../README.md#macos) first.
 
 To start the preview, open a `.tex` file, press `Ctrl+.` (code actions) and
 choose **Thinread: start live preview**.
@@ -83,7 +85,7 @@ alone, which needs no texlab), for example in your LSP configuration:
 
 ```lua
 vim.lsp.config('thinread', {
-  cmd = { '/usr/bin/thinread', '--lsp' },
+  cmd = { 'thinread', '--lsp' },
   filetypes = { 'tex', 'plaintex' },
 })
 vim.lsp.enable('thinread')
@@ -121,7 +123,8 @@ where it opens. They are labelled "Thinread live", to tell them from the
 errors texlab reports after a build. Warnings are left to texlab.
 
 The preview does not replace your build. Your editor or `latexmk` still writes
-the real PDF; the preview writes its own under `~/.cache/thinread/live/`.
+the real PDF; the preview writes its own under `~/.cache/thinread/live/`
+(`~/Library/Caches/thinread/live/` on macOS).
 
 ### Faster updates
 
@@ -177,7 +180,8 @@ These come from realtime-tex ([details](https://github.com/HenryXiaoYang/realtim
   pages.
 - **Updates are slow.** See [Faster updates](#faster-updates).
 
-Live builds go to `~/.cache/thinread/live/` and can be deleted at any time.
+Live builds go to `~/.cache/thinread/live/` (`~/Library/Caches/thinread/live/`
+on macOS) and can be deleted at any time.
 
 ## SyncTeX with Neovim and Zed
 
@@ -244,7 +248,8 @@ with VimTeX's `\lv` in vim mode, add to `~/.config/zed/keymap.json`:
 ```
 
 With another LaTeX extension, give texlab the forward search yourself. texlab
-drops a lone `%`, so Thinread's placeholders are written `%%{...}`:
+drops a lone `%`, so Thinread's placeholders are written `%%{...}`. On macOS,
+write `/usr/local/bin/thinread` for `/usr/bin/thinread` and `zed` for `zeditor`:
 
 ```json
 "lsp": { "texlab": { "settings": { "texlab": {
@@ -271,8 +276,8 @@ one of these:
 It always adds the file's path and the page number. If the book has a text
 layer, it also adds the path of a file with the whole book's text, so the
 assistant can search beyond the page. Thinread writes that file to
-`~/.cache/thinread/ask/` with the first question about a book, and removes it
-after a week without use. Type the question at the
+`~/.cache/thinread/ask/` (`~/Library/Caches/thinread/ask/` on macOS) with the
+first question about a book, and removes it after a week without use. Type the question at the
 `Ask AI` prompt; Enter alone asks "Explain this." Each book has one chat, and
 Ask AI keeps asking there. **Ask AI in a new chat…** (`ask_ai_new`) starts a
 new chat for the book, and **Choose AI chat…** (`ai_chats`) lists the chats
@@ -399,17 +404,17 @@ after the first frame.
 
 ## Configuration and library
 
-Thinread uses the XDG directories:
+Thinread uses the XDG directories on Linux and your Library folder on macOS:
 
-| Contents | Default location |
-| --- | --- |
-| Configuration | `~/.config/thinread/` |
-| Reading history and annotations | `~/.local/share/thinread/library.json` |
-| Retained import originals | `~/.local/share/thinread/library.json.imports/` |
-| Tab session | `~/.local/share/thinread/library.json.tabs.json` |
-| Last window size | `~/.cache/thinread/viewport-v1.json` |
-| Portable runtime | `~/.cache/thinread/runtime/` |
-| Log | `~/.local/state/thinread/thinread.log` |
+| Contents | Linux | macOS |
+| --- | --- | --- |
+| Configuration | `~/.config/thinread/` | `~/Library/Application Support/thinread/` |
+| Reading history and annotations | `~/.local/share/thinread/library.json` | `~/Library/Application Support/thinread/library.json` |
+| Retained import originals | `~/.local/share/thinread/library.json.imports/` | `~/Library/Application Support/thinread/library.json.imports/` |
+| Tab session | `~/.local/share/thinread/library.json.tabs.json` | `~/Library/Application Support/thinread/library.json.tabs.json` |
+| Last window size | `~/.cache/thinread/viewport-v1.json` | `~/Library/Caches/thinread/viewport-v1.json` |
+| Portable runtime | `~/.cache/thinread/runtime/` | Not used |
+| Log | `~/.local/state/thinread/thinread.log` | `~/Library/Caches/thinread/thinread.log` |
 
 Preferences load from `prefs.config`, then `prefs_user.config`; keybindings load
 from `keys.config`, then `keys_user.config`. These files are optional. Settings
