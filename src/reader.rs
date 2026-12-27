@@ -3505,17 +3505,24 @@ impl Reader {
                 }
                 image => image,
             };
-            // The whole book's text, for the assistant to search; a
-            // question still goes without it if it cannot be written.
-            let book_text = omapdf::ask::ask_dir()
-                .and_then(|dir| omapdf::ask::book_text(&doc, &dir, &cancel))
-                .unwrap_or_else(|error| {
-                    log::warn!("Ask AI: no text file for the book: {error:#}");
-                    omapdf::ask::BookText::Unknown
-                });
+            let file = std::path::absolute(&doc.path).unwrap_or_else(|_| doc.path.clone());
+            // For the assistant to search: the LaTeX source, or else the
+            // whole book's text. A question still goes without the text if it
+            // cannot be written.
+            let source_file = omapdf::ask::source_file(&file);
+            let book_text = if source_file.is_some() {
+                omapdf::ask::BookText::Unknown
+            } else {
+                omapdf::ask::ask_dir()
+                    .and_then(|dir| omapdf::ask::book_text(&doc, &dir, &cancel))
+                    .unwrap_or_else(|error| {
+                        log::warn!("Ask AI: no text file for the book: {error:#}");
+                        omapdf::ask::BookText::Unknown
+                    })
+            };
             let request = omapdf::ask::Request {
                 version: 1,
-                file: std::path::absolute(&doc.path).unwrap_or_else(|_| doc.path.clone()),
+                file,
                 page: first + 1,
                 last_page: (last != first).then_some(last + 1),
                 question,
@@ -3523,6 +3530,7 @@ impl Reader {
                 selection,
                 context: Some(context).filter(|context| !context.trim().is_empty()),
                 image: None,
+                source_file,
                 no_text_layer: book_text == omapdf::ask::BookText::Missing,
                 text_file: match book_text {
                     omapdf::ask::BookText::File(path) => Some(path),

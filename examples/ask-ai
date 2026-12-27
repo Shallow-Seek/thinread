@@ -254,6 +254,10 @@ function promptText(request, introduce, imageSent) {
     parts.push(`Text on this page(context):\n\n${quote(cut(context, MAX_CONTEXT))}`);
   }
 
+  if (request.source_file) {
+    parts.push(`\nThe LaTeX source of this PDF is "${request.source_file}". It may be newer than the PDF.`);
+  }
+
   if (request.text_file) {
     parts.push(`\nThe whole book's text layer is extracted to "${request.text_file}": a "=== page N ===" line starts each page, numbered as above. Pages marked "(no text layer)" are scans or pictures.`);
   }

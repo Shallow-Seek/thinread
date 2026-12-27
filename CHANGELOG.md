@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Ask AI sends the path of a PDF's LaTeX source (the `.tex` file with the same
+  name in the same folder) instead of writing out the whole text layer. Copy
+  the `source_file` lines from `examples/ask-ai` into your own script to use it.
+
 ## 0.0.17
 
 - Add the macOS port for Apple Silicon to the main source tree: Cmd works for

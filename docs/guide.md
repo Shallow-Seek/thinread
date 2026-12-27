@@ -273,8 +273,9 @@ one of these:
 - otherwise the text you selected;
 - otherwise the text of the page you right-clicked. A scanned page with no text layer goes as an image.
 
-It always adds the file's path and the page number. If the book has a text
-layer, it also adds the path of a file with the whole book's text, so the
+It always adds the file's path and the page number. If a PDF has its LaTeX
+source beside it under the same name (`paper.tex` for `paper.pdf`), it adds the
+source's path. Otherwise, if the book has a text layer, it adds the path of a file with the whole book's text, so the
 assistant can search beyond the page. Thinread writes that file to
 `~/.cache/thinread/ask/` (`~/Library/Caches/thinread/ask/` on macOS) with the
 first question about a book, and removes it after a week without use. Type the question at the

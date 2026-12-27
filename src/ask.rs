@@ -48,11 +48,14 @@ pub struct Request {
     pub context: Option<String>,
     /// A PNG of the selected area (or of a page with no text layer).
     pub image: Option<PathBuf>,
+    /// The LaTeX source beside the PDF (see `source_file`). It takes the place
+    /// of `text_file`, which is then not written.
+    pub source_file: Option<PathBuf>,
     /// The whole book's text layer, one marked section per page (see
     /// `book_text`), for the assistant to search.
     pub text_file: Option<PathBuf>,
     /// The book has no text layer (at most a few stray pages have text): it
-    /// cannot be searched as text.
+    /// cannot be searched as text. Not checked when there is a `source_file`.
     pub no_text_layer: bool,
     /// What to tell the assistant at the start of a chat (Settings → AI
     /// instructions), if anything. The helper sends it with a chat's first
@@ -209,6 +212,14 @@ pub fn region_text(doc: &Document, region: &Region, cancel: &AtomicBool) -> Resu
         }
     }
     Ok(parts.join("\n"))
+}
+
+/// The LaTeX source of `pdf`: the file beside it with the same name and the
+/// extension `tex`. Sources under other names are not looked for.
+pub fn source_file(pdf: &Path) -> Option<PathBuf> {
+    pdf.extension()
+        .filter(|extension| extension.eq_ignore_ascii_case("pdf"))?;
+    Some(pdf.with_extension("tex")).filter(|source| source.is_file())
 }
 
 /// How long a book's text file is kept after the last question about it.
@@ -413,6 +424,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         directory
+    }
+
+    #[test]
+    fn source_is_the_tex_file_of_the_same_name() {
+        let root = temporary("source");
+        let pdf = root.join("paper.v2.pdf");
+        std::fs::write(root.join("paper.tex"), "").unwrap();
+        assert_eq!(source_file(&pdf), None);
+        std::fs::write(root.join("paper.v2.tex"), "").unwrap();
+        assert_eq!(source_file(&pdf), Some(root.join("paper.v2.tex")));
+        assert_eq!(source_file(&root.join("paper.v2.djvu")), None);
+        std::fs::create_dir(root.join("folder.tex")).unwrap();
+        assert_eq!(source_file(&root.join("folder.pdf")), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -65,12 +65,20 @@ copy what it needs first. Fields:
 | `context` | string or null | The text layer of the first page, for context. |
 | `image` | string or null | Path of a PNG: the selected area, or a page that has no text layer. |
 | `instructions` | string or null | Text of `ai_instructions.md` (Settings → AI instructions), if not blank. |
+| `source_file` | string or null | Path of the PDF's LaTeX source: the `.tex` file with the same name in the same folder. `text_file` is then null. |
 | `text_file` | string or null | Path of the whole book's text layer, for the assistant to search (see below). |
-| `no_text_layer` | bool | True when the book has no text layer (fewer than one page in 20 has text): it cannot be searched as text. |
+| `no_text_layer` | bool | True when the book has no text layer (fewer than one page in 20 has text): it cannot be searched as text. Always false with a `source_file`: Thinread does not check. |
 
 The subject is the selected area if there is one (`image`, with any text in
 `selection`), else the selected text (`selection`), else the page (`context`
 only, or `image` for a scanned page).
+
+For `paper.pdf`, `source_file` is `paper.tex` beside it, if there is one.
+Thinread looks for no other name and does not compare the two, so the source
+may be newer than the PDF, and it may `\input` other files. It has no page
+numbers; `context` still carries the text of the page asked about. Thinread
+then skips the whole book's text, so a script that ignores `source_file` gives
+the assistant only the page.
 
 `text_file` is `~/.cache/thinread/ask/book-<content hash>.v2.txt`. Thinread
 writes it the first time a question is asked about a document, never while
@@ -79,7 +87,7 @@ hash, a new file). A file not used for a week is removed. A
 `=== page N ===` line starts each page, N counted from 1 like `page`; a page
 with no text layer is marked `(no text layer)`, so an assistant should not
 take "not found" as "not in the book". It is null for a book with no text
-layer (then `no_text_layer` is true) and when the text could not be read in
+layer (then `no_text_layer` is true), for a PDF with a `source_file`, and when the text could not be read in
 time. A book counts as having none when fewer than one page in 20 has text,
 so a scan with a stray text page, such as a sheet of file details, gets no
 file. Unlike the request, the file is not deleted after `send`.
@@ -139,7 +147,7 @@ images, instructions, chats per book, `list` and `pin`). Test a script without T
 ```sh
 printf '%s' '{"version":1,"file":"/tmp/a.pdf","page":1,"last_page":null,
   "question":"Explain this.","new_chat":false,"selection":"Some text",
-  "context":null,"image":null,"instructions":null,
+  "context":null,"image":null,"instructions":null,"source_file":null,
   "text_file":null,"no_text_layer":false}' > /tmp/request.json
 ~/.config/thinread/ask-ai send /tmp/request.json; echo "exit $?"
 ```
