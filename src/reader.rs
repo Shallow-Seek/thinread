@@ -450,6 +450,8 @@ const OUTLINE_STRIP: f32 = 22.;
 /// Bar lengths by level: chapters, sections, and anything deeper.
 const OUTLINE_BARS: [f32; 3] = [15., 10., 6.];
 const OUTLINE_LABEL: f32 = 24.;
+/// Headings with others under them, on light and dark pages.
+const OUTLINE_EXPANDABLE: u32 = 0xe5a04d;
 
 const SIDEBAR_MIN: f32 = 160.;
 const SIDEBAR_MAX: f32 = 600.;
@@ -5577,7 +5579,6 @@ impl Reader {
             .outline_pointer
             .filter(|_| !busy)
             .and_then(|y| layout.row_at(y));
-        let thickness = (layout.pitch * 0.5).clamp(1., 2.);
         let mut strip = div()
             .id("outline-bars")
             .absolute()
@@ -5625,6 +5626,13 @@ impl Reader {
             let active = Some(bar.index) == current;
             let hovered = Some(row) == pointed;
             let length = OUTLINE_BARS[bar.level.min(OUTLINE_BARS.len() - 1)];
+            // Thicker and in its own colour when a right-click expands it.
+            let expandable = omapdf::outline::has_children(&doc.outline, bar.index);
+            let thickness = if expandable {
+                (layout.pitch * 0.6).clamp(1., 4.)
+            } else {
+                (layout.pitch * 0.5).clamp(1., 2.)
+            };
             strip = strip.child(
                 div()
                     .absolute()
@@ -5634,12 +5642,20 @@ impl Reader {
                     .w(px(length))
                     .bg(rgb(if active {
                         theme.accent
+                    } else if expandable {
+                        OUTLINE_EXPANDABLE
                     } else if hovered {
                         theme.foreground
                     } else {
                         theme.muted
                     }))
-                    .opacity(if active || hovered { 1. } else { 0.5 }),
+                    .opacity(if active || hovered {
+                        1.
+                    } else if expandable {
+                        0.7
+                    } else {
+                        0.5
+                    }),
             );
         }
         let mut elements = vec![strip.into_any_element()];
@@ -5704,7 +5720,7 @@ impl Reader {
                                         "icons/chevron-right.svg"
                                     })
                                     .size(px(12.))
-                                    .text_color(rgb(theme.muted)),
+                                    .text_color(rgb(OUTLINE_EXPANDABLE)),
                             )
                         },
                     )

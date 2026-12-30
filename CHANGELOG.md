@@ -8,7 +8,8 @@
   the list's lines, so each mark sits beside its name.
 - Add outline bars (`tt`, or `outline_bars 1`): the table of contents as thin
   bars down the left edge. Pointing at one shows its title at once, a click goes
-  there, and a right-click expands a chapter into its sections.
+  there, and a right-click expands a chapter into its sections. Bars with
+  sections under them are thicker and amber.
 - `T` opens the table of contents at the chapter you are reading, and typing
   selects the first heading that matches, not the chapter it is under. It replaces
   the contents sidebar: `tc` and its command `toggle_contents` are gone, and the

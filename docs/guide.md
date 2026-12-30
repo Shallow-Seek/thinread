@@ -350,10 +350,10 @@ scrolls: drag it, or press the track, to run through the pages.
 Press `tt` (or use **Settings → Navigation → Outline bars**) to draw the table of
 contents as thin bars down the left edge: long for chapters, short for
 sections, with the one you are reading in the accent colour. Press it again to
-hide them; Thinread remembers the choice. Point at a bar to
-see its title and page at once. Click it to go there, and press `Backspace` to
-come back. Right-click a chapter's bar to show its sections without leaving
-the page, and again to hide them.
+hide them; Thinread remembers the choice. Point at a bar to see its title and
+page at once. Click it to go there, and press `Backspace` to come back. A
+thicker amber bar has sections under it: right-click it to show them without
+leaving the page, and again to hide them.
 
 ## Keys
 
