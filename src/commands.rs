@@ -125,10 +125,10 @@ pub const COMMANDS: &[&str] = &[
     "synctex_editor",
     "synctex_forward",
     "tab_overview",
-    "toggle_contents",
     "toggle_dark_mode",
     "toggle_fullscreen",
     "toggle_highlight",
+    "toggle_outline",
     "toggle_smooth_scroll_mode",
     "toggle_statusbar",
     "toggle_thumbnails",
@@ -312,14 +312,14 @@ pub fn description(command: &str) -> &'static str {
             "Show and highlight where a TeX source position appears (SyncTeX forward search). Argument: LINE:COLUMN:FILE, with COLUMN a 1-based byte column."
         }
         "tab_overview" => {
-            "Show or hide the tab bar over the page, to read the tabs' numbers for {N}gt."
-        }
-        "toggle_contents" => {
-            "Show the table of contents in the sidebar, or close the sidebar if it already shows it."
+            "Show or hide the list of tabs over the page, to read the tabs' numbers for {N}gt."
         }
         "toggle_dark_mode" => "Switch between light/dark colorschemes.",
         "toggle_fullscreen" => "Toggle fullscreen mode.",
         "toggle_highlight" => "Show or hide saved highlights in the reader.",
+        "toggle_outline" => {
+            "Show or hide the outline bars: the table of contents down the window's left edge."
+        }
         "toggle_smooth_scroll_mode" => {
             "Toggle smooth scroll mode. In this mode, scrolling is done smoothly."
         }

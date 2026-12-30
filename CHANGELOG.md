@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- The tab marks are at the bottom of the window's left edge.
+- `gl` lists the tabs from top to bottom in the window's bottom-left corner
+  instead of in a row, so many more names fit. The tab marks are now as tall as
+  the list's lines, so each mark sits beside its name.
+- Add outline bars (`tt`, or `outline_bars 1`): the table of contents as thin
+  bars down the left edge. Pointing at one shows its title at once, a click goes
+  there, and a right-click expands a chapter into its sections.
+- `T` opens the table of contents at the chapter you are reading, and typing
+  selects the first heading that matches, not the chapter it is under. It replaces
+  the contents sidebar: `tc` and its command `toggle_contents` are gone, and the
+  sidebar shows page thumbnails only, now with `to`.
 - Ask AI sends the path of a PDF's LaTeX source (the `.tex` file with the same
   name in the same folder) instead of writing out the whole text layer. Copy
   the `source_file` lines from `examples/ask-ai` into your own script to use it.

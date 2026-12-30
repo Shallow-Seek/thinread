@@ -234,7 +234,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "sidebar_height",
         title: "Sidebar height",
-        description: "Greatest height in pixels; 0 reaches the window's bottom. A short table of contents keeps the sidebar shorter. Drag its bottom edge or corner to change it",
+        description: "Greatest height in pixels; 0 reaches the window's bottom. A short document keeps the sidebar shorter. Drag its bottom edge or corner to change it",
         section: "Appearance",
         kind: Kind::Number {
             min: 0.,
@@ -302,6 +302,13 @@ pub const SETTINGS: &[Setting] = &[
         title: "Notifications",
         description: "Show brief notifications in a centered pill",
         section: "Appearance",
+        kind: Kind::Toggle,
+    },
+    Setting {
+        key: "outline_bars",
+        title: "Outline bars",
+        description: "The table of contents as bars down the left edge: point for a title, click to go there, right-click to expand a chapter. tt turns them on and off",
+        section: "Navigation",
         kind: Kind::Toggle,
     },
     Setting {

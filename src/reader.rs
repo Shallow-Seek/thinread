@@ -40,12 +40,6 @@ enum Prompt {
     Ask,
     AskNew,
 }
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum SidebarMode {
-    Contents,
-    Thumbnails,
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum Panel {
     Recent,
@@ -227,6 +221,13 @@ pub struct Reader {
     ui_animating: bool,
     panel_transition: Transition,
     collapsed_headings: BTreeSet<usize>,
+    /// The headings expanded in the outline bars.
+    outline_open: BTreeSet<usize>,
+    /// The pointer's height in the page area while it is on the outline bars.
+    outline_pointer: Option<f32>,
+    /// The heading last gone to: it counts as the one being read until the
+    /// view moves.
+    heading_shown: Option<HeadingShown>,
     panel_scroll: UniformListScrollHandle,
     menu_transition: Transition,
     layout_transition: Transition,
@@ -303,15 +304,15 @@ pub struct Reader {
     show_statusbar: bool,
     show_toolbar: bool,
     sidebar_open: bool,
-    sidebar_mode: SidebarMode,
     /// Width of the workspace's tab marks over the left edge, which the
     /// toolbar keeps clear of and the sidebar cannot be moved over.
     mark_inset: f32,
-    contents_scroll: UniformListScrollHandle,
+    /// How far up from the window's bottom the tab marks reach.
+    mark_height: f32,
     thumbnail_scroll: UniformListScrollHandle,
     /// What the sidebar last scrolled to, so it follows reading without
     /// fighting the user's own scrolling.
-    sidebar_followed: Option<(SidebarMode, usize)>,
+    sidebar_followed: Option<usize>,
     /// The last click went to the sidebar, so Escape closes it.
     sidebar_focused: bool,
     /// Where the sidebar was last painted, so the wheel scrolls it there and
@@ -444,6 +445,12 @@ fn save_viewport_hint(hint: ViewportHint) {
 
 const TOOLBAR_HEIGHT: f32 = 36.;
 
+/// The width of the outline bars' strip.
+const OUTLINE_STRIP: f32 = 22.;
+/// Bar lengths by level: chapters, sections, and anything deeper.
+const OUTLINE_BARS: [f32; 3] = [15., 10., 6.];
+const OUTLINE_LABEL: f32 = 24.;
+
 const SIDEBAR_MIN: f32 = 160.;
 const SIDEBAR_MAX: f32 = 600.;
 const SIDEBAR_DEFAULT: f32 = 260.;
@@ -518,6 +525,12 @@ fn scrollbar_thumb(track: f32, range: f32) -> f32 {
     (track * track / (track + range).max(1.))
         .max(24.)
         .min(track)
+}
+
+/// A heading gone to, and the page and scroll offset it was first drawn at.
+struct HeadingShown {
+    index: usize,
+    place: Option<(usize, Point<Pixels>)>,
 }
 
 /// A drag of a resizable edge, with where the pointer and the size were when
@@ -945,6 +958,9 @@ impl Reader {
             ui_animating: false,
             panel_transition: Transition::default(),
             collapsed_headings: BTreeSet::new(),
+            outline_open: BTreeSet::new(),
+            outline_pointer: None,
+            heading_shown: None,
             panel_scroll: UniformListScrollHandle::new(),
             menu_transition: Transition::default(),
             layout_transition: Transition::default(),
@@ -1016,9 +1032,8 @@ impl Reader {
             show_statusbar: config_statusbar,
             show_toolbar: config_toolbar,
             sidebar_open: false,
-            sidebar_mode: SidebarMode::Contents,
             mark_inset: 0.,
-            contents_scroll: UniformListScrollHandle::new(),
+            mark_height: 0.,
             thumbnail_scroll: UniformListScrollHandle::new(),
             sidebar_followed: None,
             sidebar_focused: false,
@@ -1503,6 +1518,22 @@ impl Reader {
                     self.pending_offset = Some(location.offset);
                 }
                 self.collapsed_headings = omapdf::outline::collapsed_branches(&doc.outline);
+                // A reload (LaTeX ran again) keeps the bars as they were when
+                // the expanded headings are still there.
+                let title = |doc: &Document, index: usize| {
+                    doc.outline.get(index).map(|entry| entry.title.clone())
+                };
+                let kept = self.document.as_ref().is_some_and(|previous| {
+                    previous.path == doc.path
+                        && self
+                            .outline_open
+                            .iter()
+                            .all(|&index| title(previous, index) == title(&doc, index))
+                });
+                if !kept {
+                    self.outline_open = omapdf::outline::first_open(&doc.outline);
+                }
+                self.heading_shown = None;
                 if let Some(previous) = self.document.replace(doc)
                     && self
                         .document
@@ -1560,9 +1591,10 @@ impl Reader {
         self.startup_commands.extend(request.commands);
     }
 
-    pub fn set_mark_inset(&mut self, inset: f32, cx: &mut Context<Self>) {
-        if self.mark_inset != inset {
+    pub fn set_mark_area(&mut self, inset: f32, height: f32, cx: &mut Context<Self>) {
+        if (self.mark_inset, self.mark_height) != (inset, height) {
             self.mark_inset = inset;
+            self.mark_height = height;
             cx.notify();
         }
     }
@@ -4541,12 +4573,7 @@ impl Reader {
                 if self.prompt == Some(Prompt::Filter) {
                     self.input = TextBuffer::default();
                 }
-                self.panel_index = 0;
-                self.panel_scroll
-                    .0
-                    .borrow()
-                    .base_handle
-                    .set_offset(point(px(0.), px(0.)));
+                self.select_current_heading();
             }
             "open_path" => self.prompt(Prompt::Open, cx),
             "search" | "regex_search" => {
@@ -4619,14 +4646,26 @@ impl Reader {
             "toggle_highlight" => self.show_highlights = !self.show_highlights,
             "toggle_statusbar" => self.show_statusbar = !self.show_statusbar,
             "toggle_toolbar" => self.show_toolbar = !self.show_toolbar,
-            "toggle_contents" | "toggle_thumbnails" => {
-                let mode = if name == "toggle_contents" {
-                    SidebarMode::Contents
-                } else {
-                    SidebarMode::Thumbnails
-                };
-                self.sidebar_open = !(self.sidebar_open && self.sidebar_mode == mode);
-                self.sidebar_mode = mode;
+            "toggle_outline" => {
+                // Saved, so the bars stay as they were left. Not through
+                // change_setting, which draws the pages again.
+                let shown = !self.config.outline_bars;
+                if let Err(error) = self
+                    .config
+                    .set_preference("outline_bars", if shown { "1" } else { "0" })
+                {
+                    self.set_status(format!("{error:#}"));
+                } else if shown
+                    && self
+                        .document
+                        .as_ref()
+                        .is_some_and(|doc| doc.outline.is_empty())
+                {
+                    self.set_status("This document has no table of contents".into());
+                }
+            }
+            "toggle_thumbnails" => {
+                self.sidebar_open = !self.sidebar_open;
                 // Opened, it takes the keys at once: arrows, Enter, Escape.
                 self.sidebar_focused = self.sidebar_open;
                 self.sidebar_cursor = None;
@@ -5192,7 +5231,7 @@ impl Reader {
                     self.input.backspace();
                 }
                 if prompt == Prompt::Filter {
-                    self.panel_index = 0;
+                    self.filter_changed();
                 }
             } else if key.key == "enter"
                 || matches!(
@@ -5400,6 +5439,50 @@ impl Reader {
         self.panel_index = 0;
         self.panel_filter.clear();
         self.prompt(Prompt::Filter, cx);
+        if panel == Panel::Toc {
+            self.select_current_heading();
+        } else {
+            self.panel_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        }
+    }
+
+    /// Select the first result. In the table of contents that is the first
+    /// heading that matches, not one listed only for what is under it.
+    fn filter_changed(&mut self) {
+        self.panel_index = 0;
+        if self.panel != Some(Panel::Toc) {
+            return;
+        }
+        if self.input.text.trim().is_empty() {
+            self.select_current_heading();
+            return;
+        }
+        if let Some(doc) = &self.document {
+            self.panel_index = self
+                .visible_headings()
+                .iter()
+                .position(|&index| {
+                    omapdf::outline::matches(&doc.outline[index].title, &self.input.text)
+                })
+                .unwrap_or(0);
+        }
+        self.panel_scroll
+            .scroll_to_item(self.panel_index, ScrollStrategy::Center);
+    }
+
+    /// Select the heading being read in the table of contents, or the folded
+    /// one it is under, and bring it into view.
+    fn select_current_heading(&mut self) {
+        let visible = self.visible_headings();
+        self.panel_index = self
+            .document
+            .as_ref()
+            .zip(self.current_heading())
+            .and_then(|(doc, index)| omapdf::outline::shown(&doc.outline, &visible, index))
+            .and_then(|index| visible.binary_search(&index).ok())
+            .unwrap_or(0);
+        self.panel_scroll
+            .scroll_to_item(self.panel_index, ScrollStrategy::Center);
     }
 
     fn activate_row(
@@ -5444,6 +5527,237 @@ impl Reader {
                 })
                 .unwrap_or([0., 0.]),
         }
+    }
+
+    /// The heading being read: the last one above a line a quarter of the way
+    /// down the view, where scrolling also counts the page.
+    fn current_heading(&self) -> Option<usize> {
+        let doc = self.document.as_ref()?;
+        let page = doc.pages.get(self.page)?;
+        if let Some(HeadingShown { index, place }) = self.heading_shown
+            && place.is_none_or(|place| place == (self.page, self.scroll.offset()))
+        {
+            return Some(index);
+        }
+        let line = (0.25 * self.viewport_size[1] / self.display_width.max(1.)
+            - self.local_offset()[1])
+            * page.width;
+        omapdf::outline::current(&doc.outline, self.page, line)
+    }
+
+    /// The document's outline as bars along the left edge, longer for chapters
+    /// than for sections, with the one being read in the accent colour.
+    /// Pointing at a bar shows its title at once, a click goes there, and a
+    /// right-click expands or closes a chapter.
+    fn outline_bars(
+        &self,
+        room: Size<f32>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(doc) = self
+            .document
+            .as_ref()
+            .filter(|doc| self.config.outline_bars && !doc.outline.is_empty())
+        else {
+            return vec![];
+        };
+        let theme = &self.appearance;
+        let bars = omapdf::outline::bars(&doc.outline, &self.outline_open);
+        // The tab marks are at the bottom of the same edge.
+        let height = (room.height - self.mark_height).max(room.height / 2.);
+        let layout = omapdf::outline::BarLayout::new(bars.len(), height);
+        let listed: Vec<usize> = bars.iter().map(|bar| bar.index).collect();
+        let current = self
+            .current_heading()
+            .and_then(|index| omapdf::outline::shown(&doc.outline, &listed, index));
+        // A drag that began on the page goes on over the bars.
+        let busy = self.selecting || self.region_mode || self.edge_drag.is_some();
+        let pointed = self
+            .outline_pointer
+            .filter(|_| !busy)
+            .and_then(|y| layout.row_at(y));
+        let thickness = (layout.pitch * 0.5).clamp(1., 2.);
+        let mut strip = div()
+            .id("outline-bars")
+            .absolute()
+            .left_0()
+            .top(px(layout.top))
+            .h(px(layout.height()))
+            .w(px(OUTLINE_STRIP))
+            .when(!busy, |strip| {
+                strip
+                    .occlude()
+                    .cursor_pointer()
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                        this.point_at_outline(Some(event.position), cx);
+                    }))
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        if !hovered {
+                            this.point_at_outline(None, cx);
+                        }
+                    }))
+                    .on_any_mouse_down(cx.listener(
+                        move |this, event: &MouseDownEvent, window, cx| {
+                            let expand = match event.button {
+                                MouseButton::Left => false,
+                                MouseButton::Right => true,
+                                _ => return,
+                            };
+                            cx.stop_propagation();
+                            this.focus.focus(window);
+                            // A double-click goes there once.
+                            if !expand && event.click_count > 1 {
+                                return;
+                            }
+                            let y = f32::from(event.position.y) - this.viewport_origin[1];
+                            if let Some(row) = layout.row_at(y) {
+                                if expand {
+                                    this.expand_outline(listed[row], cx);
+                                } else {
+                                    this.open_outline(listed[row], cx);
+                                }
+                            }
+                        },
+                    ))
+            });
+        for (row, bar) in bars.iter().enumerate() {
+            let active = Some(bar.index) == current;
+            let hovered = Some(row) == pointed;
+            let length = OUTLINE_BARS[bar.level.min(OUTLINE_BARS.len() - 1)];
+            strip = strip.child(
+                div()
+                    .absolute()
+                    .left(px(4.))
+                    .top(px(layout.center(row) - layout.top - thickness / 2.))
+                    .h(px(thickness))
+                    .w(px(length))
+                    .bg(rgb(if active {
+                        theme.accent
+                    } else if hovered {
+                        theme.foreground
+                    } else {
+                        theme.muted
+                    }))
+                    .opacity(if active || hovered { 1. } else { 0.5 }),
+            );
+        }
+        let mut elements = vec![strip.into_any_element()];
+        if let Some(row) = pointed {
+            let index = bars[row].index;
+            let entry = &doc.outline[index];
+            // Drawn here rather than as a GPUI tooltip, which waits half a
+            // second before it shows and again for each next bar.
+            let label_left = OUTLINE_STRIP + 4.;
+            let widest = (room.width - label_left - 90.).clamp(60., 420.);
+            let title = window
+                .text_system()
+                .line_wrapper(
+                    Font {
+                        weight: FontWeight::MEDIUM,
+                        ..font(theme.font.clone())
+                    },
+                    px(12.),
+                )
+                .truncate_line(
+                    entry.title.replace('\n', " ").into(),
+                    px(widest),
+                    "…",
+                    &mut Vec::new(),
+                );
+            let top = (layout.center(row) - OUTLINE_LABEL / 2.)
+                .min(room.height - OUTLINE_LABEL)
+                .max(0.);
+            elements.push(
+                div()
+                    .absolute()
+                    .left(px(label_left))
+                    .top(px(top))
+                    .h(px(OUTLINE_LABEL))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded(self.corner_radius(4.))
+                    .shadow_md()
+                    .bg(rgb(theme.surface))
+                    .text_color(rgb(theme.foreground))
+                    .text_size(px(12.))
+                    .whitespace_nowrap()
+                    .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                    .child(
+                        div()
+                            .text_color(rgb(theme.muted))
+                            .child((entry.page + 1).to_string()),
+                    )
+                    .when(
+                        omapdf::outline::has_children(&doc.outline, index),
+                        |label| {
+                            let open = bars
+                                .get(row + 1)
+                                .is_some_and(|next| next.level > bars[row].level);
+                            label.child(
+                                svg()
+                                    .path(if open {
+                                        "icons/chevron-down.svg"
+                                    } else {
+                                        "icons/chevron-right.svg"
+                                    })
+                                    .size(px(12.))
+                                    .text_color(rgb(theme.muted)),
+                            )
+                        },
+                    )
+                    .into_any_element(),
+            );
+        }
+        elements
+    }
+
+    /// The pointer moved over the outline bars, or left them.
+    fn point_at_outline(&mut self, position: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let pointer = position.map(|position| f32::from(position.y) - self.viewport_origin[1]);
+        if self.outline_pointer != pointer {
+            self.outline_pointer = pointer;
+            cx.notify();
+        }
+    }
+
+    /// Show or hide what is under a bar, without going there.
+    fn expand_outline(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(doc) = &self.document else {
+            return;
+        };
+        if omapdf::outline::has_children(&doc.outline, index) {
+            if !self.outline_open.remove(&index) {
+                self.outline_open.insert(index);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Go to a bar's heading, leaving a chapter expanded: its sections are
+    /// likely wanted next.
+    fn open_outline(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(doc) = self.document.clone() else {
+            return;
+        };
+        if index >= doc.outline.len() {
+            return;
+        }
+        if omapdf::outline::has_children(&doc.outline, index) {
+            self.outline_open.insert(index);
+        }
+        self.goto_heading(&doc, index, cx);
+    }
+
+    fn goto_heading(&mut self, doc: &Document, index: usize, cx: &mut Context<Self>) {
+        if let Some(current) = self.location() {
+            self.history.push(current);
+        }
+        self.restore(self.heading_location(doc, index), cx);
+        self.heading_shown = Some(HeadingShown { index, place: None });
+        cx.notify();
     }
 
     fn panel_rows(&self) -> (&'static str, Vec<(String, Option<Location>)>) {
@@ -6946,7 +7260,6 @@ impl Reader {
         let path = match command {
             "open_document" => "icons/folder-open.svg",
             "goto_toc" => "icons/book-open.svg",
-            "toggle_contents" => "icons/panel-left.svg",
             "collapse_toc" => "icons/chevrons-up.svg",
             "expand_toc" => "icons/chevrons-down.svg",
             "search" | "filter_settings" => "icons/search.svg",
@@ -7509,7 +7822,7 @@ impl Reader {
                                                         if !this.collapsed_headings.remove(&index) {
                                                             this.collapsed_headings.insert(index);
                                                         }
-                                                        this.panel_index = 0;
+                                                        this.panel_index = i;
                                                     }
                                                     cx.notify();
                                                 })),
@@ -7663,12 +7976,11 @@ impl Reader {
             .into_any_element()
     }
 
-    /// The sidebar: the table of contents or page thumbnails, chosen with
-    /// `toggle_contents` and `toggle_thumbnails`. It floats over the pages, so
-    /// opening it leaves them as they are, and stays until it is closed; a
-    /// click on it makes Escape close it. The strip along its top moves it;
-    /// its right edge, bottom edge and bottom-right corner resize it, and a
-    /// short table of contents keeps it short.
+    /// The sidebar: page thumbnails, shown with `toggle_thumbnails`. It floats
+    /// over the pages, so opening it leaves them as they are, and stays until
+    /// it is closed; a click on it makes Escape close it. The strip along its
+    /// top moves it; its right edge, bottom edge and bottom-right corner resize
+    /// it, and a short document keeps it short.
     fn sidebar(
         &mut self,
         room_width: f32,
@@ -7703,10 +8015,7 @@ impl Reader {
         // only limits dragging: a short list keeps the sidebar shorter.
         let natural = SIDEBAR_STRIP + self.sidebar_body_height(width) + 2.;
         let height = greatest.min(natural).min(room);
-        let body = match self.sidebar_mode {
-            SidebarMode::Contents => self.sidebar_contents(width, cx),
-            SidebarMode::Thumbnails => self.sidebar_thumbnails(width, window, cx),
-        };
+        let body = self.sidebar_thumbnails(width, window, cx);
         let strip_hover = theme.border;
         // The strip along the top moves the sidebar; a double-click puts it back.
         let strip = div()
@@ -7851,10 +8160,7 @@ impl Reader {
             return Some(item);
         }
         let doc = self.document.as_ref()?;
-        match self.sidebar_mode {
-            SidebarMode::Thumbnails => Some(self.page.min(doc.pages.len().checked_sub(1)?)),
-            SidebarMode::Contents => omapdf::outline::current(&doc.outline, self.page),
-        }
+        Some(self.page.min(doc.pages.len().checked_sub(1)?))
     }
 
     /// Height of the sidebar's list, from where the sidebar was last painted.
@@ -7865,9 +8171,8 @@ impl Reader {
     }
 
     /// A key while the sidebar is focused: the arrows, Page Up, Page Down,
-    /// Home and End choose a thumbnail or heading, and Enter opens it. In the
-    /// table of contents Left and Right fold and unfold. Other keys go on to
-    /// the document.
+    /// Home and End choose a thumbnail, and Enter opens it. Other keys go on
+    /// to the document.
     fn sidebar_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         if !matches!(
             key,
@@ -7882,93 +8187,43 @@ impl Reader {
             return true;
         };
         let height = self.sidebar_list_height();
-        match self.sidebar_mode {
-            SidebarMode::Thumbnails => {
-                let pages = doc.pages.len();
-                let width = self
-                    .sidebar_bounds
-                    .get()
-                    .map_or(0., |b| f32::from(b.size.width));
-                let grid = thumbnail_grid(
-                    pages,
-                    thumbnail_tallest(&doc),
-                    width,
-                    self.config.thumbnail_width,
-                );
-                let columns = grid.columns;
-                let screen = ((height / grid.row_height).floor() as usize).max(1) * columns;
-                let last = pages.saturating_sub(1);
-                let next = match key {
-                    "left" => selected.saturating_sub(1),
-                    "right" => (selected + 1).min(last),
-                    "up" => selected.checked_sub(columns).unwrap_or(selected),
-                    "down" if selected + columns <= last => selected + columns,
-                    "down" => selected,
-                    "pageup" => selected.saturating_sub(screen),
-                    "pagedown" => (selected + screen).min(last),
-                    "home" => 0,
-                    "end" => last,
-                    _ => {
-                        self.goto(selected, true, cx);
-                        return true;
-                    }
-                };
-                self.sidebar_cursor = Some((next, self.page));
-                keep_row_visible(
-                    &self.thumbnail_scroll,
-                    next / columns,
-                    grid.row_height,
-                    0.,
-                    height - 8.,
-                );
+        let pages = doc.pages.len();
+        let width = self
+            .sidebar_bounds
+            .get()
+            .map_or(0., |b| f32::from(b.size.width));
+        let grid = thumbnail_grid(
+            pages,
+            thumbnail_tallest(&doc),
+            width,
+            self.config.thumbnail_width,
+        );
+        let columns = grid.columns;
+        let screen = ((height / grid.row_height).floor() as usize).max(1) * columns;
+        let last = pages.saturating_sub(1);
+        let next = match key {
+            "left" => selected.saturating_sub(1),
+            "right" => (selected + 1).min(last),
+            "up" => selected.checked_sub(columns).unwrap_or(selected),
+            "down" if selected + columns <= last => selected + columns,
+            "down" => selected,
+            "pageup" => selected.saturating_sub(screen),
+            "pagedown" => (selected + screen).min(last),
+            "home" => 0,
+            "end" => last,
+            _ => {
+                self.goto(selected, true, cx);
+                return true;
             }
-            SidebarMode::Contents => {
-                let flat = self.config.flat_toc;
-                let visible =
-                    omapdf::outline::visible(&doc.outline, &self.collapsed_headings, "", flat);
-                let Some(shown) = omapdf::outline::shown(&doc.outline, &visible, selected) else {
-                    return true;
-                };
-                let Ok(row) = visible.binary_search(&shown) else {
-                    return true;
-                };
-                let last = visible.len().saturating_sub(1);
-                let screen = ((height / 28.).floor() as usize).max(1);
-                let children = |index: usize| {
-                    doc.outline
-                        .get(index + 1)
-                        .is_some_and(|next| next.depth > doc.outline[index].depth)
-                };
-                let next = match key {
-                    "up" => row.saturating_sub(1),
-                    "down" => (row + 1).min(last),
-                    "pageup" => row.saturating_sub(screen),
-                    "pagedown" => (row + screen).min(last),
-                    "home" => 0,
-                    "end" => last,
-                    "left" | "right" => {
-                        if !flat && children(shown) {
-                            if key == "left" {
-                                self.collapsed_headings.insert(shown);
-                            } else {
-                                self.collapsed_headings.remove(&shown);
-                            }
-                        }
-                        row
-                    }
-                    _ => {
-                        if let Some(current) = self.location() {
-                            self.history.push(current);
-                        }
-                        let location = self.heading_location(&doc, shown);
-                        self.restore(location, cx);
-                        return true;
-                    }
-                };
-                self.sidebar_cursor = Some((visible[next], self.page));
-                keep_row_visible(&self.contents_scroll, next, 28., 4., height - 8.);
-            }
-        }
+        };
+        self.sidebar_cursor = Some((next, self.page));
+        keep_row_visible(
+            &self.thumbnail_scroll,
+            next / columns,
+            grid.row_height,
+            0.,
+            height - 8.,
+        );
         true
     }
 
@@ -7977,203 +8232,13 @@ impl Reader {
         let Some(doc) = self.document.as_ref() else {
             return 60.;
         };
-        match self.sidebar_mode {
-            SidebarMode::Contents if doc.outline.is_empty() => 60.,
-            SidebarMode::Contents => {
-                let visible = omapdf::outline::visible(
-                    &doc.outline,
-                    &self.collapsed_headings,
-                    "",
-                    self.config.flat_toc,
-                );
-                visible.len() as f32 * 28. + 8.
-            }
-            SidebarMode::Thumbnails => {
-                let grid = thumbnail_grid(
-                    doc.pages.len(),
-                    thumbnail_tallest(doc),
-                    width,
-                    self.config.thumbnail_width,
-                );
-                grid.rows as f32 * grid.row_height + 8.
-            }
-        }
-    }
-
-    fn sidebar_empty(&self, message: &'static str) -> AnyElement {
-        div()
-            .flex_1()
-            .p_4()
-            .text_sm()
-            .text_color(rgb(self.appearance.muted))
-            .child(message)
-            .into_any_element()
-    }
-
-    fn sidebar_contents(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
-        let Some(doc) = self.document.clone() else {
-            return self.sidebar_empty("");
-        };
-        if doc.outline.is_empty() {
-            return self.sidebar_empty("This document has no table of contents.");
-        }
-        let flat = self.config.flat_toc;
-        let visible = omapdf::outline::visible(&doc.outline, &self.collapsed_headings, "", flat);
-        let current = omapdf::outline::current(&doc.outline, self.page)
-            .and_then(|index| omapdf::outline::shown(&doc.outline, &visible, index));
-        let current_row = current.and_then(|index| visible.binary_search(&index).ok());
-        if let Some(row) = current_row
-            && self.sidebar_followed != Some((SidebarMode::Contents, row))
-        {
-            self.sidebar_followed = Some((SidebarMode::Contents, row));
-            self.contents_scroll
-                .scroll_to_item(row, ScrollStrategy::Center);
-        }
-        let chosen = self
-            .sidebar_focused
-            .then(|| self.sidebar_selection())
-            .flatten()
-            .and_then(|index| omapdf::outline::shown(&doc.outline, &visible, index));
-        let count = visible.len();
-        // GPUI only shortens text with an ellipsis when it knows the width up
-        // front, so give titles an exact width: the row less its indent, fold
-        // button, gaps and the page-number column.
-        let number_width = doc.pages.len().to_string().len() as f32 * 8.;
-        let row_width = width - 2. - 8.;
-        uniform_list(
-            "sidebar-contents",
-            count,
-            cx.processor(move |this, range: Range<usize>, window, cx| {
-                let theme = this.appearance.clone();
-                let title_size = rems(0.875).to_pixels(window.rem_size());
-                range
-                    .filter_map(|row| {
-                        let index = *visible.get(row)?;
-                        let entry = doc.outline.get(index)?;
-                        let children = doc
-                            .outline
-                            .get(index + 1)
-                            .is_some_and(|next| next.depth > entry.depth);
-                        let depth = if flat { 0 } else { entry.depth };
-                        let folded = this.collapsed_headings.contains(&index);
-                        let active = Some(index) == current;
-                        let hover = theme.surface;
-                        let title: SharedString = entry.title.clone().into();
-                        let tooltip_title = title.clone();
-                        let indent = 4. + depth.min(8) as f32 * 14.;
-                        let title_width =
-                            (row_width - indent - 8. - 18. - 8. - number_width).max(24.);
-                        // Shorten the title here: GPUI measures list rows before it
-                        // knows their width and would only clip the text.
-                        let mut title_font = font(theme.font.clone());
-                        if depth == 0 {
-                            title_font.weight = FontWeight::SEMIBOLD;
-                        }
-                        let title = window
-                            .text_system()
-                            .line_wrapper(title_font, title_size)
-                            .truncate_line(title, px(title_width), "…", &mut Vec::new());
-                        let tooltip_theme = theme.clone();
-                        let location = this.heading_location(&doc, index);
-                        Some(
-                            div()
-                                .id(("sidebar-heading", index))
-                                .h(px(28.))
-                                .w_full()
-                                .pl(px(indent))
-                                .pr_2()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .rounded(this.corner_radius(4.))
-                                .cursor_pointer()
-                                .hover(move |style| style.bg(rgb(hover)))
-                                .when(active, |v| {
-                                    v.bg(rgb(theme.selection)).text_color(rgb(theme.accent))
-                                })
-                                .border_1()
-                                .border_color(if chosen == Some(index) {
-                                    rgb(theme.accent)
-                                } else {
-                                    rgba(0)
-                                })
-                                .child(
-                                    div()
-                                        .id(("sidebar-fold", index))
-                                        .size(px(18.))
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .when(children && !flat, |v| {
-                                            v.child(
-                                                svg()
-                                                    .path(if folded {
-                                                        "icons/chevron-right.svg"
-                                                    } else {
-                                                        "icons/chevron-down.svg"
-                                                    })
-                                                    .size(px(13.))
-                                                    .text_color(rgb(theme.muted)),
-                                            )
-                                            .on_click(
-                                                cx.listener(move |this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    if !this.collapsed_headings.remove(&index) {
-                                                        this.collapsed_headings.insert(index);
-                                                    }
-                                                    cx.notify();
-                                                }),
-                                            )
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(title_width))
-                                        .flex_shrink_0()
-                                        .overflow_hidden()
-                                        .text_sm()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .when(depth == 0, |v| v.font_weight(FontWeight::SEMIBOLD))
-                                        .child(title),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(number_width))
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .justify_end()
-                                        .text_xs()
-                                        .text_color(rgb(theme.muted))
-                                        .child((entry.page + 1).to_string()),
-                                )
-                                .tooltip(move |_, cx| {
-                                    cx.new(|_| crate::helper::Hint {
-                                        label: tooltip_title.clone(),
-                                        appearance: tooltip_theme.clone(),
-                                    })
-                                    .into()
-                                })
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.focus.focus(window);
-                                    if let Some(current) = this.location() {
-                                        this.history.push(current);
-                                    }
-                                    this.restore(location.clone(), cx);
-                                    this.sidebar_cursor = Some((index, this.page));
-                                    cx.notify();
-                                })),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(self.contents_scroll.clone())
-        .flex_1()
-        .min_h_0()
-        .p_1()
-        .into_any_element()
+        let grid = thumbnail_grid(
+            doc.pages.len(),
+            thumbnail_tallest(doc),
+            width,
+            self.config.thumbnail_width,
+        );
+        grid.rows as f32 * grid.row_height + 8.
     }
 
     fn sidebar_thumbnails(
@@ -8183,7 +8248,7 @@ impl Reader {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(doc) = self.document.clone() else {
-            return self.sidebar_empty("");
+            return div().into_any_element();
         };
         let look = self.rasterizer.look(&doc, self.dark);
         if self.thumbnail_look.as_ref() != Some(&look) {
@@ -8213,8 +8278,8 @@ impl Reader {
             wanted
         };
         let current = self.page;
-        if self.sidebar_followed != Some((SidebarMode::Thumbnails, current)) {
-            self.sidebar_followed = Some((SidebarMode::Thumbnails, current));
+        if self.sidebar_followed != Some(current) {
+            self.sidebar_followed = Some(current);
             self.thumbnail_scroll
                 .scroll_to_item(current / columns, ScrollStrategy::Center);
         }
@@ -8424,7 +8489,6 @@ impl Reader {
     /// scrollbar shows.
     fn near_thumbnail_bar(&self, position: Point<Pixels>) -> bool {
         self.sidebar_open
-            && self.sidebar_mode == SidebarMode::Thumbnails
             && self.thumbnail_track.get().is_some_and(|track| {
                 let (x, y) = (f32::from(position.x), f32::from(position.y));
                 let right = f32::from(track.right());
@@ -9308,6 +9372,10 @@ impl Render for Reader {
         if self.ui_animating {
             self.request_scroll_frame(window, cx);
         }
+        if let Some(shown) = &mut self.heading_shown {
+            shown.place.get_or_insert((self.page, self.scroll.offset()));
+        }
+        let outline_bars = self.outline_bars(size(viewport_width, viewport_height), window, cx);
         let title = self
             .document
             .as_ref()
@@ -9459,7 +9527,6 @@ impl Render for Reader {
                         .h(px(TOOLBAR_HEIGHT))
                         .flex_shrink_0()
                         .px_2()
-                        .pl(px(8. + self.mark_inset))
                         .flex()
                         .items_center()
                         .gap_1()
@@ -9468,9 +9535,9 @@ impl Render for Reader {
                         .border_color(rgb(self.appearance.border))
                         .child(self.tool(
                             "contents-button",
-                            "Contents · tc",
-                            "toggle_contents",
-                            self.sidebar_open && self.sidebar_mode == SidebarMode::Contents,
+                            "Contents · T",
+                            "goto_toc",
+                            self.panel == Some(Panel::Toc),
                             cx,
                         ))
                         .child(self.tool(
@@ -9617,6 +9684,7 @@ impl Render for Reader {
                             .min_w_0()
                             .child(page_view),
                     )
+                    .children(outline_bars)
                     .children(sidebar_view),
             )
             .when(self.layout_menu || layout_opacity > 0., |view| {
@@ -9998,6 +10066,15 @@ impl Render for Reader {
                                 });
                             }
                         });
+                        // The bars are at the window's edge, where the pointer
+                        // often leaves without another move inside.
+                        let outline_reader = reader.clone();
+                        window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture {
+                                let _ = outline_reader
+                                    .update(cx, |this, cx| this.point_at_outline(None, cx));
+                            }
+                        });
                         let reader = reader.clone();
                         // Capture on the fixed reader viewport, before GPUI's native
                         // overflow listener can apply an immediate wheel jump.
@@ -10117,7 +10194,7 @@ impl EntityInputHandler for Reader {
             }
             self.input.replace(range, text, false);
             if self.prompt == Some(Prompt::Filter) {
-                self.panel_index = 0;
+                self.filter_changed();
             }
             if self.prompt == Some(Prompt::Search) {
                 self.live_search(cx);

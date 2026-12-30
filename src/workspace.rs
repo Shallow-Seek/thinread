@@ -16,14 +16,15 @@ actions!(workspace, [NextTab, PreviousTab, CloseTab, TabOverview]);
 #[action(namespace = workspace, no_json)]
 pub struct GotoTab(pub usize);
 
-/// Widest a tab gets; shorter titles make narrower tabs.
+/// Widest the tab list gets; shorter titles make it narrower.
 const TAB_WIDTH: f32 = 192.;
-/// Height of the tab row: the tabs fill it.
-const TAB_BAR_HEIGHT: f32 = 24.;
+/// Height of one tab in the list and of its mark, so the two line up. With more
+/// tabs than fit the window, the marks shrink and the list scrolls.
+const TAB_HEIGHT: f32 = 24.;
 /// Width of the strip of tab marks; the marks themselves are narrower.
 const TAB_MARK_STRIP: f32 = 12.;
-/// Each tab's mark; with many tabs they shrink to fit the window.
-const TAB_MARK_HEIGHT: f32 = 50.;
+/// Width of a mark; the active one is wider while the tab list is hidden.
+const TAB_MARK_WIDTH: f32 = 4.;
 /// One colour per tab, in tab order, readable on light and dark themes.
 const TAB_MARK_COLORS: [u32; 8] = [
     0x7fc8ff, 0xffb86c, 0x8bd5a0, 0xf5a3d0, 0xb4a7f5, 0x7ed6c8, 0xf2d27a, 0xf38ba8,
@@ -113,8 +114,8 @@ pub struct Workspace {
     saved_session: Option<Session>,
     session_save_queue: crate::persistence::Pending<(PathBuf, Session)>,
     tab_scroll: ScrollHandle,
-    /// The tab bar is shown over the page, called up with `tab_overview`.
-    bar_shown: bool,
+    /// The tab list is shown over the page, called up with `tab_overview`.
+    list_shown: bool,
 }
 
 pub struct PreparedWorkspace {
@@ -241,7 +242,7 @@ fn open_workspace(
                     saved_session: restored_snapshot,
                     session_save_queue: Default::default(),
                     tab_scroll: ScrollHandle::new(),
-                    bar_shown: false,
+                    list_shown: false,
                 };
                 // Only the tab shown first opens now, with the head start
                 // main gave it; the others open when first shown.
@@ -576,7 +577,7 @@ impl Workspace {
         }
     }
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.bar_shown = false;
+        self.list_shown = false;
         if self.active != index {
             self.hide_active(cx);
         }
@@ -590,16 +591,19 @@ impl Workspace {
         cx.notify();
     }
 
-    /// `tab_overview`: show the tab bar over the page, to read the tabs'
+    /// `tab_overview`: show the tab list over the page, to read the tabs'
     /// numbers, or hide it. Switching tabs hides it.
-    fn toggle_bar(&mut self, cx: &mut Context<Self>) {
-        self.bar_shown = !self.bar_shown;
-        self.tab_scroll.scroll_to_item(self.active);
+    fn toggle_list(&mut self, cx: &mut Context<Self>) {
+        self.list_shown = !self.list_shown;
+        // GPUI's scroll_to_item does nothing the first time the list is drawn.
+        self.tab_scroll.scroll_to_top_of_item(self.active);
         cx.notify();
     }
 
-    /// The tab bar: each tab's number and name, its path in a tooltip.
-    fn tab_bar(
+    /// The tab list: each tab's number and name on a line of its own; the marks
+    /// beside it show the paths. It is as wide as its longest name, up to `TAB_WIDTH`, and
+    /// scrolls once it is taller than the window.
+    fn tab_list(
         &self,
         theme: &omapdf::appearance::Appearance,
         cx: &mut Context<Self>,
@@ -607,53 +611,52 @@ impl Workspace {
         div()
             .id("document-tabs")
             .flex()
-            .flex_shrink_0()
-            .w_full()
-            .h(px(TAB_BAR_HEIGHT))
-            .overflow_x_scroll()
+            .flex_col()
+            .max_w(px(TAB_WIDTH))
+            .max_h_full()
+            .overflow_y_scroll()
             .track_scroll(&self.tab_scroll)
             .text_color(rgb(theme.foreground))
             .children(self.tabs.iter().enumerate().map(|(index, (reader, _))| {
-                let reader = reader.read(cx);
-                let title = reader.tab_title();
-                let path = tab_hint(reader);
-                let appearance = theme.clone();
+                let title = reader.read(cx).tab_title();
                 div()
                     .id(("tab", index))
+                    .relative()
                     .flex_shrink_0()
                     .flex()
                     .gap_1()
                     .px_1()
-                    .max_w(px(TAB_WIDTH))
+                    .h(px(TAB_HEIGHT))
                     .items_center()
                     .cursor_pointer()
                     .bg(rgb(theme.panel))
                     .when(index == self.active, |row| {
                         row.bg(rgb(theme.selection)).text_color(rgb(theme.accent))
                     })
-                    .when(index < 9, |row| {
-                        row.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(rgb(theme.muted))
-                                .child((index + 1).to_string()),
-                        )
-                    })
-                    .child(div().min_w_0().truncate().child(title))
-                    .tooltip(move |_, cx| {
-                        cx.new(|_| crate::helper::Hint {
-                            label: path.clone(),
-                            appearance: appearance.clone(),
-                        })
-                        .into()
-                    })
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(rgb(theme.muted))
+                            .child((index + 1).to_string()),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(title))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.activate(index, window, cx);
                     }))
+                    // In the tab's top-right corner, over the name, so it takes no
+                    // width.
                     .child(
                         div()
                             .id(("close-tab", index))
-                            .px_1()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .pl_1()
+                            .pr(px(1.))
+                            .text_size(px(12.))
+                            .line_height(px(12.))
+                            .opacity(0.5)
+                            .hover(|close| close.opacity(1.))
                             .child("×")
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
@@ -691,14 +694,14 @@ impl Render for Workspace {
         let reader = self.tabs[self.active].0.read(cx);
         let (theme, font_size) = reader.ui_appearance();
         let theme = theme.clone();
-        let inset = if self.tabs.len() > 1 {
-            TAB_MARK_STRIP
+        let (inset, height) = if self.tabs.len() > 1 {
+            (TAB_MARK_STRIP, self.tabs.len() as f32 * TAB_HEIGHT)
         } else {
-            0.
+            (0., 0.)
         };
         self.tabs[self.active]
             .0
-            .update(cx, |reader, cx| reader.set_mark_inset(inset, cx));
+            .update(cx, |reader, cx| reader.set_mark_area(inset, height, cx));
         self.render_with_marks(theme, font_size, cx)
     }
 }
@@ -712,7 +715,7 @@ impl Workspace {
             .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| this.close(this.active, window, cx)),
             )
-            .on_action(cx.listener(|this, _: &TabOverview, _, cx| this.toggle_bar(cx)))
+            .on_action(cx.listener(|this, _: &TabOverview, _, cx| this.toggle_list(cx)))
             .on_action(cx.listener(|this, GotoTab(index), window, cx| {
                 if *index < this.tabs.len() {
                     this.activate(*index, window, cx);
@@ -730,7 +733,8 @@ impl Workspace {
             }))
     }
 
-    /// Tabs as niri-style marks: one coloured bar per tab along the left edge,
+    /// Tabs as niri-style marks: one coloured bar per tab at the bottom of the left
+    /// edge,
     /// the active one wider and brighter; hover shows the file's path, click
     /// switches and middle-click closes. A single tab shows no mark.
     fn render_with_marks(
@@ -745,7 +749,7 @@ impl Workspace {
                 .occlude()
                 .absolute()
                 .left_0()
-                .top_0()
+                .bottom_0()
                 // Only as tall as its marks, so the rest of the edge stays clickable.
                 .max_h_full()
                 .w(px(TAB_MARK_STRIP))
@@ -759,7 +763,7 @@ impl Workspace {
                     div()
                         .id(("tab-mark", index))
                         .group(group.clone())
-                        .h(px(TAB_MARK_HEIGHT))
+                        .h(px(TAB_HEIGHT))
                         .min_h(px(10.))
                         .flex_shrink()
                         .w_full()
@@ -767,7 +771,7 @@ impl Workspace {
                         .child(
                             div()
                                 .h_full()
-                                .w(px(if active { 6. } else { 4. }))
+                                .w(px(if active { 6. } else { TAB_MARK_WIDTH }))
                                 .bg(rgb(tab_mark_color(index)))
                                 .opacity(if active { 1. } else { 0.45 })
                                 .group_hover(group, |mark| mark.opacity(0.85)),
@@ -791,15 +795,18 @@ impl Workspace {
                         )
                 }))
         });
-        // Called up with tab_overview, the tab bar lies over the page.
-        let bar = self.bar_shown.then(|| {
-            div()
+        // Called up with tab_overview, the tab list lies over the page, right
+        // against the marks.
+        let list = self.list_shown.then(|| {
+            self.tab_list(&theme, cx)
                 .absolute()
-                .top_0()
-                .left_0()
-                .w_full()
+                .bottom_0()
+                .left(px(if self.tabs.len() > 1 {
+                    TAB_MARK_WIDTH
+                } else {
+                    0.
+                }))
                 .occlude()
-                .child(self.tab_bar(&theme, cx))
         });
         Self::tab_keys(div(), cx)
             .size_full()
@@ -808,7 +815,7 @@ impl Workspace {
             .text_size(px(font_size))
             .child(div().size_full().child(self.tabs[self.active].0.clone()))
             .children(strip)
-            .children(bar)
+            .children(list)
             .into_any_element()
     }
 }

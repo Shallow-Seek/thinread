@@ -326,27 +326,34 @@ handles `send REQUEST.json`, `list BOOK` and `pin BOOK ID`;
 
 ## Interface
 
-With several documents open, each tab appears as a coloured mark on the left
-edge of the window: hover a mark to see its file's path, click it to switch, and
-middle-click it to close the tab. `gt` and `gT` switch to the next and
+With several documents open, each tab appears as a coloured mark at the bottom
+of the window's left edge: hover a mark to see its file's path, click it to
+switch, and middle-click it to close the tab. `gt` and `gT` switch to the next and
 previous tab, and `3gt` to the third, as in Vim; marks count from the top.
-`gl` (`tab_overview`) shows the numbered tab bar over the page, and hides it
-again; switching tabs hides it too. Hover a tab in the bar to see its file's
-path.
+`gl` (`tab_overview`) lists the tabs by number and name, one per line, over the
+page's bottom-left corner, and hides the list again; switching tabs hides it too.
 
 The toolbar is hidden by default; the page number then stays in the
 bottom-right corner. Run `toggle_toolbar` or turn on
-**Settings → Appearance → Toolbar** to show it. Press `tc` for the table of
-contents or `tt` for page thumbnails: they open in a sidebar that floats over
-the page, and the same keys switch between them or close it (so does Escape
-after clicking the sidebar). Drag the strip along its top to move it, and its
-right edge, bottom edge or corner to resize it. A wide sidebar shows thumbnails
-in columns (`thumbnail_width` sets their least width). The sidebar opens with
-the keys: the arrows, Page Up, Page Down, Home and End choose a thumbnail or
-heading, Enter opens it, Left and Right fold the table of contents, and Escape
-closes it; a click on the page gives the keys back to the document. Its
+**Settings → Appearance → Toolbar** to show it. Press `T` for the
+table of contents: it opens at the chapter you are reading, and you can type to
+filter it. Press `to` for page thumbnails: they open in a sidebar that floats
+over the page, and the same keys close it (so does Escape after clicking the
+sidebar). Drag the strip along its top to move it, and its right edge, bottom
+edge or corner to resize it. A wide sidebar shows thumbnails in columns
+(`thumbnail_width` sets their least width). The sidebar opens with the keys:
+the arrows, Page Up, Page Down, Home and End choose a thumbnail, Enter opens it
+and Escape closes it; a click on the page gives the keys back to the document. Its
 scrollbar shows at its right edge when the pointer comes near or the list
 scrolls: drag it, or press the track, to run through the pages.
+
+Press `tt` (or use **Settings → Navigation → Outline bars**) to draw the table of
+contents as thin bars down the left edge: long for chapters, short for
+sections, with the one you are reading in the accent colour. Press it again to
+hide them; Thinread remembers the choice. Point at a bar to
+see its title and page at once. Click it to go there, and press `Backspace` to
+come back. Right-click a chapter's bar to show its sections without leaving
+the page, and again to hide them.
 
 ## Keys
 
@@ -360,8 +367,9 @@ scrolls: drag it, or press the track, to run through the pages.
 | `w` / `f` | Fit width / whole page |
 | `W` | Fit width with the page's empty margins cropped |
 | `L` | Cycle layouts |
-| `tc` / `tt` | Table of contents / page thumbnails in the sidebar |
-| `T` | Searchable contents popup |
+| `T` | Searchable table of contents |
+| `tt` | Outline bars on / off |
+| `to` | Page thumbnails in the sidebar |
 | `/` or `Ctrl+f` | Search |
 | `n` / `N` | Next / previous match |
 | `b` / `B` | Add / list bookmarks |
@@ -371,7 +379,7 @@ scrolls: drag it, or press the track, to run through the pages.
 | `Ctrl+o` / `o` | File chooser / enter a path |
 | `O` | Recent documents |
 | `gt` / `gT` | Next / previous document tab (`3gt`: the third) |
-| `gl` | Show the tab bar |
+| `gl` | List the tabs |
 | `gq` / `Ctrl+w` | Close the current tab |
 | `j` / `k` | Move down / up in context and page layout menus |
 | `Ctrl+j` / `Ctrl+k` | Move down / up in filtered lists, search results, and command completions |

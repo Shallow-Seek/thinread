@@ -159,8 +159,8 @@ documents can run Lua.
 | What you want | How |
 | --- | --- |
 | Fill the screen with text | <kbd>W</kbd> fits the width with the page's empty margins cropped; <kbd>w</kbd> and <kbd>f</kbd> fit the width or the whole page |
-| Keep several books open | Tabs show as thin marks on the left edge. <kbd>3</kbd><kbd>g</kbd><kbd>t</kbd> goes to the third, <kbd>g</kbd><kbd>l</kbd> shows the tab bar |
-| Find your way around | <kbd>t</kbd><kbd>c</kbd> opens the table of contents, <kbd>t</kbd><kbd>t</kbd> page thumbnails, in a sidebar you can move and resize |
+| Keep several books open | Tabs show as thin marks at the bottom of the left edge. <kbd>3</kbd><kbd>g</kbd><kbd>t</kbd> goes to the third, <kbd>g</kbd><kbd>l</kbd> lists them by name |
+| Find your way around | <kbd>T</kbd> opens the table of contents at the chapter you are reading, <kbd>t</kbd><kbd>t</kbd> shows it as thin bars at the window's edge, and <kbd>t</kbd><kbd>o</kbd> opens page thumbnails in a sidebar you can move and resize |
 | Mark what matters | <kbd>h</kbd> highlights in one of 26 colours, <kbd>b</kbd> adds a bookmark, and both can carry comments. Export them into a copy of the PDF |
 | Read scans | DjVu books open with their OCR text layer for search and selection, and their bookmarks as the table of contents |
 | Ask about a passage | **Ask AI…** in the right-click menu sends the selection, an area or the page to your AI assistant, along with the book's text so it can search it. It needs a script, which you add once: [set it up](#set-up-ask-ai) |
