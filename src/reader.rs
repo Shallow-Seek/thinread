@@ -1639,6 +1639,13 @@ impl Reader {
             .or_else(|| self.document.as_ref().map(|document| &document.path))
     }
 
+    /// Whether the book of `tab_path` is open, not still to be loaded.
+    pub fn is_loaded(&self) -> bool {
+        self.document
+            .as_ref()
+            .is_some_and(|document| Some(&document.path) == self.tab_path())
+    }
+
     pub fn tab_title(&self) -> String {
         self.tab_path()
             .map(|path| {

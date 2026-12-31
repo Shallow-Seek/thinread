@@ -506,6 +506,9 @@ thinread --inspect paper.pdf
 thinread --config /path/to/settings --library /path/to/library.json paper.pdf
 ```
 
+With `--page`, a document that is already open is shown at that page in its
+tab. Without it, the document opens in a new tab.
+
 `--execute-command` is repeatable. Additional launches forward requests to the
 running instance for that library. Separate library files allow isolated sessions.
 

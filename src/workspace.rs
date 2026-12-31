@@ -500,7 +500,21 @@ impl Workspace {
             return;
         }
         let token = request.activation_token.take();
-        if request.file.is_none() {
+        // A page of a book that is already open is shown in its tab.
+        let open_tab = request.file.as_ref().filter(|_| request.page.is_some());
+        let open_tab = open_tab.and_then(|file| {
+            let shows =
+                |(reader, _): &(Entity<Reader>, _)| reader.read(cx).tab_path() == Some(file);
+            self.tabs.iter().position(shows)
+        });
+        if let Some(index) = open_tab {
+            // A tab that has not loaded its book yet opens it at the page.
+            if self.tabs[index].0.read(cx).is_loaded() {
+                request.file = None;
+            }
+            self.activate(index, window, cx);
+            let _ = self.tabs[index].1.send(request);
+        } else if request.file.is_none() {
             let _ = self.tabs[self.active].1.send(request);
         } else {
             let new_windows = self.tabs[self.active]
