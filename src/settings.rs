@@ -312,6 +312,13 @@ pub const SETTINGS: &[Setting] = &[
         kind: Kind::Toggle,
     },
     Setting {
+        key: "ask_ai_question_box",
+        title: "Ask AI question box",
+        description: "Type the question in Thinread. Turn off if your ask-ai script opens a program that asks for it",
+        section: "Navigation",
+        kind: Kind::Toggle,
+    },
+    Setting {
         key: "flat_toc",
         title: "Flat table of contents",
         description: "Remove chapter indentation in the contents list",

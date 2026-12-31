@@ -37,6 +37,9 @@ pub struct Config {
     pub page_separators: bool,
     /// The table of contents as bars down the left edge.
     pub outline_bars: bool,
+    /// Whether `ask_ai` asks for the question itself. Off, the Ask AI script gets
+    /// none: the program it opens asks for it.
+    pub ask_question: bool,
     pub scrollbar: bool,
     pub document_theme: bool,
     pub dark_contrast: f32,
@@ -99,6 +102,7 @@ impl Default for Config {
             rounded_corners: true,
             page_separators: false,
             outline_bars: false,
+            ask_question: true,
             scrollbar: false,
             document_theme: false,
             dark_contrast: 0.8,
@@ -220,6 +224,7 @@ impl Config {
             "wheel_scroll_multiplier" => self.wheel_multiplier = numeric(0.25, 4.)?,
             "page_separators" => self.page_separators = boolean()?,
             "outline_bars" => self.outline_bars = boolean()?,
+            "ask_ai_question_box" => self.ask_question = boolean()?,
             "scrollbar" => self.scrollbar = boolean()?,
             "smooth_scroll" => self.smooth_scroll = boolean()?,
             "wheel_scroll_glide" => self.wheel_scroll_glide = boolean()?,

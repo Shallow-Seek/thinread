@@ -3436,7 +3436,7 @@ impl Reader {
 
     /// `ask_ai`: take what the question is about now (a selected area, the
     /// selected text, else the current page), then ask for the question,
-    /// unless the command came with one.
+    /// unless the command came with one or the script's program asks for it.
     fn begin_ask(&mut self, new_chat: bool, question: &str, cx: &mut Context<Self>) {
         // Say that the script is missing before a question is typed.
         if self.ask_script().is_none() {
@@ -3462,7 +3462,7 @@ impl Reader {
             subject,
             new_chat,
         });
-        if question.trim().is_empty() {
+        if question.trim().is_empty() && self.config.ask_question {
             self.prompt(
                 if new_chat {
                     Prompt::AskNew
@@ -3490,6 +3490,7 @@ impl Reader {
         };
         let typed = question.clone();
         let question = match question.trim() {
+            "" if !self.config.ask_question => String::new(),
             "" if matches!(draft.subject, AskSubject::Page(_)) => "Explain this page.".to_string(),
             "" => "Explain this.".to_string(),
             question => question.to_string(),
@@ -3501,7 +3502,11 @@ impl Reader {
         let renderer = self.rasterizer.clone();
         let cancel = self.index_cancel.clone();
         let new_chat = draft.new_chat;
-        self.set_status("Asking AI…".into());
+        self.set_status(if question.is_empty() {
+            "Opening Ask AI…".into()
+        } else {
+            "Asking AI…".into()
+        });
         cx.notify();
         let task = cx.background_executor().spawn(async move {
             let (first, last, selection, image) = match draft.subject {
@@ -3580,6 +3585,7 @@ impl Reader {
                 let message = match result {
                     Ok(message) if !message.is_empty() => message,
                     Ok(_) => "Question sent".into(),
+                    Err(error) if typed.trim().is_empty() => format!("Ask AI: {error:#}"),
                     Err(error) => {
                         // Not lost: the next Ask AI prompt starts with it.
                         this.ask_unsent = typed;

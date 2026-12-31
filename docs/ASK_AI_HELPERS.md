@@ -59,7 +59,7 @@ copy what it needs first. Fields:
 | `file` | string | Absolute path of the document. |
 | `page` | number | First page the question is about, counted from 1. |
 | `last_page` | number or null | Last page, when the subject spans pages. |
-| `question` | string | What the user typed; `Explain this.` (or `Explain this page.`) when they typed nothing. |
+| `question` | string | What the user typed; `Explain this.` (or `Explain this page.`) when they typed nothing. Empty with `ask_ai_question_box 0` (see below). |
 | `new_chat` | bool | True for `ask_ai_new`: start a new chat, which becomes the book's chat. |
 | `selection` | string or null | The selected text, or the text layer inside a selected area. |
 | `context` | string or null | The text layer of the first page, for context. |
@@ -99,6 +99,13 @@ send them every time.
 
 Print one line, such as `Sent: continue in the browser`. Keep it short: it is
 a status bar.
+
+With `ask_ai_question_box 0` in `prefs_user.config` (Settings → Navigation →
+Ask AI question box), Thinread shows no prompt and runs `send` at once with an
+empty `question`. Use it for a script that opens a program where you type the
+question yourself; the template does not, and refuses an empty question. Such a
+script must start the program on its own (detached, with its output closed), so
+that `send` can exit, and copy or pass on the image first.
 
 ### list
 

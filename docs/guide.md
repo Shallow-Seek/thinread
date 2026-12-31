@@ -279,7 +279,9 @@ source's path. Otherwise, if the book has a text layer, it adds the path of a fi
 assistant can search beyond the page. Thinread writes that file to
 `~/.cache/thinread/ask/` (`~/Library/Caches/thinread/ask/` on macOS) with the
 first question about a book, and removes it after a week without use. Type the question at the
-`Ask AI` prompt; Enter alone asks "Explain this." Each book has one chat, and
+`Ask AI` prompt; Enter alone asks "Explain this." If your script opens a program
+that asks for the question itself, turn the prompt off with
+`ask_ai_question_box 0`. Each book has one chat, and
 Ask AI keeps asking there. **Ask AI in a new chat…** (`ask_ai_new`) starts a
 new chat for the book, and **Choose AI chat…** (`ai_chats`) lists the chats
 Thinread has used and moves the book to the one you pick. The commands have no

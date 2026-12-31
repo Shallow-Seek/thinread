@@ -40,6 +40,7 @@ pub struct Request {
     pub file: PathBuf,
     pub page: usize,
     pub last_page: Option<usize>,
+    /// Empty when `ask_ai_question_box` is off and the command came with none.
     pub question: String,
     pub new_chat: bool,
     /// The selected text, or the text layer inside a selected area.
