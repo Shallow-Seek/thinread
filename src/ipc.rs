@@ -171,6 +171,10 @@ pub struct Request {
     pub file: Option<PathBuf>,
     pub page: Option<usize>,
     pub commands: Vec<String>,
+    /// Lets the running reader come to the front: the launcher gave it to the
+    /// process that forwards this request.
+    #[serde(default)]
+    pub activation_token: Option<String>,
 }
 
 pub struct Server {

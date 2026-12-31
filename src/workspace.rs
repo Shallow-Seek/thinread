@@ -424,6 +424,7 @@ impl Workspace {
                 .find(|(reader, _)| reader.read(cx).tab_path() == Some(&file))
             {
                 let _ = sender.send(Request {
+                    activation_token: None,
                     file: None,
                     page: None,
                     commands: vec![command],
@@ -445,6 +446,7 @@ impl Workspace {
             match tab {
                 Some(index) => {
                     let _ = self.tabs[index].1.send(Request {
+                        activation_token: None,
                         file: None,
                         page: None,
                         commands: vec!["reload".into()],
@@ -497,6 +499,7 @@ impl Workspace {
             });
             return;
         }
+        let token = request.activation_token.take();
         if request.file.is_none() {
             let _ = self.tabs[self.active].1.send(request);
         } else {
@@ -529,7 +532,10 @@ impl Workspace {
             }
         }
         self.save_session(cx);
-        window.activate_window();
+        match token {
+            Some(token) => window.activate_window_with_token(token),
+            None => window.activate_window(),
+        }
         cx.notify();
     }
 

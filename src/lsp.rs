@@ -239,6 +239,7 @@ impl Reader {
             None => "live_overlay 0 -".into(),
         };
         let request = Request {
+            activation_token: None,
             file: Some(pdf.to_path_buf()),
             page: None,
             commands: vec![command],
@@ -248,6 +249,7 @@ impl Reader {
     /// Closes the tab showing `pdf`, if the reader runs.
     fn close(&mut self, pdf: &Path) {
         let request = Request {
+            activation_token: None,
             file: Some(pdf.to_path_buf()),
             page: None,
             commands: vec!["live_close".into()],
@@ -257,6 +259,7 @@ impl Reader {
     /// Reloads the preview of `pdf`, or shows it when `show`, at `jump`.
     fn notify(&mut self, pdf: &Path, show: bool, jump: Option<Jump>) {
         let request = Request {
+            activation_token: None,
             file: Some(pdf.to_path_buf()),
             page: None,
             commands: vec![if show { "live_open" } else { "live_reload" }.into()],
@@ -271,6 +274,7 @@ impl Reader {
                 // The forward search finds the live tab through its source map.
                 if let Some(position) = position {
                     let request = Request {
+                        activation_token: None,
                         file: None,
                         page: None,
                         commands: vec![format!("synctex_forward {position}")],

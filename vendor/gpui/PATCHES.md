@@ -71,3 +71,10 @@ still tile and resize the window (`titlebar: None` drops the resizable style).
 Such a window also gets square corners, by overriding the private
 `-[NSWindow _cornerMask]` that AppKit clips titled windows to.
 Changes are in `platform.rs` and `platform/mac/window.rs`.
+
+Activation token: `Window::activate_window_with_token` brings a Wayland window
+to the front with a token that another process was given (`XDG_ACTIVATION_TOKEN`).
+Compositors such as niri refuse the token `activate_window` asks for itself when
+the app has had no input. A second `thinread FILE` sends its token to the running
+reader. Other platforms ignore the token and activate as before. Changes are in
+`platform.rs`, `window.rs` and `platform/linux/wayland/window.rs`.

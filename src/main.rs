@@ -120,6 +120,9 @@ fn main() -> anyhow::Result<()> {
             .transpose()?,
         page: arguments.page.map(|p| p.saturating_sub(1)),
         commands,
+        activation_token: std::env::var("XDG_ACTIVATION_TOKEN")
+            .ok()
+            .filter(|token| !token.is_empty()),
     };
     #[cfg(target_os = "linux")]
     if let Some(mut command) = software_renderer::fallback_command(&library)? {
