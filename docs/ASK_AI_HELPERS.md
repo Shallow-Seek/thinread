@@ -59,6 +59,7 @@ copy what it needs first. Fields:
 | `file` | string | Absolute path of the document. |
 | `page` | number | First page the question is about, counted from 1. |
 | `last_page` | number or null | Last page, when the subject spans pages. |
+| `words` | string or null | Which words of the pages are selected, such as `120-240`: `thinread --page PAGE --words WORDS FILE` shows them again, selected. Null when no text is selected. |
 | `question` | string | What the user typed; `Explain this.` (or `Explain this page.`) when they typed nothing. Empty with `ask_ai_question_box 0` (see below). |
 | `new_chat` | bool | True for `ask_ai_new`: start a new chat, which becomes the book's chat. |
 | `selection` | string or null | The selected text, or the text layer inside a selected area. |

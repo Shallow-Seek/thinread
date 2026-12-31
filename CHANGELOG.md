@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add `--words` (and the command `show_words`), which selects a passage on the
+  page given with `--page` and scrolls to it. Ask AI sends the place of the
+  selected text as `words`, so that a chat can lead back to the passage.
 - The tab marks are at the bottom of the window's left edge.
 - `gl` lists the tabs from top to bottom in the window's bottom-left corner
   instead of in a row, so many more names fit. The tab marks are now as tall as

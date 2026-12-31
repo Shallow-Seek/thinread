@@ -17,6 +17,7 @@ pub fn usage(command: &str) -> Option<&'static str> {
         "export_image" | "open" | "open_document" | "embed_annotations" | "import"
         | "import_sqlite" | "export" => Some("PATH"),
         "search" | "regex_search" => Some("TEXT"),
+        "show_words" => Some("PAGE WORDS"),
         "add_bookmark" => Some("NAME"),
         "edit_selected_highlight"
         | "add_annot_to_highlight"

@@ -500,6 +500,7 @@ Useful commands:
 
 ```sh
 thinread paper.pdf --page 12
+thinread paper.pdf --page 12 --words 120-240
 thinread first.pdf second.pdf
 thinread paper.pdf --execute-command 'search compiler'
 thinread --inspect paper.pdf
@@ -508,6 +509,10 @@ thinread --config /path/to/settings --library /path/to/library.json paper.pdf
 
 With `--page`, a document that is already open is shown at that page in its
 tab. Without it, the document opens in a new tab.
+
+`--words` also selects a passage on that page and scrolls to it: words 120 to
+240, or `120-13.15` to end on word 15 of page 13. An Ask AI script gets the
+numbers of the selected text, so that a chat can lead back to it.
 
 `--execute-command` is repeatable. Additional launches forward requests to the
 running instance for that library. Separate library files allow isolated sessions.

@@ -3188,6 +3188,52 @@ impl Reader {
         .detach();
     }
 
+    /// `show_words PAGE WORDS`: select a passage and scroll to it.
+    fn show_words(&mut self, argument: &str, cx: &mut Context<Self>) {
+        let Some(doc) = self.document.clone() else {
+            self.set_status("Open a document first".into());
+            return;
+        };
+        let (page, words) = argument.trim().split_once(' ').unwrap_or_default();
+        let span = match omapdf::selection::Span::from_words(page.parse().unwrap_or(0), words) {
+            Ok(span) => span,
+            Err(error) => {
+                self.set_status(format!("Usage: show_words PAGE WORDS ({error})"));
+                return;
+            }
+        };
+        let id = doc.id.clone();
+        let cancel = self.index_cancel.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { span.extract(&doc, &cancel) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                // The document may have reloaded meanwhile; its words would differ.
+                if this.document.as_ref().is_none_or(|doc| doc.id != id) {
+                    return;
+                }
+                let rect = result.map(|fragments| fragments.first()?.rects.first().copied());
+                match rect {
+                    Ok(Some(rect)) => {
+                        let (first, last) = span.endpoints();
+                        this.goto(first.page, true, cx);
+                        this.region_selection = None;
+                        this.selection_page = Some(first.page);
+                        this.selection_end_page = (last.page != first.page).then_some(last.page);
+                        this.selection = Some((first.word, last.word));
+                        this.focus_rect(first.page, rect);
+                    }
+                    Ok(None) => this.set_status("The passage has no text".into()),
+                    Err(error) => this.set_status(format!("Passage: {error:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Scroll so `rect` on `page` sits 40% down the viewport.
     fn focus_rect(&mut self, page: usize, rect: omapdf::document::Rect) {
         let Some(content) = self.document.as_ref().and_then(|doc| doc.pages.get(page)) else {
@@ -3516,6 +3562,10 @@ impl Reader {
         });
         cx.notify();
         let task = cx.background_executor().spawn(async move {
+            let words = match &draft.subject {
+                AskSubject::Text(span) => Some(span.words()),
+                _ => None,
+            };
             let (first, last, selection, image) = match draft.subject {
                 AskSubject::Text(span) => {
                     let fragments = span.extract(&doc, &cancel)?;
@@ -3571,6 +3621,7 @@ impl Reader {
                 file,
                 page: first + 1,
                 last_page: (last != first).then_some(last + 1),
+                words,
                 question,
                 new_chat,
                 selection,
@@ -4686,6 +4737,7 @@ impl Reader {
                 self.sidebar_cursor = None;
             }
             "set_status_string" => self.set_status(argument.into()),
+            "show_words" => self.show_words(argument, cx),
             "synctex_forward" => self.synctex_forward(argument, cx),
             "synctex_editor" => {
                 self.inverse_editor = Some(argument.trim())

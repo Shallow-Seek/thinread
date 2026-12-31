@@ -17,6 +17,10 @@ struct Arguments {
     /// Initial page (one based)
     #[arg(long)]
     page: Option<usize>,
+    /// Select these words of the page and scroll to them, such as 120-240, or
+    /// 120-24.15 to end on word 15 of page 24. An Ask AI request has them.
+    #[arg(long, requires = "page")]
+    words: Option<String>,
     /// Inspect a PDF or DjVu without starting the GUI
     #[arg(long)]
     inspect: bool,
@@ -111,6 +115,10 @@ fn main() -> anyhow::Result<()> {
             "synctex_forward {}:{}:{file}",
             source.line, source.byte_column
         ));
+    }
+    if let (Some(page), Some(words)) = (arguments.page, &arguments.words) {
+        omapdf::selection::Span::from_words(page, words)?;
+        commands.push(format!("show_words {page} {words}"));
     }
     let request = omapdf::ipc::Request {
         file: arguments

@@ -40,6 +40,9 @@ pub struct Request {
     pub file: PathBuf,
     pub page: usize,
     pub last_page: Option<usize>,
+    /// Where the selected text is on the pages, for `--words`
+    /// (see `selection::Span::words`).
+    pub words: Option<String>,
     /// Empty when `ask_ai_question_box` is off and the command came with none.
     pub question: String,
     pub new_chat: bool,

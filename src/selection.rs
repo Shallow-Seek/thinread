@@ -26,6 +26,42 @@ pub struct Fragment {
     pub rects: Vec<Rect>,
 }
 impl Span {
+    /// The place of the selection as `--words` and an Ask AI request have it:
+    /// `120-240`, or `120-24.15` when it ends on word 15 of page 24. Pages and
+    /// words count from 1; the first page is given beside it.
+    pub fn words(self) -> String {
+        let (first, last) = self.endpoints();
+        let (start, end) = (first.word + 1, last.word + 1);
+        if first.page == last.page {
+            format!("{start}-{end}")
+        } else {
+            format!("{start}-{}.{end}", last.page + 1)
+        }
+    }
+    /// The selection `words` stands for, on `page` (counted from 1).
+    pub fn from_words(page: usize, words: &str) -> Result<Self> {
+        let number = |text: &str| -> Option<usize> { text.parse::<usize>().ok()?.checked_sub(1) };
+        let parse = || {
+            let page = page.checked_sub(1)?;
+            let (start, end) = words.split_once('-')?;
+            let (last_page, end) = match end.split_once('.') {
+                Some((last_page, end)) => (number(last_page)?, end),
+                None => (page, end),
+            };
+            let anchor = Endpoint {
+                page,
+                word: number(start)?,
+            };
+            let focus = Endpoint {
+                page: last_page,
+                word: number(end)?,
+            };
+            (anchor <= focus).then_some(Self { anchor, focus })
+        };
+        parse().ok_or_else(|| {
+            anyhow::anyhow!("Expected words such as 120-240, or 120-24.15 to end on page 24")
+        })
+    }
     pub fn endpoints(self) -> (Endpoint, Endpoint) {
         if self.anchor <= self.focus {
             (self.anchor, self.focus)
@@ -158,4 +194,26 @@ pub fn highlights(fragments: Vec<Fragment>, kind: char) -> Vec<Highlight> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_words_of_a_selection_lead_back_to_it() {
+        let at = |page, word| Endpoint { page, word };
+        let span = |anchor, focus| Span { anchor, focus };
+        let one_page = span(at(22, 119), at(22, 239));
+        assert_eq!(one_page.words(), "120-240");
+        assert_eq!(span(at(22, 239), at(22, 119)).words(), "120-240");
+        assert_eq!(Span::from_words(23, "120-240").unwrap(), one_page);
+        let two_pages = span(at(22, 119), at(23, 14));
+        assert_eq!(two_pages.words(), "120-24.15");
+        assert_eq!(Span::from_words(23, "120-24.15").unwrap(), two_pages);
+        for wrong in ["", "5", "0-3", "9-3", "1-22.5", "1-x", "1-24.0", "-1-3"] {
+            assert!(Span::from_words(23, wrong).is_err(), "{wrong}");
+        }
+        assert!(Span::from_words(0, "1-2").is_err());
+    }
 }
