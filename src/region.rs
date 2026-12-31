@@ -255,7 +255,9 @@ impl Region {
             "Document changed while copying the image; select it again"
         );
         let mut bytes = std::io::Cursor::new(Vec::new());
-        image.write_to(&mut bytes, image::ImageFormat::Png)?;
+        // Not `write_to`: it knows every format, and unless the compiler sees that
+        // only PNG is asked for, the AVIF encoder (rav1e) ends up in the program.
+        image.write_with_encoder(image::codecs::png::PngEncoder::new(&mut bytes))?;
         Ok(bytes.into_inner())
     }
 }
