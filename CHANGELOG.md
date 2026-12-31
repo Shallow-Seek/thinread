@@ -5,6 +5,9 @@
 - Add `--words` (and the command `show_words`), which selects a passage on the
   page given with `--page` and scrolls to it. Ask AI sends the place of the
   selected text as `words`, so that a chat can lead back to the passage.
+- Number the lines in the text Ask AI sends (`context_lines` and the book's text
+  file), and take lines in `--words`, as in `L7-12`: an assistant can link its
+  answer to the lines it is about.
 - The tab marks are at the bottom of the window's left edge.
 - `gl` lists the tabs from top to bottom in the window's bottom-left corner
   instead of in a row, so many more names fit. The tab marks are now as tall as

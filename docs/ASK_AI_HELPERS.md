@@ -64,6 +64,7 @@ copy what it needs first. Fields:
 | `new_chat` | bool | True for `ask_ai_new`: start a new chat, which becomes the book's chat. |
 | `selection` | string or null | The selected text, or the text layer inside a selected area. |
 | `context` | string or null | The text layer of the first page, for context. |
+| `context_lines` | string or null | The same text line by line, each line after its number, as in `7: some text`. An assistant can name the lines: `thinread --page PAGE --words L7-12 FILE` shows lines 7 to 12, selected. |
 | `image` | string or null | Path of a PNG: the selected area, or a page that has no text layer. |
 | `instructions` | string or null | Text of `ai_instructions.md` (Settings → AI instructions), if not blank. |
 | `source_file` | string or null | Path of the PDF's LaTeX source: the `.tex` file with the same name in the same folder. `text_file` is then null. |
@@ -85,7 +86,8 @@ the assistant only the page.
 writes it the first time a question is asked about a document, never while
 it is only read, and keeps it until the document's content changes (a new
 hash, a new file). A file not used for a week is removed. A
-`=== page N ===` line starts each page, N counted from 1 like `page`; a page
+`=== page N ===` line starts each page, N counted from 1 like `page`, and each
+line starts with its number on the page, as in `context_lines`; a page
 with no text layer is marked `(no text layer)`, so an assistant should not
 take "not found" as "not in the book". It is null for a book with no text
 layer (then `no_text_layer` is true), for a PDF with a `source_file`, and when the text could not be read in

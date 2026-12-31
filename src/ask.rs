@@ -50,6 +50,9 @@ pub struct Request {
     pub selection: Option<String>,
     /// The text of the page, for context.
     pub context: Option<String>,
+    /// The same text line by line, each line after its number on the page:
+    /// `--words L7-12` shows lines 7 to 12.
+    pub context_lines: Option<String>,
     /// A PNG of the selected area (or of a page with no text layer).
     pub image: Option<PathBuf>,
     /// The LaTeX source beside the PDF (see `source_file`). It takes the place
@@ -196,6 +199,13 @@ pub fn page_text(doc: &Document, page: usize, cancel: &AtomicBool) -> Result<Str
     ))
 }
 
+/// The same, line by line and with the lines numbered. Empty without text.
+pub fn page_lines(doc: &Document, page: usize, cancel: &AtomicBool) -> Result<String> {
+    doc.ensure_pages_text(page..page + 1, cancel)?;
+    let page = doc.pages.get(page).context("Page out of range")?;
+    Ok(numbered_lines(&page.words))
+}
+
 /// The text layer inside a selected area: the words whose centres lie in it.
 pub fn region_text(doc: &Document, region: &Region, cancel: &AtomicBool) -> Result<String> {
     let mut parts = Vec::new();
@@ -260,8 +270,8 @@ pub fn book_text(doc: &Document, dir: &Path, cancel: &AtomicBool) -> Result<Book
     if TEXTLESS.lock().contains(&doc.id) {
         return Ok(BookText::Missing);
     }
-    // "v2": earlier versions also wrote files for scans with a stray text page.
-    let path = dir.join(format!("book-{}.v2.txt", doc.id));
+    // "v3": earlier versions did not number the lines.
+    let path = dir.join(format!("book-{}.v3.txt", doc.id));
     if path.is_file() {
         // Used again: keep it another week.
         if let Ok(file) = std::fs::File::options().write(true).open(&path) {
@@ -296,13 +306,13 @@ fn book_text_contents<'a>(file: &Path, pages: impl Iterator<Item = &'a [Word]>) 
     let mut body = String::new();
     let (mut total, mut with_text) = (0, 0);
     for (index, words) in pages.enumerate() {
-        let text = page_lines(words);
         let number = index + 1;
         total = number;
-        if text.trim().is_empty() {
+        if words.iter().all(|word| word.text.trim().is_empty()) {
             body.push_str(&format!("=== page {number} === (no text layer)\n\n"));
         } else {
             with_text += 1;
+            let text = numbered_lines(words);
             body.push_str(&format!("=== page {number} ===\n{text}\n\n"));
         }
     }
@@ -310,37 +320,24 @@ fn book_text_contents<'a>(file: &Path, pages: impl Iterator<Item = &'a [Word]>) 
         format!(
             "Text layer of {}, as Thinread reads it.\n\
              Each page starts with a \"=== page N ===\" line; N counts pages from 1.\n\
+             Each line starts with its number on the page.\n\
              Pages marked \"(no text layer)\" are scans or pictures: their content is not here.\n\n{body}",
             file.display()
         )
     })
 }
 
-/// A page's words as text, one line per text line: a word starts a new
-/// line when its middle lies above or below the line so far.
-fn page_lines(words: &[Word]) -> String {
-    let mut text = String::new();
-    let mut line: Option<(Rect, &str)> = None;
-    for word in words {
-        let middle = word.rect.y + word.rect.height / 2.;
-        match &mut line {
-            Some((rect, previous)) if middle >= rect.y && middle <= rect.y + rect.height => {
-                if !crate::document::glued(previous, &word.text) {
-                    text.push(' ');
-                }
-                *rect = rect.union(&word.rect);
-                *previous = &word.text;
-            }
-            _ => {
-                if line.is_some() {
-                    text.push('\n');
-                }
-                line = Some((word.rect, &word.text));
-            }
-        }
-        text.push_str(&word.text);
-    }
-    text
+/// A page's text, one text line per line, each after its number on the page
+/// (from 1): an assistant can name the lines, and `--words L7-12` shows them.
+fn numbered_lines(words: &[Word]) -> String {
+    let lines = crate::selection::lines(words).into_iter().enumerate();
+    lines
+        .map(|(index, line)| {
+            let line = words[line].iter().map(|word| word.text.as_str());
+            format!("{}: {}", index + 1, crate::document::join_words(line))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Remove book text files in `dir` last used more than a week before `now`.
@@ -475,8 +472,8 @@ mod tests {
             word("中", 12., 14., 10.),
             word("文", 22., 14., 10.),
         ];
-        assert_eq!(page_lines(&words), "Hello 1 world\nnext中文");
-        assert_eq!(page_lines(&[]), "");
+        assert_eq!(numbered_lines(&words), "1: Hello 1 world\n2: next中文");
+        assert_eq!(numbered_lines(&[]), "");
     }
 
     #[test]
@@ -486,7 +483,7 @@ mod tests {
         let text = book_text_contents(Path::new("/b.pdf"), pages.into_iter()).unwrap();
         assert!(text.starts_with("Text layer of /b.pdf"), "{text}");
         assert!(text.ends_with(
-            "=== page 1 ===\nAlice\n\n=== page 2 === (no text layer)\n\n=== page 3 ===\nAlice\n\n"
+            "=== page 1 ===\n1: Alice\n\n=== page 2 === (no text layer)\n\n=== page 3 ===\n1: Alice\n\n"
         ));
         let empty: [&[Word]; 2] = [&[], &[word(" ", 0., 0., 10.)]];
         assert_eq!(

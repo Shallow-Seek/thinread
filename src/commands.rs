@@ -307,7 +307,7 @@ pub fn description(command: &str) -> &'static str {
         "set_status_string" => "Set a message to be displayed in Thinread's statusbar.",
         "settings" => "Edit reader preferences.",
         "show_words" => {
-            "Select a passage and scroll to it. Argument: PAGE WORDS, with WORDS such as 120-240, or 120-24.15 to end on word 15 of page 24. Thinread's --words option sends it."
+            "Select a passage and scroll to it. Argument: PAGE WORDS, with WORDS such as 120-240, 120-24.15 to end on word 15 of page 24, or L7-12 for whole lines. Thinread's --words option sends it."
         }
         "synctex_editor" => {
             "Set the editor command a Ctrl+click on this tab's PDF runs (SyncTeX inverse search); without an argument, go back to inverse_search_command or VimTeX. Thinread's --inverse-search option sends it."

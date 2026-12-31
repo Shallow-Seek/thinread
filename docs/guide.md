@@ -511,8 +511,9 @@ With `--page`, a document that is already open is shown at that page in its
 tab. Without it, the document opens in a new tab.
 
 `--words` also selects a passage on that page and scrolls to it: words 120 to
-240, or `120-13.15` to end on word 15 of page 13. An Ask AI script gets the
-numbers of the selected text, so that a chat can lead back to it.
+240, `120-13.15` to end on word 15 of page 13, or `L7-12` for lines 7 to 12. An
+Ask AI script gets the numbers of the selected text and of the page's lines, so
+that a chat can lead back to a passage.
 
 `--execute-command` is repeatable. Additional launches forward requests to the
 running instance for that library. Separate library files allow isolated sessions.

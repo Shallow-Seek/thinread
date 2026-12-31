@@ -3195,8 +3195,9 @@ impl Reader {
             return;
         };
         let (page, words) = argument.trim().split_once(' ').unwrap_or_default();
-        let span = match omapdf::selection::Span::from_words(page.parse().unwrap_or(0), words) {
-            Ok(span) => span,
+        let passage = omapdf::selection::Passage::parse(page.parse().unwrap_or(0), words);
+        let passage = match passage {
+            Ok(passage) => passage,
             Err(error) => {
                 self.set_status(format!("Usage: show_words PAGE WORDS ({error})"));
                 return;
@@ -3204,9 +3205,10 @@ impl Reader {
         };
         let id = doc.id.clone();
         let cancel = self.index_cancel.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { span.extract(&doc, &cancel) });
+        let task = cx.background_executor().spawn(async move {
+            let span = passage.span(&doc, &cancel)?;
+            anyhow::Ok((span, span.extract(&doc, &cancel)?))
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -3214,9 +3216,12 @@ impl Reader {
                 if this.document.as_ref().is_none_or(|doc| doc.id != id) {
                     return;
                 }
-                let rect = result.map(|fragments| fragments.first()?.rects.first().copied());
-                match rect {
-                    Ok(Some(rect)) => {
+                let place = result.map(|(span, fragments)| {
+                    let rect = fragments.first()?.rects.first().copied()?;
+                    Some((span, rect))
+                });
+                match place {
+                    Ok(Some((span, rect))) => {
                         let (first, last) = span.endpoints();
                         this.goto(first.page, true, cx);
                         this.region_selection = None;
@@ -3590,6 +3595,7 @@ impl Reader {
                 AskSubject::Page(page) => (page, page, None, None),
             };
             let context = omapdf::ask::page_text(&doc, first, &cancel)?;
+            let context_lines = omapdf::ask::page_lines(&doc, first, &cancel)?;
             // A scanned page with no text layer goes as a picture.
             let image = match image {
                 None if selection.is_none() && context.trim().is_empty() => {
@@ -3625,6 +3631,7 @@ impl Reader {
                 question,
                 new_chat,
                 selection,
+                context_lines: (!context.trim().is_empty()).then_some(context_lines),
                 context: Some(context).filter(|context| !context.trim().is_empty()),
                 image: None,
                 source_file,

@@ -2458,12 +2458,18 @@ fn ask_ai_writes_the_book_text_once_and_none_without_a_text_layer() {
     let BookText::File(file) = book_text(&doc, &cache, &cancel).unwrap() else {
         panic!("no text file");
     };
-    assert_eq!(file, cache.join(format!("book-{}.v2.txt", doc.id)));
+    assert_eq!(file, cache.join(format!("book-{}.v3.txt", doc.id)));
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(
-        text.contains("=== page 1 ===\nHello research world\n"),
+        text.contains("=== page 1 ===\n1: Hello research world\n"),
         "{text}"
     );
+    // The number leads to the line's words.
+    let passage = |words| omapdf::selection::Passage::parse(1, words).unwrap();
+    let span = passage("L1-9").span(&doc, &cancel).unwrap();
+    let line = omapdf::selection::text(&span.extract(&doc, &cancel).unwrap());
+    assert!(line.starts_with("Hello research world"), "{line}");
+    assert!(passage("L99").span(&doc, &cancel).is_err());
     // Asked again: the same file.
     assert_eq!(
         book_text(&doc, &cache, &cancel).unwrap(),

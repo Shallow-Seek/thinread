@@ -1,6 +1,6 @@
 //! Page-aware text selections and logical highlights across lazy native pages.
 use crate::{
-    document::{Document, Rect},
+    document::{Document, Rect, Word},
     state::{AnnotationMeta, Highlight},
 };
 use anyhow::{Result, ensure};
@@ -19,6 +19,77 @@ pub struct Span {
     pub anchor: Endpoint,
     pub focus: Endpoint,
 }
+/// A passage to show on a page, as `--words` names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Passage {
+    /// Some words (see `Span::words`).
+    Words(Span),
+    /// Whole lines, `L7-12` or `L7`. All count from 0 here.
+    Lines {
+        page: usize,
+        first: usize,
+        last: usize,
+    },
+}
+impl Passage {
+    /// `page` counts from 1, as the lines in `text` do.
+    pub fn parse(page: usize, text: &str) -> Result<Self> {
+        let Some(lines) = text.strip_prefix('L') else {
+            return Span::from_words(page, text).map(Self::Words);
+        };
+        let number = |text: &str| -> Option<usize> { text.parse::<usize>().ok()?.checked_sub(1) };
+        let parse = || {
+            let (first, last) = lines.split_once('-').unwrap_or((lines, lines));
+            let (first, last) = (number(first)?, number(last)?);
+            let page = page.checked_sub(1)?;
+            (first <= last).then_some(Self::Lines { page, first, last })
+        };
+        parse().ok_or_else(|| anyhow::anyhow!("Expected lines such as L7-12"))
+    }
+    /// The words it stands for. Lines after the last one are left out.
+    pub fn span(self, doc: &Document, cancel: &AtomicBool) -> Result<Span> {
+        let (page, first, last) = match self {
+            Self::Words(span) => return Ok(span),
+            Self::Lines { page, first, last } => (page, first, last),
+        };
+        ensure!(page < doc.pages.len(), "The document has no such page");
+        doc.ensure_pages_text(page..page + 1, cancel)?;
+        let lines = lines(&doc.pages[page].words);
+        ensure!(first < lines.len(), "The page has no such line");
+        let end = lines[last.min(lines.len() - 1)].end;
+        Ok(Span {
+            anchor: Endpoint {
+                page,
+                word: lines[first].start,
+            },
+            focus: Endpoint {
+                page,
+                word: end - 1,
+            },
+        })
+    }
+}
+/// The text lines of a page as ranges of its words: a word starts a new line
+/// when its middle lies above or below the line so far.
+pub fn lines(words: &[Word]) -> Vec<Range<usize>> {
+    let mut lines: Vec<Range<usize>> = Vec::new();
+    let mut line = Rect::default();
+    for (index, word) in words.iter().enumerate() {
+        let middle = word.rect.y + word.rect.height / 2.;
+        match lines.last_mut() {
+            Some(range) if middle >= line.y && middle <= line.y + line.height => {
+                line = line.union(&word.rect);
+                range.end = index + 1;
+            }
+            _ => {
+                line = word.rect;
+                lines.push(index..index + 1);
+            }
+        }
+    }
+    lines
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fragment {
     pub page: usize,
@@ -200,6 +271,21 @@ pub fn highlights(fragments: Vec<Fragment>, kind: char) -> Vec<Highlight> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn lines_are_a_passage_too() {
+        let lines = |first, last| Passage::Lines {
+            page: 22,
+            first,
+            last,
+        };
+        assert_eq!(Passage::parse(23, "L7-12").unwrap(), lines(6, 11));
+        assert_eq!(Passage::parse(23, "L7").unwrap(), lines(6, 6));
+        let words = Span::from_words(23, "7-12").unwrap();
+        assert_eq!(Passage::parse(23, "7-12").unwrap(), Passage::Words(words));
+        for wrong in ["L", "L0", "L9-3", "L1-", "Lx", "L1-2.3"] {
+            assert!(Passage::parse(23, wrong).is_err(), "{wrong}");
+        }
+    }
     #[test]
     fn the_words_of_a_selection_lead_back_to_it() {
         let at = |page, word| Endpoint { page, word };

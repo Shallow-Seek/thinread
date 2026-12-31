@@ -18,7 +18,8 @@ struct Arguments {
     #[arg(long)]
     page: Option<usize>,
     /// Select these words of the page and scroll to them, such as 120-240, or
-    /// 120-24.15 to end on word 15 of page 24. An Ask AI request has them.
+    /// 120-24.15 to end on word 15 of page 24, or L7-12 for whole lines. An Ask
+    /// AI request has them.
     #[arg(long, requires = "page")]
     words: Option<String>,
     /// Inspect a PDF or DjVu without starting the GUI
@@ -117,7 +118,7 @@ fn main() -> anyhow::Result<()> {
         ));
     }
     if let (Some(page), Some(words)) = (arguments.page, &arguments.words) {
-        omapdf::selection::Span::from_words(page, words)?;
+        omapdf::selection::Passage::parse(page, words)?;
         commands.push(format!("show_words {page} {words}"));
     }
     let request = omapdf::ipc::Request {
