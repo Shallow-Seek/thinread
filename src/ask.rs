@@ -64,6 +64,12 @@ pub struct Request {
     /// The book has no text layer (at most a few stray pages have text): it
     /// cannot be searched as text. Not checked when there is a `source_file`.
     pub no_text_layer: bool,
+    /// The sections the subject is in, the chapter first (see
+    /// `book_notes::location`). Empty without a table of contents.
+    pub sections: Vec<crate::book_notes::Section>,
+    /// The table of contents and the highlights, for the assistant to read
+    /// (see `book_notes::write`).
+    pub notes_file: Option<PathBuf>,
     /// What to tell the assistant at the start of a chat (Settings → AI
     /// instructions), if anything. The helper sends it with a chat's first
     /// question, and again after it changes.
@@ -348,7 +354,8 @@ fn prune_book_texts(dir: &Path, now: SystemTime) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !(name.starts_with("book-") && (name.ends_with(".txt") || name.ends_with(".part"))) {
+        let ours = [".txt", ".notes.md", ".part"];
+        if !(name.starts_with("book-") && ours.iter().any(|end| name.ends_with(end))) {
             continue;
         }
         let old = entry
@@ -508,13 +515,19 @@ mod tests {
     #[test]
     fn unused_book_texts_are_removed_after_a_week() {
         let root = temporary("prune");
-        for name in ["book-a.txt", "book-b.1.part", "request-1.json"] {
+        for name in [
+            "book-a.txt",
+            "book-a.notes.md",
+            "book-b.1.part",
+            "request-1.json",
+        ] {
             std::fs::write(root.join(name), "").unwrap();
         }
         prune_book_texts(&root, SystemTime::now());
         assert!(root.join("book-a.txt").exists());
         prune_book_texts(&root, SystemTime::now() + BOOK_TEXT_KEPT * 2);
         assert!(!root.join("book-a.txt").exists());
+        assert!(!root.join("book-a.notes.md").exists());
         assert!(!root.join("book-b.1.part").exists());
         assert!(root.join("request-1.json").exists());
         std::fs::remove_dir_all(&root).unwrap();

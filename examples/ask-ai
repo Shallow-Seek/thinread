@@ -250,6 +250,12 @@ function promptText(request, introduce, imageSent) {
 
   parts.push(`from ${pages} of [${path.basename(request.file)}](<file://${request.file}>)`);
 
+  if (request.sections?.length) {
+    const sections = request.sections.map((section) => `${section.title} (${section.last_page === section.page
+      ? `p. ${section.page}` : `pp. ${section.page}–${section.last_page}`})`);
+    parts.push(`Location: ${sections.join(' › ')}`);
+  }
+
   if (context) {
     parts.push(`Text on this page(context):\n\n${quote(cut(context, MAX_CONTEXT))}`);
   }
@@ -260,6 +266,9 @@ function promptText(request, introduce, imageSent) {
 
   if (request.text_file) {
     parts.push(`\nThe whole book's text layer is extracted to "${request.text_file}": a "=== page N ===" line starts each page, numbered as above. Pages marked "(no text layer)" are scans or pictures.`);
+  }
+  if (request.notes_file) {
+    parts.push(`\nThe table of contents, with the pages and length of each section, and my highlights and notes are in "${request.notes_file}".`);
   }
   return parts.join('\n\n');
 }

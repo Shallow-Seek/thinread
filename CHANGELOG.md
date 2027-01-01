@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Ask AI sends the chapter and section the question is about (`sections`), and a
+  file with the table of contents, the length of each section and your
+  highlights and notes (`notes_file`). Copy the lines for both from
+  `examples/ask-ai` into your own script to use them.
 - On macOS, opening a file while Thinread runs brings it to the front, and no
   longer fails now and then with "failed to fill whole buffer".
 - Add `--words` (and the command `show_words`), which selects a passage on the

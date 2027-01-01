@@ -3557,6 +3557,18 @@ impl Reader {
             return;
         };
         let instructions = omapdf::ask::instructions(self.config.directory.as_deref());
+        let highlights: Vec<Vec<_>> = self
+            .library
+            .read()
+            .documents
+            .get(&doc.id)
+            .map(|state| {
+                let groups = state.highlight_groups().into_iter();
+                groups
+                    .map(|parts| parts.into_iter().cloned().collect())
+                    .collect()
+            })
+            .unwrap_or_default();
         let renderer = self.rasterizer.clone();
         let cancel = self.index_cancel.clone();
         let new_chat = draft.new_chat;
@@ -3569,6 +3581,18 @@ impl Reader {
         let task = cx.background_executor().spawn(async move {
             let words = match &draft.subject {
                 AskSubject::Text(span) => Some(span.words()),
+                _ => None,
+            };
+            let start = match &draft.subject {
+                AskSubject::Text(span) => Some(span.endpoints().0),
+                _ => None,
+            };
+            let area = match &draft.subject {
+                AskSubject::Area(region) => region
+                    .slices
+                    .iter()
+                    .min_by_key(|slice| slice.page)
+                    .map(|slice| slice.source),
                 _ => None,
             };
             let (first, last, selection, image) = match draft.subject {
@@ -3622,6 +3646,13 @@ impl Reader {
                         omapdf::ask::BookText::Unknown
                     })
             };
+            let place = omapdf::book_notes::Place::new(&doc, first, start, area);
+            let notes_file = omapdf::ask::ask_dir()
+                .and_then(|dir| omapdf::book_notes::write(&doc, &highlights, &dir, &cancel))
+                .unwrap_or_else(|error| {
+                    log::warn!("Ask AI: no contents and highlights file: {error:#}");
+                    None
+                });
             let request = omapdf::ask::Request {
                 version: 1,
                 file,
@@ -3640,6 +3671,8 @@ impl Reader {
                     omapdf::ask::BookText::File(path) => Some(path),
                     _ => None,
                 },
+                sections: omapdf::book_notes::location(&doc, place),
+                notes_file,
                 instructions,
             };
             omapdf::ask::send(&script, request, image)

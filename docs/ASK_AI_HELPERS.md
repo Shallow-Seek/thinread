@@ -69,6 +69,8 @@ copy what it needs first. Fields:
 | `instructions` | string or null | Text of `ai_instructions.md` (Settings → AI instructions), if not blank. |
 | `source_file` | string or null | Path of the PDF's LaTeX source: the `.tex` file with the same name in the same folder. `text_file` is then null. |
 | `text_file` | string or null | Path of the whole book's text layer, for the assistant to search (see below). |
+| `sections` | array | The sections the subject is in, the chapter first, each `{"title", "page", "last_page"}` with pages counted from 1. Empty without a table of contents, or before its first heading. |
+| `notes_file` | string or null | Path of a Markdown file with the table of contents and the user's highlights, for the assistant to read (see below). Null when the book has neither. |
 | `no_text_layer` | bool | True when the book has no text layer (fewer than one page in 20 has text): it cannot be searched as text. Always false with a `source_file`: Thinread does not check. |
 
 The subject is the selected area if there is one (`image`, with any text in
@@ -82,7 +84,7 @@ numbers; `context` still carries the text of the page asked about. Thinread
 then skips the whole book's text, so a script that ignores `source_file` gives
 the assistant only the page.
 
-`text_file` is `~/.cache/thinread/ask/book-<content hash>.v2.txt`. Thinread
+`text_file` is `~/.cache/thinread/ask/book-<content hash>.v3.txt`. Thinread
 writes it the first time a question is asked about a document, never while
 it is only read, and keeps it until the document's content changes (a new
 hash, a new file). A file not used for a week is removed. A
@@ -94,6 +96,27 @@ layer (then `no_text_layer` is true), for a PDF with a `source_file`, and when t
 time. A book counts as having none when fewer than one page in 20 has text,
 so a scan with a stray text page, such as a sheet of file details, gets no
 file. Unlike the request, the file is not deleted after `send`.
+
+`notes_file` is `~/.cache/thinread/ask/book-<content hash>.notes.md`, written
+anew with every question because highlights change, and also kept for a week.
+It exists for scanned books and PDFs with a `source_file` too. Each section
+has its pages, and its length when the whole text is known, so an assistant can
+tell whether to read it or to search in it. Each highlight has its place as
+lines of `text_file`, its type and its note:
+
+```markdown
+## Contents
+
+- Transcendental Aesthetic (pp. 63–91, about 45,000 characters)
+  - On Space (pp. 67–74, about 12,000 characters)
+
+## The reader's highlights and notes
+
+- [p. 68, lines 4–6] (type a) “Space is not an empirical concept”
+  Note: compare with Leibniz
+```
+
+A section ends where the next one of its level begins, so two may share a page.
 
 Thinread sends `instructions` with every request. It is up to the script to
 pass them on: once at the start of each chat, and again when they change, is
@@ -158,6 +181,6 @@ images, instructions, chats per book, `list` and `pin`). Test a script without T
 printf '%s' '{"version":1,"file":"/tmp/a.pdf","page":1,"last_page":null,
   "question":"Explain this.","new_chat":false,"selection":"Some text",
   "context":null,"image":null,"instructions":null,"source_file":null,
-  "text_file":null,"no_text_layer":false}' > /tmp/request.json
+  "text_file":null,"sections":[],"notes_file":null,"no_text_layer":false}' > /tmp/request.json
 ~/.config/thinread/ask-ai send /tmp/request.json; echo "exit $?"
 ```
