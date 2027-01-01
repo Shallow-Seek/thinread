@@ -4,8 +4,8 @@ These commands are available in the palette, keybindings and `--execute-command`
 
 | Command | Action |
 | --- | --- |
-| `add_annot_to_highlight` | Add or edit a note on the highlight containing the selection. |
-| `add_annot_to_selected_highlight` | Add or edit a note on the selected highlight. |
+| `add_annot_to_highlight` | Add a note to the selected text, highlighting it; inside a highlight, edit that highlight's note. |
+| `add_annot_to_selected_highlight` | Add a note to the selected text, highlighting it; inside a highlight, edit that highlight's note. |
 | `add_bookmark` | Add a bookmark to the current location at the document with the entered text. |
 | `add_highlight` | Add the selected text as a highlight with the type of following symbol. |
 | `add_highlight_with_current_type` | Add a highlight with the type specified using set_select_highlight_type. |
@@ -30,7 +30,7 @@ These commands are available in the palette, keybindings and `--execute-command`
 | `delete_bookmark` | Delete the closest bookmark to the current location. |
 | `delete_highlight` | Delete the last highlight clicked on. |
 | `delete_portal` | Delete the closest portal to the current location. |
-| `edit_selected_highlight` | Edit the comment attached to the selected highlight. |
+| `edit_selected_highlight` | Add a note to the selected text, highlighting it; inside a highlight, edit that highlight's note. |
 | `embed_annotations` | Save a new PDF containing library highlights and bookmarks. |
 | `enter_visual_mark_mode` | Place a visual mark at the center of screen. |
 | `execute_command` | Search and run a reader command. |

@@ -13,7 +13,7 @@ use omapdf::{
 use omapdf::{
     config::{Binding, Config, ctrl_held, keys},
     document::Document,
-    state::{Bookmark, Highlight, History, Library, Location, Portal},
+    state::{Bookmark, History, Library, Location, Portal},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -39,6 +39,18 @@ enum Prompt {
     ExportImage,
     Ask,
     AskNew,
+}
+/// What a saved note is attached to.
+enum NoteTarget {
+    Highlight(omapdf::state::AnnotationMeta),
+    /// Selected text, highlighted only once its note is saved.
+    Selection(Vec<omapdf::selection::Fragment>),
+}
+/// What to do with the selected text once it is loaded.
+enum SelectionUse {
+    Copy,
+    Highlight(char),
+    Note(Option<String>),
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Panel {
@@ -169,7 +181,8 @@ pub struct Reader {
     appearance: Appearance,
     prepared: Option<PreparedOpen>,
     editing_setting: Option<String>,
-    editing_highlight: Option<(String, Highlight)>,
+    /// What the note prompt is for, with its document's id.
+    note_target: Option<(String, NoteTarget)>,
     settings_message: String,
     import_issues: Vec<String>,
     pending_file_prompt: bool,
@@ -912,7 +925,7 @@ impl Reader {
             appearance,
             prepared,
             editing_setting: None,
-            editing_highlight: None,
+            note_target: None,
             settings_message: String::new(),
             import_issues: Vec::new(),
             pending_file_prompt: false,
@@ -3802,7 +3815,7 @@ impl Reader {
         ))
     }
 
-    fn apply_text_selection(&mut self, kind: Option<char>, cx: &mut Context<Self>) {
+    fn apply_text_selection(&mut self, purpose: SelectionUse, cx: &mut Context<Self>) {
         let Some(span) = self.text_span() else {
             self.set_status("Select some text first".into());
             return;
@@ -3827,8 +3840,8 @@ impl Reader {
                     return;
                 }
                 match result {
-                    Ok(fragments) => {
-                        if let Some(kind) = kind {
+                    Ok(fragments) => match purpose {
+                        SelectionUse::Highlight(kind) => {
                             this.highlight_type = kind;
                             this.library
                                 .write()
@@ -3836,16 +3849,20 @@ impl Reader {
                                 .get_mut(&id)
                                 .unwrap()
                                 .highlights
-                                .extend(omapdf::selection::highlights(fragments, kind));
+                                .extend(omapdf::selection::highlights(fragments, kind, None));
                             this.persist();
                             this.set_status("Highlight added".into());
-                        } else {
+                        }
+                        SelectionUse::Note(note) => {
+                            this.note_fragments(fragments, note.as_deref(), cx);
+                        }
+                        SelectionUse::Copy => {
                             cx.write_to_clipboard(ClipboardItem::new_string(
                                 omapdf::selection::text(&fragments),
                             ));
                             this.set_status("Copied selection".into());
                         }
-                    }
+                    },
                     Err(error) => this.set_status(format!("Text selection: {error:#}")),
                 }
                 cx.notify();
@@ -3859,7 +3876,7 @@ impl Reader {
             self.set_status("Highlight type must be a–z, A–Z or _".into());
             return;
         }
-        self.apply_text_selection(Some(kind), cx);
+        self.apply_text_selection(SelectionUse::Highlight(kind), cx);
     }
 
     fn preview(&mut self, page: usize, cx: &mut Context<Self>) {
@@ -4087,31 +4104,74 @@ impl Reader {
         else {
             return;
         };
-        self.editing_highlight = Some((doc.id.clone(), highlight.clone()));
         let note = highlight.note.clone().unwrap_or_default();
+        self.note_target = Some((doc.id.clone(), NoteTarget::Highlight(highlight.meta)));
         self.prompt(Prompt::HighlightNote, cx);
         self.input.replace(None, &note, false);
     }
 
+    /// Note the selected text: edit the note of the highlight that holds it,
+    /// or ask for one that highlights the selection when saved. `note` saves
+    /// without asking.
+    fn note_fragments(
+        &mut self,
+        fragments: Vec<omapdf::selection::Fragment>,
+        note: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.document.as_ref().map(|doc| doc.id.clone()) else {
+            return;
+        };
+        let existing = self.library.read().documents.get(&id).and_then(|state| {
+            omapdf::selection::containing_highlight(&fragments, &state.highlights)
+        });
+        if let Some(index) = existing {
+            self.begin_highlight_note(index, cx);
+        } else {
+            self.note_target = Some((id, NoteTarget::Selection(fragments)));
+            self.prompt(Prompt::HighlightNote, cx);
+        }
+        if let Some(note) = note {
+            self.prompt = None;
+            self.save_highlight_note(note, cx);
+        }
+    }
+
     fn save_highlight_note(&mut self, note: &str, cx: &mut Context<Self>) {
         let target = self
-            .editing_highlight
-            .clone()
+            .note_target
+            .take()
             .filter(|(id, _)| self.document.as_ref().is_some_and(|doc| doc.id == *id));
-        if target.as_ref().is_some_and(|(id, original)| {
-            self.library
+        let saved = match target {
+            Some((id, NoteTarget::Highlight(meta))) => self
+                .library
                 .write()
-                .set_highlight_note(id, &original.meta, note)
-        }) {
-            self.editing_highlight = None;
+                .set_highlight_note(&id, &meta, note)
+                .then_some("Highlight note saved"),
+            Some((_, NoteTarget::Selection(_))) if note.trim().is_empty() => {
+                self.set_status("Empty note: nothing added".into());
+                cx.notify();
+                return;
+            }
+            Some((id, NoteTarget::Selection(fragments))) => {
+                self.library.write().documents.get_mut(&id).map(|state| {
+                    state.highlights.extend(omapdf::selection::highlights(
+                        fragments,
+                        self.highlight_type,
+                        Some(note.to_owned()),
+                    ));
+                    "Highlight and note added"
+                })
+            }
+            None => None,
+        };
+        if let Some(status) = saved {
             self.persist();
-            self.set_status("Highlight note saved".into());
+            self.set_status(status.into());
         } else {
             self.prompt(Prompt::HighlightNote, cx);
             self.input.replace(None, note, false);
-            self.set_status(
-                "The highlight changed; copy your note before closing this prompt".into(),
-            );
+            self.set_status("The text changed; copy your note before closing this prompt".into());
         }
         cx.notify();
     }
@@ -4437,14 +4497,16 @@ impl Reader {
             "edit_selected_highlight"
             | "add_annot_to_highlight"
             | "add_annot_to_selected_highlight" => {
-                if let Some(index) = self.selected_highlight() {
-                    self.begin_highlight_note(index, cx);
-                    if !argument.is_empty() {
-                        self.prompt = None;
-                        self.save_highlight_note(argument, cx);
-                    }
+                let note = (!argument.is_empty()).then_some(argument);
+                let fragments = self
+                    .text_span()
+                    .zip(self.document.as_ref())
+                    .and_then(|(span, doc)| span.cached(doc));
+                // Ask at once when the text is loaded, so typing goes to the prompt.
+                if let Some(fragments) = fragments {
+                    self.note_fragments(fragments, note, cx);
                 } else {
-                    self.set_status("Select text inside a highlight first".into());
+                    self.apply_text_selection(SelectionUse::Note(note.map(str::to_owned)), cx);
                 }
             }
             "embed_annotations" if argument.is_empty() => self.prompt(Prompt::EmbedAnnotations, cx),
@@ -4916,7 +4978,7 @@ impl Reader {
             "copy" if self.region_selection.is_some() => {
                 self.capture_region(RegionAction::Copy, cx)
             }
-            "copy" => self.apply_text_selection(None, cx),
+            "copy" => self.apply_text_selection(SelectionUse::Copy, cx),
             "prev_state" | "next_state" => {
                 if let Some(location) = self.location() {
                     let target = if name == "prev_state" {
@@ -9547,6 +9609,11 @@ impl Render for Reader {
                 Prompt::ExportImage => "New PNG image: ",
                 Prompt::Password => "Password (Enter unlock · Esc cancel): ",
                 Prompt::EmbedAnnotations => "New annotated PDF: ",
+                Prompt::HighlightNote
+                    if matches!(self.note_target, Some((_, NoteTarget::Selection(_)))) =>
+                {
+                    "Note on selection (Enter highlights and saves · Shift+Enter new line): "
+                }
                 Prompt::HighlightNote => "Highlight note (Enter saves · Shift+Enter new line): ",
                 Prompt::Ask => "Ask AI (Enter sends · Shift+Enter new line): ",
                 Prompt::AskNew => "Ask AI in a new chat (Enter sends · Shift+Enter new line): ",

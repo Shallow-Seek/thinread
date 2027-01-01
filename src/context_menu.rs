@@ -137,6 +137,10 @@ impl MenuState {
                     let Some(enabled) = availability(name, situation) else {
                         continue;
                     };
+                    // A clicked highlight already offers its own note.
+                    if self.recolor && NOTE_COMMANDS.contains(&name.as_str()) {
+                        continue;
+                    }
                     let (default, icon) = look(name, situation);
                     items.push(Item::Action {
                         action: Action::Command(name.clone()),
@@ -188,12 +192,20 @@ impl MenuState {
     }
 }
 
+/// The commands that note the selected text.
+const NOTE_COMMANDS: [&str; 3] = [
+    "add_annot_to_highlight",
+    "add_annot_to_selected_highlight",
+    "edit_selected_highlight",
+];
+
 /// `None` hides a command; otherwise whether it can be clicked now.
 fn availability(name: &str, situation: Situation) -> Option<bool> {
     match name {
         "search_selected_text" | "add_highlight_with_current_type" | "add_highlight" => {
             situation.selected.then_some(true)
         }
+        _ if NOTE_COMMANDS.contains(&name) => situation.selected.then_some(true),
         "copy" => (situation.selected || situation.region).then_some(true),
         "copy_image" | "export_image" => situation.region.then_some(true),
         "previous_page" => Some(situation.previous),
@@ -210,6 +222,7 @@ fn look(name: &str, situation: Situation) -> (String, &'static str) {
         "add_highlight_with_current_type" | "add_highlight" => {
             ("Highlight selection", "highlighter")
         }
+        _ if NOTE_COMMANDS.contains(&name) => ("Note on selection…", "bookmark"),
         "ask_ai" => ("Ask AI…", "message-circle"),
         "ask_ai_new" => ("Ask AI in a new chat…", "message-square-plus"),
         "ai_chats" => ("Choose AI chat…", "list-tree"),
@@ -369,10 +382,27 @@ mod tests {
         let names = commands(&items);
         assert!(!names.contains(&"search_selected_text".into()));
         assert!(!names.contains(&"add_highlight_with_current_type".into()));
+        assert!(!names.contains(&"add_annot_to_highlight".into()));
         assert!(!names.contains(&"copy".into()));
         assert!(!names.contains(&"copy_image".into()));
         assert!(names.contains(&"select_rect".into()));
         assert!(!has(&items, &Action::OpenLink));
+    }
+    #[test]
+    fn a_selection_can_be_noted_but_a_clicked_highlight_offers_its_own_note() {
+        let situation = Situation {
+            selected: true,
+            ..Situation::default()
+        };
+        let note = Action::Command("add_annot_to_highlight".into());
+        let mut menu = menu();
+        let items = menu.items(&bundled(), situation, |_| String::new());
+        assert!(has(&items, &note));
+        menu.highlight = Some(0);
+        menu.recolor = true;
+        let items = menu.items(&bundled(), situation, |_| String::new());
+        assert!(!has(&items, &note));
+        assert!(has(&items, &Action::EditHighlightNote));
     }
     #[test]
     fn user_menu_sets_order_labels_and_drops_stray_separators() {

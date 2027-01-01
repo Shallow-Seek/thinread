@@ -394,8 +394,11 @@ leaving the page, and again to hide them.
 Right-click a highlight and pick a colour to recolour all of it. To give part
 of it another colour, select that part first.
 
-Right-click a highlight and choose **Edit highlight note** to give it a note:
-`Enter` saves, `Shift+Enter` starts a new line.
+To note a passage, select it, right-click and choose **Note on selection…**:
+`Enter` saves the note and highlights the passage in the last colour used,
+`Shift+Enter` starts a new line, `Esc` adds nothing. For a key, bind
+`add_annot_to_highlight` in `keys_user.config`. To change a note, right-click
+the highlight and choose **Edit highlight note**.
 Rest the pointer on the highlight to read the note in a tooltip.
 The highlight list (`H`) shows each note under its text; rest the pointer on
 a row to read a long note in full. The filter searches notes too.

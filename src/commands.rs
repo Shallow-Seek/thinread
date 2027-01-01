@@ -146,8 +146,12 @@ pub const COMMANDS: &[&str] = &[
 /// Human-readable command help.
 pub fn description(command: &str) -> &'static str {
     match command {
-        "add_annot_to_highlight" => "Add or edit a note on the highlight containing the selection.",
-        "add_annot_to_selected_highlight" => "Add or edit a note on the selected highlight.",
+        "add_annot_to_highlight" => {
+            "Add a note to the selected text, highlighting it; inside a highlight, edit that highlight's note."
+        }
+        "add_annot_to_selected_highlight" => {
+            "Add a note to the selected text, highlighting it; inside a highlight, edit that highlight's note."
+        }
         "add_bookmark" => {
             "Add a bookmark to the current location at the document with the entered text."
         }
@@ -182,7 +186,9 @@ pub fn description(command: &str) -> &'static str {
         "delete_bookmark" => "Delete the closest bookmark to the current location.",
         "delete_highlight" => "Delete the last highlight clicked on.",
         "delete_portal" => "Delete the closest portal to the current location.",
-        "edit_selected_highlight" => "Edit the comment attached to the selected highlight.",
+        "edit_selected_highlight" => {
+            "Add a note to the selected text, highlighting it; inside a highlight, edit that highlight's note."
+        }
         "embed_annotations" => "Save a new PDF containing library highlights and bookmarks.",
         "enter_visual_mark_mode" => "Place a visual mark at the center of screen.",
         "execute_command" => "Search and run a reader command.",

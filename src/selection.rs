@@ -243,7 +243,37 @@ pub fn matches_highlight(fragments: &[Fragment], parts: &[&Highlight]) -> bool {
             })
         })
 }
-pub fn highlights(fragments: Vec<Fragment>, kind: char) -> Vec<Highlight> {
+/// The topmost highlight that holds every selected word, on all its pages.
+pub fn containing_highlight(fragments: &[Fragment], highlights: &[Highlight]) -> Option<usize> {
+    if fragments.iter().all(|fragment| fragment.rects.is_empty()) {
+        return None;
+    }
+    highlights.iter().rposition(|highlight| {
+        let parts: Vec<&Highlight> = match &highlight.meta.group {
+            Some(group) => highlights
+                .iter()
+                .filter(|part| part.meta.group.as_ref() == Some(group))
+                .collect(),
+            None => vec![highlight],
+        };
+        fragments.iter().all(|fragment| {
+            fragment.rects.iter().all(|word| {
+                let (x, y) = (word.x + word.width / 2., word.y + word.height / 2.);
+                parts
+                    .iter()
+                    .filter(|part| part.page == fragment.page)
+                    .flat_map(|part| &part.rects)
+                    .any(|area| {
+                        x >= area.x
+                            && x <= area.x + area.width
+                            && y >= area.y
+                            && y <= area.y + area.height
+                    })
+            })
+        })
+    })
+}
+pub fn highlights(fragments: Vec<Fragment>, kind: char, note: Option<String>) -> Vec<Highlight> {
     let parent = AnnotationMeta::new();
     let grouped = fragments.len() > 1;
     fragments
@@ -261,7 +291,7 @@ pub fn highlights(fragments: Vec<Fragment>, kind: char) -> Vec<Highlight> {
                 text: fragment.text,
                 rects: fragment.rects,
                 kind,
-                note: None,
+                note: note.clone(),
             }
         })
         .collect()
@@ -270,6 +300,45 @@ pub fn highlights(fragments: Vec<Fragment>, kind: char) -> Vec<Highlight> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_goes_to_the_highlight_holding_the_whole_selection() {
+        let words = |page, range: Range<usize>| Fragment {
+            page,
+            text: String::new(),
+            rects: range
+                .map(|word| Rect {
+                    x: word as f32 * 20.,
+                    y: 10.,
+                    width: 15.,
+                    height: 10.,
+                })
+                .collect(),
+        };
+        let noted = highlights(
+            vec![words(1, 5..9), words(2, 0..3)],
+            'b',
+            Some("why?".into()),
+        );
+        assert!(
+            noted
+                .iter()
+                .all(|part| part.kind == 'b' && part.note.as_deref() == Some("why?"))
+        );
+        // Inside one part, and across both pages of the same highlight.
+        assert_eq!(containing_highlight(&[words(1, 6..8)], &noted), Some(1));
+        let both = [words(1, 7..9), words(2, 0..2)];
+        assert_eq!(containing_highlight(&both, &noted), Some(1));
+        // Reaching outside it, elsewhere, or empty: not that highlight.
+        for other in [
+            words(1, 4..8),
+            words(2, 2..4),
+            words(3, 0..1),
+            words(1, 0..0),
+        ] {
+            assert_eq!(containing_highlight(&[other], &noted), None);
+        }
+    }
 
     #[test]
     fn lines_are_a_passage_too() {

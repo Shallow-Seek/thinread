@@ -2354,7 +2354,7 @@ fn text_spans_load_lazy_pages_copy_in_order_and_create_linked_highlights() {
         focus: span.anchor,
     };
     assert_eq!(backwards.extract(&doc, &cancel).unwrap(), fragments);
-    let highlights = selection::highlights(fragments, 'B');
+    let highlights = selection::highlights(fragments, 'B', None);
     assert_eq!(highlights.len(), 2);
     assert_eq!(highlights[0].meta.group, highlights[1].meta.group);
     assert!(highlights[0].meta.group.is_some());
@@ -2503,8 +2503,10 @@ fn recolouring_a_highlight_covers_every_page_and_keeps_its_note() {
     let passage = vec![fragment(0, &[10., 45.]), fragment(1, &[10.])];
     let mut library = Library::default();
     let state = library.documents.entry("book".into()).or_default();
-    state.highlights = highlights(vec![fragment(0, &[10.])], 'g');
-    state.highlights.extend(highlights(passage.clone(), 'a'));
+    state.highlights = highlights(vec![fragment(0, &[10.])], 'g', None);
+    state
+        .highlights
+        .extend(highlights(passage.clone(), 'a', None));
 
     let groups = state.highlight_groups();
     assert!(matches_highlight(&passage, &groups[1]));

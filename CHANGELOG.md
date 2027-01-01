@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.0.18
 
+- Add a note to selected text in one step: choose **Note on selection…** in the
+  right-click menu (command `add_annot_to_highlight`), and saving the note
+  highlights the text. A selection inside a highlight edits that highlight's note.
 - Ask AI sends the chapter and section the question is about (`sections`), and a
   file with the table of contents, the length of each section and your
   highlights and notes (`notes_file`). Copy the lines for both from
