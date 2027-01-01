@@ -118,6 +118,14 @@ pub struct Workspace {
     list_shown: bool,
 }
 
+/// Bring the app to the front on macOS, where activating a window only orders
+/// it among the app's own. Elsewhere activating the window is enough.
+pub fn activate_app(cx: &App) {
+    if cfg!(target_os = "macos") {
+        cx.activate(true);
+    }
+}
+
 pub struct PreparedWorkspace {
     library: Library,
     session_path: PathBuf,
@@ -540,6 +548,7 @@ impl Workspace {
                     None,
                     cx,
                 );
+                activate_app(cx);
                 return;
             } else {
                 self.add(request, window, cx);
@@ -550,6 +559,7 @@ impl Workspace {
             Some(token) => window.activate_window_with_token(token),
             None => window.activate_window(),
         }
+        activate_app(cx);
         cx.notify();
     }
 

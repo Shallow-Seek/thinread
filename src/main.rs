@@ -353,6 +353,7 @@ fn main() -> anyhow::Result<()> {
                                 cx,
                             );
                             initial_handle = Some(handle);
+                            workspace::activate_app(cx);
                         }
                     });
                 }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On macOS, opening a file while Thinread runs brings it to the front, and no
+  longer fails now and then with "failed to fill whole buffer".
 - Add `--words` (and the command `show_words`), which selects a passage on the
   page given with `--page` and scrolls to it. Ask AI sends the place of the
   selected text as `words`, so that a chat can lead back to the passage.

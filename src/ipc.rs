@@ -209,11 +209,23 @@ pub fn forward(library: &Path, request: &Request) -> Result<bool> {
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
     serde_json::to_writer(&mut stream, request)?;
-    stream.shutdown(std::net::Shutdown::Write)?;
+    // Fails when the reader has already answered and closed; the answer decides.
+    let _ = stream.shutdown(std::net::Shutdown::Write);
     let mut response = [0u8; 2];
     stream.read_exact(&mut response)?;
     anyhow::ensure!(&response == b"OK", "Reader rejected request");
     Ok(true)
+}
+
+/// Reads one request of at most 64 KiB. It ends with its JSON object, not with the
+/// stream: macOS now and then does not wake a reader when the other side shuts
+/// down its half, and the read would time out with the whole request in hand.
+fn read_request(stream: impl Read) -> Option<Request> {
+    let reader = std::io::BufReader::new(stream.take(65536));
+    serde_json::Deserializer::from_reader(reader)
+        .into_iter()
+        .next()?
+        .ok()
 }
 
 impl Server {
@@ -252,7 +264,8 @@ impl Server {
                 stream.set_read_timeout(Some(Duration::from_secs(3)))?;
                 stream.set_write_timeout(Some(Duration::from_secs(3)))?;
                 serde_json::to_writer(&mut stream, request)?;
-                stream.shutdown(std::net::Shutdown::Write)?;
+                // Fails when the reader has already answered and closed; the answer decides.
+                let _ = stream.shutdown(std::net::Shutdown::Write);
                 let mut response = [0u8; 2];
                 stream.read_exact(&mut response)?;
                 anyhow::ensure!(&response == b"OK", "Reader rejected request");
@@ -283,10 +296,7 @@ impl Server {
                                 break;
                             }
                             let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                            let mut data = vec![];
-                            if (&mut stream).take(65537).read_to_end(&mut data).is_ok()
-                                && data.len() <= 65536
-                                && let Ok(request) = serde_json::from_slice(&data)
+                            if let Some(request) = read_request(&stream)
                                 && sender.send(request).is_ok()
                             {
                                 let _ = stream.write_all(b"OK");
@@ -350,6 +360,24 @@ mod tests {
         drop(last);
         assert!(flag.0.load(Ordering::SeqCst));
         assert_eq!(Pin::new(&mut recv).poll(&mut cx), Poll::Ready(None));
+    }
+
+    #[test]
+    fn a_request_is_read_without_waiting_for_the_end_of_the_stream() {
+        let (mut client, server) = UnixStream::pair().unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        let request = Request {
+            page: Some(3),
+            ..Default::default()
+        };
+        // `client` stays open for writing.
+        serde_json::to_writer(&mut client, &request).unwrap();
+        assert_eq!(read_request(&server).unwrap().page, Some(3));
+        assert!(read_request(&b"{\"page\":"[..]).is_none());
+        let large = format!("{{\"commands\":[\"{}\"]}}", "a".repeat(65536));
+        assert!(read_request(large.as_bytes()).is_none());
     }
 
     #[test]
